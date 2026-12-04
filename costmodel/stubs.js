@@ -110,8 +110,10 @@ function install(m, params) {
     m.addStub(0x4fc0026c, mk("memcpy", (m, x) => {
         const d = x[10], s = x[11], n = x[12] >>> 0;
         for (let i = 0; i < n; i++) mem.w8(d + i, mem.r8(s + i));
-        // newlib's memcpy copies words only when both pointers are word-aligned, else byte by byte (rev. 3 kernels)
-        const mis = ((d | s) & 3) !== 0 && st.memcpyMis;
+
+        // the ROM's memcpy copies words when destination and source are equally aligned (after a short head), byte by
+        // byte otherwise: rev. 3 kernels, 127 bytes 0:1 665 cycles, 0:0 148, 3:3 151
+        const mis = ((d ^ s) & 3) !== 0 && st.memcpyMis;
         return { ret: d, cycles: interp(mis ? st.memcpyMis : st.memcpy, n) + touch(m, s, n, false) + touch(m, d, n, true),
             ins: interp(mis ? st.memcpyMisIns : st.memcpyIns, n) };
     }));
@@ -136,7 +138,8 @@ function install(m, params) {
     for (const sym of m.elf ? m.elf.symbols : []) {
         const f = LIBGCC[sym.name];
         if (!f || (sym.value >>> 0) < 0x4fc00000 || (sym.value >>> 0) >= 0x4fc20000) continue;
-        const c = st[sym.name] ?? lc, ni = st[sym.name + "Ins"] ?? 0; // calibrated where a kernel exists (__ctzsi2)
+        // calibrated where a kernel exists (__ctzsi2 as "ctzsi2": parameter keys starting with _ are comments)
+        const key = sym.name.replace(/^_+/, ""), c = st[key] ?? lc, ni = st[key + "Ins"] ?? 0;
         m.addStub(sym.value, mk(sym.name, (m, x) => {
             const r = f(x);
             if (r.length > 1) x[11] = r[1];
