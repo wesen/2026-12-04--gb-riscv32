@@ -33,8 +33,9 @@
 //
 //   encodeModule(m, mfs, { base, syms, rvc = true, maxAlign = 4 })
 //       -> { bytes: Uint8Array, funcs: Map(name -> address), size, tables, insts, c16, calls: { far, jal, cjal },
-//            text, tableBytes, gas: { rounds, sweeps } }      size = text + tableBytes + alignment padding;
-//            c16: compressed instructions; gas: relax_segment calls and relaxation sweeps, summed over functions
+//            text, tableBytes, gas: { rounds, sweeps }, slack: { ret, br, call } }
+//       size = text + tableBytes + alignment padding; c16: compressed instructions; gas: relax_segment calls and
+//       relaxation sweeps, summed over functions; slack: bytes the tools leave by being conservative (see below)
 //   encodeModules([{ m, mfs }, ...], opts) -> the same for several modules linked in order (functions, then tables)
 //   layoutSize(m, mfs, { rvc = true }) -> bytes encodeModule will take at any 4-aligned base: exact when no call is
 //       relaxed (our runtime is more than 1 MiB from generated code), otherwise an upper bound
@@ -333,6 +334,13 @@ function encodeModules(mods, { base, syms = {}, rvc = true, maxAlign = 4 } = {})
     return a;
   };
   const stats = { insts: 0, c16: 0, calls: { far: 0, jal: 0, cjal: 0 } };
+  // slack (rvc only, information, not used): bytes a minimal choice would save at these final addresses, where the
+  // tools are conservative or literal: ret/jalr — `jalr zero|ra, 0(rX)` as printed stays 32-bit, c.jr/c.jalr would do;
+  // br — gas sized the branch or jump on its own addresses (nops and pads included), a shorter form reaches now;
+  // call — ld kept auipc+jalr or jal for its alignment margin, jal or c.jal reaches now. An upper bound for one
+  // shrink: shrinking also moves other code.
+  const slack = { ret: 0, br: 0, call: 0 };
+  const fitsB = (k) => (k & 1) === 0 && k >= -4096 && k <= 4094;
   const emit = (at, n, w) => {
     put(at, n, w);
     stats.insts++;
@@ -345,6 +353,8 @@ function encodeModules(mods, { base, syms = {}, rvc = true, maxAlign = 4 } = {})
       const mi = it.mi;
       switch (it.k) {
         case FIX: {
+          if (rvc && (mi.op === 'jalr' || mi.op === 'callr') && !(mi.imm | 0) && mi.rs1 !== 0 && (mi.op === 'callr' || mi.rd <= 1))
+            slack.ret += 2;
           let a = pc;
           for (const [n, w] of it.enc) {
             emit(a, n, w);
@@ -354,6 +364,7 @@ function encodeModules(mods, { base, syms = {}, rvc = true, maxAlign = 4 } = {})
         }
         case BR: {
           const off = label(sec, it.t) - pc;
+          if (rvc) slack.br += it.n - (it.jump ? (C.cjOk(off) ? 2 : 4) : it.rvc && C.cbOk(off) ? 2 : fitsB(off) ? 4 : it.rvc ? 6 : 8);
           if (it.jump) {
             if (it.n === 2) emit(pc, 2, C.cj(off));
             else emit(pc, 4, W({ op: 'jal', rd: 0, imm: off }));
@@ -374,6 +385,7 @@ function encodeModules(mods, { base, syms = {}, rvc = true, maxAlign = 4 } = {})
         }
         case CALL: {
           const off = (fnAddr(sec, mi.sym.fn) - pc) | 0;
+          if (rvc) slack.call += it.n - (!validJ(off) ? 8 : C.cjOk(off) && it.rd <= 1 ? 2 : 4);
           if (it.n === 8) {
             const { hi, lo } = ISA.split(off);
             emit(pc, 4, W({ op: 'auipc', rd: 6 - 5 * it.rd, imm: hi })); // ra for a call, t1 for a tail
@@ -405,7 +417,7 @@ function encodeModules(mods, { base, syms = {}, rvc = true, maxAlign = 4 } = {})
   const text = secs.reduce((a, s) => a + s.code, 0);
   const tableBytes = tables.reduce((a, t) => a + 4 * t.labels.length, 0);
   const gas = { rounds: secs.reduce((a, s) => a + s.rounds, 0), sweeps: secs.reduce((a, s) => a + s.sweeps, 0) };
-  return { bytes, funcs, size, tables: tables.length, insts: stats.insts, c16: stats.c16, calls: stats.calls, text, tableBytes, gas };
+  return { bytes, funcs, size, tables: tables.length, insts: stats.insts, c16: stats.c16, calls: stats.calls, text, tableBytes, gas, slack };
 }
 
 const encodeModule = (m, mfs, opts) => encodeModules([{ m, mfs }], opts);

@@ -4,8 +4,8 @@
 // selected region is compiled once (hir/p4/compile.js), then encoded REPS times each way at a running address (the
 // next region 64-byte aligned after the previous one, as the P4's code cache hands out blocks); the device's
 // sequence for rvc is layoutSize then encodeModule, timed together. One JSON line per region:
-//   { k, compileMs, norvc: { size, ms, crc }, rvc: { size, text, tableBytes, c16, insts, rounds, sweeps, ms, crc } }
-// then a summary line. The CRCs let two runs (node, QuickJS) be compared line by line.
+//   { k, compileMs, norvc: { size, ms, crc }, rvc: { size, text, tableBytes, c16, insts, rounds, sweeps, slack, ms, crc } }
+// then a summary line. A region whose compilation throws gets { k, error } and is skipped (summary: errors). The CRCs let two runs (node, QuickJS) be compared line by line.
 //
 //   node 03-encode-measure.js ROM RECORDS LAYOUT.json [SEL] [REPS]
 //   build/qjs/qjs-run ttmp/.../GBRV-004.../scripts/11-node-shim.js -- 03-encode-measure.js ROM RECORDS LAYOUT.json [SEL] [REPS]
@@ -35,10 +35,18 @@ const hex = (x) => (x >>> 0).toString(16).padStart(8, '0');
 const r2 = (x) => Math.round(x * 100) / 100;
 const tag = `${rec.name}_p4`;
 let base = 0x4a000000;
-const sum = { compileMs: 0, norvcMs: 0, rvcMs: 0, norvc: 0, rvc: 0, text: 0, tableBytes: 0, c16: 0, insts: 0, rounds: 0, sweeps: 0, maxRounds: 0 };
+const sum = { compileMs: 0, norvcMs: 0, rvcMs: 0, norvc: 0, rvc: 0, text: 0, tableBytes: 0, c16: 0, insts: 0, rounds: 0, sweeps: 0, maxRounds: 0, slack: { ret: 0, br: 0, call: 0 }, errors: [] };
 for (const k of list) {
   const t0 = clock();
-  const r = compileRegion(rom, rec.regions[k], k, { L, tag, verify: false, clock });
+  let r;
+  try {
+    r = compileRegion(rom, rec.regions[k], k, { L, tag, verify: false, clock });
+  } catch (e) {
+    // e.g. QuickJS's InternalError: stack overflow (the P4's JS stack limit); recorded, and the run goes on
+    console.log(JSON.stringify({ k, error: String((e && e.message) || e) }));
+    sum.errors.push(k);
+    continue;
+  }
   const t1 = clock();
   let a, b;
   const ta = clock();
@@ -55,7 +63,7 @@ for (const k of list) {
     k,
     compileMs: r2(t1 - t0),
     norvc: { size: a.size, ms: r2((tb - ta) / reps), crc: hex(crc32(a.bytes)) },
-    rvc: { size: b.size, text: b.text, tableBytes: b.tableBytes, c16: b.c16, insts: b.insts, rounds: b.gas.rounds, sweeps: b.gas.sweeps, ms: r2((tc - tb) / reps), crc: hex(crc32(b.bytes)) },
+    rvc: { size: b.size, text: b.text, tableBytes: b.tableBytes, c16: b.c16, insts: b.insts, rounds: b.gas.rounds, sweeps: b.gas.sweeps, slack: b.slack, ms: r2((tc - tb) / reps), crc: hex(crc32(b.bytes)) },
   };
   console.log(JSON.stringify(line));
   sum.compileMs += t1 - t0;
@@ -70,6 +78,7 @@ for (const k of list) {
   sum.rounds += b.gas.rounds;
   sum.sweeps += b.gas.sweeps;
   sum.maxRounds = Math.max(sum.maxRounds, b.gas.rounds);
+  for (const x in sum.slack) sum.slack[x] += b.slack[x];
   base = (base + size + 63) & ~63;
   if (typeof gc === 'function') gc();
 }

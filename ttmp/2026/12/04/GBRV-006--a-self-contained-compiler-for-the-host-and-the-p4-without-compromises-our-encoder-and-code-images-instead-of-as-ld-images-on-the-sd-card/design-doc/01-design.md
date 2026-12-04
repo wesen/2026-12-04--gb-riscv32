@@ -9,12 +9,18 @@ Topics:
 DocType: design-doc
 Intent: long-term
 Owners: []
-RelatedFiles: []
+RelatedFiles:
+    - Path: repo://hir/p4/encode.js
+      Note: 'the encoder: gas''s branch sizing and ld''s call relaxation replayed; RVC by default (phase 1)'
+    - Path: repo://hir/p4/rvc.js
+      Note: RV32C encodings and the form gas picks for each printed line (phase 1)
+    - Path: repo://ttmp/2026/12/04/GBRV-006--a-self-contained-compiler-for-the-host-and-the-p4-without-compromises-our-encoder-and-code-images-instead-of-as-ld-images-on-the-sd-card/scripts/01-encode-vs-gas.js
+      Note: byte check against riscv32-esp-elf-as/ld, rvc and norvc, per region or grouped
 ExternalSources: []
-Summary: "What to build so that our compiler needs no outside assembler or linker on the host or the P4, with no loss of speed: an encoder with compressed instructions and relaxation, Stage 2 at the machine level, a code-image format with a firmware loader, images on the SD card, and the on-device pieces (whole-ROM analysis, profiling, tiers, incremental linking, self-check)."
+Summary: 'What to build so that our compiler needs no outside assembler or linker on the host or the P4, with no loss of speed: an encoder with compressed instructions and relaxation, Stage 2 at the machine level, a code-image format with a firmware loader, images on the SD card, and the on-device pieces (whole-ROM analysis, profiling, tiers, incremental linking, self-check).'
 LastUpdated: 2026-12-04T15:44:46.910086134-05:00
-WhatFor: "Planning and reviewing the self-contained compiler"
-WhenToUse: "Before implementing GBRV-006; when reviewing what still depends on GNU as/ld"
+WhatFor: Planning and reviewing the self-contained compiler
+WhenToUse: Before implementing GBRV-006; when reviewing what still depends on GNU as/ld
 ---
 
 # Design: a self-contained compiler for the host and the P4, without compromises
@@ -260,3 +266,116 @@ through the Pico-socket-to-Waveshare adapter (GBRV-005 cites a pin map), measure
 - `hir/ours/` (`build.js`, `asm.js`, `chain.js`, `gbt.js`), `hir/p4/` (`encode.js`, `compile.js`, `records.js`),
   `firmware/main/p4jit.c`, `firmware/components/quickjs/`.
 - GBRV-004 scripts 52 (encoder against GNU as) and 26-27 (the RV32 interpreter check).
+
+## 8. Phase 1 results: the encoder
+
+Phase 1 is done on the host: `hir/p4/encode.js` (with `hir/p4/rvc.js`) now writes the same bytes as GNU `as` + `ld`
+(binutils 2.43.1 of esp-14.2.0_20241119) with compressed instructions and relaxation on, for every region of the three
+games, and RVC + relaxation is its default. Details, commands and failures: `log/02-diary-encoder.md`.
+
+### 8.1 How it matches the tools
+
+The pseudocode of §3.1 (smallest form first, grow until stable) does **not** give `as`'s bytes. The encoder instead
+replays the three stages the tools go through, in their order:
+
+1. **Per instruction, the form `as` picks for the printed line.** `as` tries a mnemonic's opcode-table entries in
+   order, compressed ones first, and takes the first whose operands fit. So the choice follows the text
+   `hir/ours/asm.js` prints: `jalr zero, 0(ra)` (our return) and `jalr ra, 0(rX)` stay 32-bit while `jr rX` becomes
+   `c.jr`; `addi sp, sp, -16` becomes `c.addi`, not `c.addi16sp`; `li` tries `c.lui`, `c.li`, `addi`, then a
+   `lui`/`addi` pair, each half compressible. There is no Zcb in `-march=rv32imafc_zicsr_zifencei`, so `lbu`, `lhu`,
+   `sb`, `sh`, `mul` stay 32-bit.
+2. **Branch sizes, by gas, per function, on gas's own addresses.** Each function is a section that starts at 0 with a
+   2-byte `c.nop` for its `.balign 4`; gas estimates, sweeps until no branch changes, and repeats while any address
+   moved. `j`: `c.j` within ±2 KiB, else `jal`. `beq`/`bne` of x8-x15 against zero: `c.beqz`/`c.bnez` within
+   ±256 bytes, the 4-byte form within ±4 KiB, else an inverted `c.b` over a `jal` (6 bytes). Other branches: 4 bytes,
+   else an inverted branch over a `jal` (8). gas then pads the section's end to 4 bytes.
+3. **ld, over the linked sections.** Sections 4-aligned; calls relaxed in trips on the addresses at the start of each
+   section's turn (deletions deferred), with `ld`'s margin of the largest alignment (4 bytes) added to the distance:
+   `auipc`+`jalr` becomes `jal` within ±1 MiB, `c.jal` within ±2 KiB; then the alignment nops are deleted. Branches
+   are not re-sized after the deletions: the final layout is gas's fixed point minus ld's deletions, not a minimal
+   one.
+
+`rvc: false` keeps GBRV-004's norvc encoding (same machinery, no nops, pads or relaxation).
+
+### 8.2 Byte equality
+
+| Check (scripts in `scripts/`) | SML | Metroid II | SML2 |
+|---|---|---|---|
+| `01`, rvc + relaxation, each region linked alone, runtime 32 MiB away (the P4's case) | 265/265 identical | 521/521 | 942/942 |
+| `01 --norvc` (GBRV-004's path through the new code) | 265/265 | 521/521 | 942/942 |
+| `01 --rd 49fffa00 --wr 48f02000`: the runtime in `c.jal` and `jal` reach; calls far/`jal`/`c.jal` | 265/265; 1396/1339/118 | 521/521; 1731/1782/202 | 942/942; 4852/3369/367 |
+| `01 --group N`: the whole game in one `ld` call, the runtime in `jal` reach | identical; 624/2229/0 | identical; 1081/2634/0 | identical; 4364/4224/0 |
+| `04`: node against the host QuickJS (GBRV-004's runner), size and CRC per region, rvc and norvc | 265/265 | 521/521 | 942/942 (128 KB JS stack, below) |
+
+Also `02`: every address-independent instruction form over edge registers and immediates (41,934 instructions) and
+300 random functions per seed through the real printer, branches and calls across every reach (seed 7: 495 far
+calls, 384 `jal`, 157 `c.jal`): 0 differ. The device bundle (`hir/p4/bundle.js`, 28 modules) under bare QuickJS
+compiles SML regions 0-9 to the bytes node gives at the device's addresses (GBRV-004 scripts 53/54).
+
+**Stage 2's options do not reach the encoder yet.** `--chain --enter --ra '{"shrinkWrap":false}'` act in
+`hir/ours/asm.js`'s text printer (`tailCalls`, `stripSaves`, the 12-byte wrappers), and `hir/p4/compile.js` has no
+such options; phase 2 moves them to the machine level (§3.2), and then `01` must be run with them.
+
+### 8.3 Code size (bytes; the rvc column is also what `as` + `ld` give)
+
+| Game | norvc | rvc + relaxation | change | function code (norvc → rvc) | jump tables | padding | compressed instructions |
+|---|---:|---:|---:|---|---:|---:|---:|
+| SML | 771,340 | 553,016 | −28.3% | 707,684 → 488,564 (−31.0%) | 63,656 | 796 | 61.4% |
+| Metroid II | 1,158,652 | 831,932 | −28.2% | 1,072,892 → 744,596 (−30.6%) | 85,760 | 1,576 | 60.5% |
+| SML2 | 1,887,392 | 1,337,424 | −29.1% | 1,781,344 → 1,228,600 (−31.0%) | 106,048 | 2,776 | 61.5% |
+
+Each region is compiled and encoded alone (the device's path). The 486 KB of §2 is GBRV-004's linked `ours` text from
+the AOT build (24 regions per file, the region functions' symbol sizes, no jump tables); the device path's function
+code is 488,564 bytes, 0.5% more, plus the jump tables and padding.
+
+### 8.4 Compile time
+
+`scripts/05-encode-time.js` runs the device's sequence (`layoutSize`, then `encodeModule`) for GBRV-004's encoder
+(`old`), this one with `rvc: false` and with RVC, and `layoutSize` alone; all of SML, 5 repetitions, interleaved:
+
+| Host | compile (all of SML) | old | norvc | rvc | of which layout (`layoutSize`) |
+|---|---:|---:|---:|---:|---:|
+| node | 17.3 s | 161 ms | 184 ms | 174 ms | 73 ms |
+| QuickJS (GBRV-004's runner, 56 KB stack) | 88.7 s | 1,066 ms | 1,329 ms | 1,420 ms | 617 ms |
+
+- RVC costs +33% of encoding time under QuickJS, +354 ms on 88.7 s of compile: **+0.4%**. Under node it is noise.
+- **The fixed-point loop is not a cost of note.** gas's relaxation settles in one or two rounds per function (SML:
+  501 rounds and 650 sweeps over 265 regions). The whole layout is 617 ms of 1,420; the device sequence computes it
+  twice (once in `layoutSize`, once in `encodeModule`).
+- **Chip estimate.** Region 0's encode took 594.8 ms of 53.2 s on the chip with the old encoder (GBRV-004
+  design-doc/03 §15), 1.1% of its compile; on host QuickJS it is also 1.1% (36.4 ms of 3.2 s), so the encode phase
+  scales like the rest. RVC costs 1.18-1.20 times the old encode for region 0 on host QuickJS, so about **700 ms on the
+  chip, +110 ms (+0.2%)**; over all of SML about +0.4% of the chip's compile time. Host timings here are noisy (the
+  machine was shared: region 0's compile took 2.2-3.2 s against GBRV-004's 0.8-1.1 s), ratios within one run are not.
+
+### 8.5 Where the tools are conservative (no departure taken)
+
+Byte equality is the default and no departure was implemented; each would go behind an option and needs a board
+measurement (§3.1). What the encoder's `slack` counter finds (bytes a minimal choice would save at the final addresses):
+
+| Where | SML | Metroid II | SML2 | Note |
+|---|---:|---:|---:|---|
+| returns printed `jalr zero, 0(ra)` stay 32-bit | 530 | 1,042 | 1,884 | 2 bytes per region function (0.10-0.14%). Not ld: the printed text. Printing `ret` (and `jalr rX` for `callr`) in `hir/ours/asm.js` gives `c.jr`/`c.jalr` from `as` too, so both paths stay equal: the better fix. |
+| branch sizes chosen by gas on its own addresses | 0 | 0 | 0 | ld's only deletion in a function is the leading nop, which moves the whole function, so no branch distance changes. |
+| ld's 4-byte margin on calls | 0 | 0 | 0 | no call is in reach at the P4's addresses; it matters only within 4 bytes of a reach limit. |
+| padding (gas's end pad, ld's 4-byte section alignment) | 796 | 1,576 | 2,776 | packing functions at 2 bytes would save it; entry alignment may matter for fetch. |
+
+No Zcb: `c.lbu`, `c.lhu`, `c.sb`, `c.sh`, `c.mul`, `c.zext.b` are not in the toolchain's `-march`; not considered.
+
+### 8.6 Found on the way: SML2 and QuickJS's stack
+
+Under host QuickJS with the P4's 56 KB JS stack, SML2 regions 198 and 860 fail with `InternalError: stack overflow`
+in the book's recursive SSA renaming (`imports/one-machine-many-targets/book/lib/hir/ssa.js`, `visit`); they compile
+with 80 KB. Before the encoder, so not phase 1's; SML and Metroid II compile entirely. The chip's frames are not the
+host's (rv32), so the board must say whether these regions fail there; a whole-ROM compile on the chip (phase 5) needs
+either a larger JS stack or an iterative walk.
+
+### 8.7 What phase 2 needs from the encoder
+
+- Stage 2's rewrites as passes over machine functions (§3.2); then `scripts/01` with `--chain --enter --ra ...`.
+- `tail` (a call with rd = zero, through t1) is modelled in the layout and the encoding but not yet checked against
+  `as`; nor are calls between regions (`ldLayout` takes a target section's address from the current trip if it was
+  relaxed earlier in the trip, else from the previous one, as `ld` does; only absolute targets are checked so far).
+- Helpers in the firmware are absolute symbols, like `gb_read_slow` today (`syms`): nothing new in the encoder.
+- Optional: compute gas's per-function layout once (it does not depend on the base) and only the ld stage after
+  `P4.alloc`; that saves up to about 40% of encoding time (one of the two layouts, 617 of 1,420 ms above).

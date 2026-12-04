@@ -9,12 +9,24 @@ Topics:
 DocType: log
 Intent: long-term
 Owners: []
-RelatedFiles: []
+RelatedFiles:
+    - Path: repo://hir/p4/encode.js
+      Note: rewritten in phase 1
+    - Path: repo://hir/p4/rvc.js
+      Note: new in phase 1
+    - Path: repo://ttmp/2026/12/04/GBRV-006--a-self-contained-compiler-for-the-host-and-the-p4-without-compromises-our-encoder-and-code-images-instead-of-as-ld-images-on-the-sd-card/scripts/02-encode-sweep.js
+      Note: instruction sweep and fuzz test against as/ld
+    - Path: repo://ttmp/2026/12/04/GBRV-006--a-self-contained-compiler-for-the-host-and-the-p4-without-compromises-our-encoder-and-code-images-instead-of-as-ld-images-on-the-sd-card/scripts/03-encode-measure.js
+      Note: size and encode time per region, node or QuickJS
+    - Path: repo://ttmp/2026/12/04/GBRV-006--a-self-contained-compiler-for-the-host-and-the-p4-without-compromises-our-encoder-and-code-images-instead-of-as-ld-images-on-the-sd-card/scripts/04-node-vs-qjs.sh
+      Note: node against host QuickJS, same bytes
+    - Path: repo://ttmp/2026/12/04/GBRV-006--a-self-contained-compiler-for-the-host-and-the-p4-without-compromises-our-encoder-and-code-images-instead-of-as-ld-images-on-the-sd-card/scripts/05-encode-time.js
+      Note: device-sequence encode time, GBRV-004 encoder against this one
 ExternalSources: []
-Summary: "GBRV-006 phase 1 (subagent, host only): compressed instructions, call relaxation and an ld-exact layout in hir/p4/encode.js, checked byte for byte against GNU as + ld on every region of SML, Metroid II and SML2."
+Summary: 'GBRV-006 phase 1 (subagent, host only): compressed instructions, call relaxation and an ld-exact layout in hir/p4/encode.js, checked byte for byte against GNU as + ld on every region of SML, Metroid II and SML2.'
 LastUpdated: 2026-12-04T17:20:17.724337219-05:00
-WhatFor: "How the encoder learned RVC and relaxation, and how its byte equality with as/ld was established"
-WhenToUse: "Before changing hir/p4/encode.js or hir/p4/rvc.js; when a byte check fails"
+WhatFor: How the encoder learned RVC and relaxation, and how its byte equality with as/ld was established
+WhenToUse: Before changing hir/p4/encode.js or hir/p4/rvc.js; when a byte check fails
 ---
 
 # Diary: encoder
@@ -125,7 +137,8 @@ one `ld` call.
 **User prompt (verbatim):** see Step 1
 **Assistant interpretation:** Implement RVC, relaxation and the fixed-point layout; prove byte equality on all regions.
 **Inferred user intent:** see Step 1
-**Commit (code):** see Step 3
+**Commit (code):** see Step 3 (note added in Step 3: b3a5388 — "GBRV-006 phase 1: the encoder emits RVC and relaxes
+calls exactly as GNU as + ld")
 
 ### What I did
 - `hir/p4/rvc.js`: RV32C encoders; `form(mi)` = the encoding gas picks for the line `hir/ours/asm.js` prints (entry
@@ -205,3 +218,78 @@ branch sizes before ld deletes anything, and ld decides calls on stale addresses
 ### Technical details
 - Link script (as script 52): `. = BASE; .text : { *(.text .text.*) . = ALIGN(4); *(.rodata .rodata.*) }`, the
   two runtime symbols absolute; `ld` relaxing by default, `--no-relax` with `--norvc`; `objcopy -O binary -j .text`.
+
+## Step 3: Node against QuickJS, size, time, slack; an SML2 stack overflow under QuickJS
+
+I measured what phase 1 asks for: node against the host QuickJS on every region (same bytes), code size per game,
+encoding time on the device's sequence against GBRV-004's encoder, and how many bytes the tools leave by being
+conservative (a `slack` counter in the encoder, information only). On the way, SML2 regions 198 and 860 overflow
+QuickJS's 56 KB JS stack in the book's SSA pass, before the encoder. Results are in design-doc/01 §8.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Show node and QuickJS agree; measure size, host time and the chip estimate; list where
+`ld` is conservative.
+**Inferred user intent:** see Step 1
+**Commit (code):** the commit after b3a5388 — "GBRV-006 phase 1: measurements, a slack counter, results in the design doc"
+
+### What I did
+- `hir/p4/encode.js`: the result now has `text`, `tableBytes`, `gas: { rounds, sweeps }` and `slack: { ret, br, call }`
+  (no change to the bytes; `02 --fuzz 100 --seed 3` and `01` on all of SML rerun afterwards: 0 differ).
+- `scripts/03-encode-measure.js` (size, time, CRC per region; a region that throws is recorded and skipped),
+  `scripts/04-node-vs-qjs.sh` (03 under node and QuickJS in parallel, keys compared), `scripts/05-encode-time.js`
+  (the device sequence for GBRV-004's encoder, saved from the parent commit's `hir/p4/encode.js` to
+  `build/gbrv006/encode-gbrv004.js`; this one norvc and rvc; the layout alone).
+- GBRV-004 `scripts/52-encode-vs-gas.js` passes `rvc: false` (committed in b3a5388); `0-39`: `40 regions, 0 differ`.
+- Rebuilt the bundle (`node hir/p4/bundle.js`: 28 modules, 743,523 bytes) and reran GBRV-004 scripts 53/54 on SML
+  0-9: `10 regions checked against node at the device's addresses ...: 0 differ`.
+- `make cpu-test`: `cpu-test: PASS` (before the first commit; nothing it builds changed since).
+
+### Why
+The device runs the encoder under QuickJS, so equality with node had to be shown there; the time matters only as a
+share of the chip's compile.
+
+### What worked
+- `04` (56 KB stack): `sml: 265 regions, node and QuickJS give the same bytes (norvc and rvc)`; `metroid2: 521 regions,
+  ...`; with `QJS_STACK=131072`: `sml2: 942 regions, node and QuickJS give the same bytes (norvc and rvc)`.
+- Sizes (03, node): SML norvc 771,340 -> rvc 553,016 (text 488,564, tables 63,656); Metroid II 1,158,652 -> 831,932;
+  SML2 1,887,392 -> 1,337,424. slack: `{"ret":530,"br":0,"call":0}`, `{"ret":1042,...}`, `{"ret":1884,...}`.
+- 05, all SML, 5 reps: node `{"old":161,"norvc":184,"rvc":174,"layout":73}` (compile 17,331 ms); QuickJS
+  `{"old":1066,"norvc":1329,"rvc":1420,"layout":617}` (compile 88,742 ms), `oldVsNorvcMismatch: 0`. Region 0 alone,
+  QuickJS, 20 reps: `{"old":36.38,"norvc":41.81,"rvc":42.98,"layout":17.69}`, compile 3,234 ms.
+
+### What didn't work
+- First `04` run: `sml: node and QuickJS DIFFER (or a run failed)` and the same for metroid2 — one line each cut by the
+  runner's stderr (`2>&1`); the cut tails carried the same CRCs (`328d3036`, `c4229c08`). stderr now goes to `.err`.
+- SML2 under QuickJS stopped at region 198: `qjs-run: uncaught: InternalError: stack overflow` with a stack of
+  `at visit (.../imports/one-machine-many-targets/book/lib/hir/ssa.js:119:49)` frames. `QJS_STACK=57344`: overflow;
+  `81920` and `131072`: compiles. A full run at 57344 with errors recorded: `"errors":[198,860]`.
+- A heredoc appending this step was refused by the worktree guard ("too complex to verify"), presumably for the git
+  command quoted in its text; appended with the Edit tool.
+
+### What I learned
+- The encode phase is 1.1% of region 0's compile both on the chip (594.8 of 53,243.6 ms) and on host QuickJS (36.4 of
+  3,234 ms): it scales like the rest, so host ratios carry over.
+- gas's branch sizing leaves nothing here: ld's only deletion within a function is its leading nop, which moves the
+  whole function.
+
+### What was tricky to build
+- Fair timing: the device calls `layoutSize` and then `encodeModule`; timing `encodeModule` alone for norvc (as 03 does)
+  understates norvc. 05 times the full sequence for every variant, interleaved.
+
+### What warrants a second pair of eyes
+- The SML2 overflow on the chip: host frames (x86-64) are not the chip's; it may or may not fail there.
+
+### What should be done in the future
+- Print `ret` and `jalr rX` in `hir/ours/asm.js` so `as` compresses them too (2 bytes per region, both paths equal).
+- Phase 2 items: design-doc/01 §8.7.
+
+### Code review instructions
+- `scripts/04-node-vs-qjs.sh` (expects "node and QuickJS give the same bytes" per game; SML2 needs
+  `QJS_STACK=131072`); `node $S/05-encode-time.js build/gbrv006/encode-gbrv004.js ROM RECORDS LAYOUT all 5`.
+
+### Technical details
+- Host QuickJS runner: `build/qjs/qjs-run` from GBRV-004 `scripts/10-qjs-runner.c` and
+  `firmware/components/quickjs/src` (`cc -O2 -w -fwrapv -fno-strict-aliasing -DCONFIG_VERSION=... -c` per file).
+- Timings were taken on a shared, loaded machine (load average 2.7-4.5; region 0's compile 2.2-3.2 s here against
+  GBRV-004's 0.8-1.1 s): compare ratios within one run, not absolute times across runs.
