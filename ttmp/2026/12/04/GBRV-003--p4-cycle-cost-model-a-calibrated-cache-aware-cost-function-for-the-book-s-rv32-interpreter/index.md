@@ -10,9 +10,15 @@ Topics:
 DocType: index
 Intent: long-term
 Owners: []
-RelatedFiles: []
+RelatedFiles:
+    - Path: repo://costmodel/params/p4-v1.json
+      Note: calibrated parameters with provenance
+    - Path: repo://costmodel/rv32p4.js
+      Note: the P4 cycle model's executor
+    - Path: repo://firmware/main/calibrate_k.S
+      Note: calibration kernels
 ExternalSources: []
-Summary: "A deterministic, calibrated cycle model of the ESP32-P4 HP core (pipeline, branch prediction, L1/L2 caches, backing memories) that runs the firmware's own RV32 object code, as a second cost unit next to the book's instruction count."
+Summary: A deterministic, calibrated cycle model of the ESP32-P4 HP core (pipeline, branch prediction, L1/L2 caches, backing memories) that runs the firmware's own RV32 object code, as a second cost unit next to the book's instruction count.
 LastUpdated: 2026-12-04T05:47:14.173285158-05:00
 WhatFor: ""
 WhenToUse: ""

@@ -623,3 +623,53 @@ confirmation on the chip.
 ### Technical details
 - Instruction residual board - model: 230-710 per frame across runs (ISRs on core 1 and offer_frame's notify; the
   LCD task runs on core 0).
+
+## Step 10: Confirmed on the chip — aligning HRAM takes 46.5 µs off bookc (model: 45.8)
+
+The `hram4` build (GB_HRAM_ALIGN=4, nothing else changed) ran on the board with the same script as V0. The model's
+prediction from Step 9 (committed in 25de25a before flashing) holds: the two book engines lose almost exactly what
+the model said, gcc and the interpreter do not move.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** part (7): confirm the most important attribution on the chip.
+**Inferred user intent:** a model-guided change that is real, measured, and the model's error on it known.
+**Commit (code):** with the next step
+
+### What I did
+- `python3 -I tools/gbrv.py flash build/cm/elf/hram4.bin` ("Hash of data verified"), then
+  `05-board-bench.py various/bench-hram4.jsonl hram4 sml:gcc sml:book sml:bookc sml:interp`, then
+  `tools/gbrv.py compare sml 3000 77:500 60`: "sml 77:500: 30 hashes compared, 0 differ".
+
+### What worked
+| SML, µs/frame | V0 board | hram4 board | board change | model change (predicted) |
+|---|---|---|---|---|
+| gcc | 208.1 | 208.2 | +0.1 | +0.2 |
+| book | 416.0 | 371.1 | -44.9 | -42.6 |
+| bookc | 337.6 | 291.1 | -46.5 | -45.8 |
+| interp | 630.8 | 630.8 | 0.0 | 0.0 |
+- Instructions per frame, bookc: 77,715 -> 60,979 on the board (-16,736); model 77,386 -> 60,680 (-16,706).
+- The bookc - gcc gap on the board: 129.5 -> 82.9 µs. 36 % of the gap was the byte-by-byte HRAM copy.
+
+### What didn't work
+- N/A
+
+### What I learned
+- A one-line layout change (an `aligned(4)` on one array) removed 14 % of bookc's frame time; the model found it
+  from an instruction-count mismatch, not from the book's own code.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- GB_HRAM_ALIGN changes gb_t's layout (offsets after hram move by 3); all three games' hashes stayed equal (SML
+  compared; Metroid II and SML2 not compared on hram4).
+
+### What should be done in the future
+- Make the alignment the default (a GBRV-002/004 decision, not this ticket's: it changes gb.h for everyone).
+
+### Code review instructions
+- `various/bench-hram4.jsonl`, `various/model-hram4pred-*.json`.
+
+### Technical details
+- N/A
