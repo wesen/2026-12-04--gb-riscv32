@@ -740,3 +740,62 @@ the flash cost classes were fitted alone on that build's kernels before its game
 
 ### Technical details
 - p4-v1 was not changed after these results; `p4-v1-flash.json` adds only the two flash classes.
+
+## Step 12: Flash-XIP measured, the L2 question narrowed, board restored, results in the design doc
+
+The flash-XIP runs were measured after their prediction was committed (0af8943). Same pattern as L2 128 KB: the
+interpreter exact, everything that misses the L2 too fast in the model, and one ranking flipped that matters: on
+flash the book engine is slower than the interpreter, which the model does not see. Two further explorations narrow
+the cause without settling it; p4-v1 stays the validated version. The board is back on the current firmware.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** finish validation, report misses honestly, restore the board, write §13 and re-upload.
+**Inferred user intent:** a usable model with its limits stated.
+**Commit (code):** this step's commit
+
+### What I did
+- `05-board-bench.py various/bench-flashxip.jsonl flashxip sml:gcc sml:book sml:bookc sml:interp metroid2:gcc
+  sml2:gcc`; `09-compare.py` over V0, hram4, L2 128 KB and flash -> `various/validation-table.txt`.
+- Flashed `l2-128` again for kernels only: `game sml; cal info; cal sweep code -; cal sweep chase psram; lcd off;
+  cal sweep code -; lcd on` -> `various/cal-l2-128.jsonl`.
+- Model exploration: L2 4-way (`build/cm/p4-v1-l2w4.json`) for SML bookc at 256 and 128 KB.
+- Restore: `sha256sum build/fw/gbrv-p4.bin build/cm/elf/v0-cal3.bin` (same: 724ac7c2...), `tools/gbrv.py flash
+  build/fw/gbrv-p4.bin` ("Hash of data verified"), `game sml`, `renderer pie`, `engine gcc`, `mode compiled`,
+  `lcd on`; `stats`: `"game":"sml","mode":"compiled","renderer":"pie","fps":59.69,...,"kbd":1`.
+- Design doc §13 written (results, changes against the design, parameters, validation, the glue answer, limits).
+
+### What worked
+- Flash-XIP (board / model µs): SML gcc 228.9 / 211.8 (-7.5 %), book 746.5 / 603.7 (-19.1 %), bookc 496.1 / 354.1
+  (-28.6 %), interp 631.9 / 628.6 (-0.5 %), Metroid II gcc 322.9 / 265.5 (-17.8 %), SML2 gcc 372.2 / 337.3 (-9.4 %).
+- All 24 runs: 276 pairs, 11 ties, 253 of 265 in order; 92 pairs with ratio error > 15 %, every one involving an
+  L2 128 KB or flash run; V0 + hram4 alone: 0.
+- Code sweep on the L2 128 KB build: 16-128 KB footprint 28.1-29.7 cycles per line (L2 hits), 192 KB and up 180
+  (misses); identical with the LCD off. Core 1 gets the whole 128 KB for a sequential loop.
+
+### What didn't work
+- The model's flash/L2 128 KB miss is not explained by: the replacement policy (Step 11), core 0's LCD traffic alone
+  (Step 11), a smaller effective capacity (the sweep above). L2 4-way: V0 bookc 343.6 (board 337.6, LRU 8-way
+  314.0), L2 128 KB bookc 490.0 (board 611.3): closer at 256 KB, still far at 128 KB. Not adopted (found after the
+  validation; it needs its own kernel).
+- Order flipped inside the flash build: book 746.5 vs interp 631.9 on the board, 603.7 vs 628.6 in the model.
+
+### What I learned
+- The model is good where L2 misses are few and cheap (PSRAM at 256 KB: the shipping configuration), and should not
+  be trusted for decisions that move many lines between L2 and flash or a smaller L2 until the L2 is understood.
+
+### What was tricky to build
+- Keeping prediction before measurement for every variant: each prediction is committed before its flash.
+
+### What warrants a second pair of eyes
+- §13.4's split uses the model's attribution; the hram4 confirmation checks its largest item, not the whole split.
+
+### What should be done in the future
+- A set-conflict kernel for the L2 (associativity, indexing), core 0's L2 traffic while the LCD runs; then p4-v2.
+- Caps 1/8/32/128 and the device fast-path variants (V4-V7) were not run: recompiled games per variant.
+
+### Code review instructions
+- `various/validation-table.txt`, design doc §13.
+
+### Technical details
+- The 7 LCD-off runs: `various/bench-v0-lcdoff.jsonl`, `various/bench-l2-128-lcdoff.jsonl`.

@@ -705,5 +705,171 @@ variant); a counter that does not count what its name says (then it is reported 
 
 ## 13. Results
 
-(Added when the implementation is done: calibrated parameters with sources, model vs board per kernel, the
-validation table, misses, the glue-versus-structure answer and its confirmation, the limits as measured.)
+The model exists (`costmodel/`), runs the firmware ELF itself, and was calibrated on 283 kernels and validated on 31
+game runs measured on the chip (24 in the validation table, 7 more with the LCD off). This section gives the numbers; the diary (`log/01-diary-cost-model.md`, Steps 4-12)
+has every command and every failure. The short version:
+
+- **Where it is right.** With the L2 at its normal 256 KB, every game run is within 7.9 % of the chip (mean 2.1 %
+  on V0), 63 of 64 pairs keep their order, and no ratio is off by more than 8.5 %. The model's instruction counts
+  agree with `minstret` to within 0.7 %, and the guest clock (and, with a drawing renderer, the frame hash) equals the
+  host's after every one of 3,000 frames in every run.
+- **The 128 µs question.** In the model the gap between bookc and gcc (SML) is 47 % the book's generated code and
+  53 % glue, and the largest glue item is one the book's code never shows: the two 127-byte HRAM copies per slice
+  run byte by byte because `gb_t.hram` sits at an odd offset. Predicted: aligning it saves 45.8 µs per frame in
+  bookc. Measured on the chip: 46.5 µs (book: predicted 42.6, measured 44.9; gcc and interp unchanged on both sides).
+- **Where it is wrong.** With the L2 shrunk to 128 KB the model is 8-22 % too fast, and with code in flash 7-29 %
+  too fast; it keeps rankings mostly (253 of 265 pairs overall) but not ratios (92 of 276 pairs off by more than
+  15 %, all of them involving those builds). Whatever the L2 does on the chip beyond an 8-way LRU cache holding core
+  1's lines, it costs little when the L2 misses go to PSRAM at 256 KB and a lot when they go to flash or when the
+  L2 is half as large (§13.5).
+
+### 13.1 What changed against the design
+
+| Design (§5) | Implementation | Why |
+|---|---|---|
+| latency parameters (`lat.l2Hit`, `cpu.*`) added along a timeline | every cycle charged to an **event class** (`retire`, `hz.load`, `br.nobtb`, `br.mis`, `ret.miss`, `jalr`, `i.l2`, `i.psram`, `i.flash`, `d.l2`, `d.psram`, `d.xl2`, `s.psram`, `stub`, ...) with a cost per event | the costs become linear in the event counts, so they can be fitted (NNLS) and every residual reported |
+| the divide's latency a parameter | `divUse` 0 (ALU consumer), `divToMd` 1 (mul/div consumer) | `div_x` and `divu_chain` kernels: a divide result is ready for the next ALU instruction for every operand pair tried |
+| taken-branch cost by BTB hit/miss | by BTB hit/miss **and** distance to the previous taken transfer (`br.hit0/1/2`); RAS-predicted returns do not count as a previous transfer | `br_g1..5`, `j_g1..3`, `depth1..8` |
+| memcpy stub: a size table | size table for equally aligned pointers, a second table when `(dst ^ src) & 3` ≠ 0 (byte copy), and the ROM routines' instructions reported for `minstret` comparisons | the HRAM copies (§13.4) |
+| loads from PSRAM one class | image PSRAM (text/rodata, XIP) separate from heap PSRAM (`d.xl2`, `d.xpsram`) | `dstride rodata` vs `dstride psram`; weakly determined (§13.2) |
+| `PCER/PCMR/PCCR` counters | absent on the P4; `mcycle`, `minstret`, `mhpmcounter8` (mispredictions), `9` (conditional branches), `13` (stores), and the cache's access counters (`HIT_CNT` counts accesses, `MISS_CNT` counts stall cycles; the L2's are shared by both cores) | `cal info`, kernels with known counts |
+
+### 13.2 Calibrated parameters (`costmodel/params/p4-v1.json`)
+
+Fitted by non-negative least squares over 196 kernels (rms 2.0 %, worst 13.2 %), data `various/cal-v0-cal3.jsonl`,
+firmware rev. 3 (`build/cm/elf/v0-cal3.elf`). Cycles per event at 360 MHz:
+
+| Class | Cost | Main kernels |
+|---|---|---|
+| base | 1 per instruction | `alu_ind`, `c_add`, `c_mix` (RVC costs nothing extra) |
+| load-use (distance 1), mul-use, div->mul/div | 1, 1, 1 (not fitted: read directly) | `lw_chain`, `mul_dep`, `divu_chain` |
+| store-then-load same word | 2 | `st_ld_same` (`st_ld_diff`: 0) |
+| taken, BTB hit, previous taken 1 / 2 / ≥3 instructions earlier | 0.53 / 0.93 / 0.005 | `br_t4..14`, `br_g1..5`, `loop` |
+| taken, BTB miss | 2.00 | `br_t24..64`, `j_16..64` |
+| conditional mispredicted | 3.66 | `br_rand`, `br_pat16` |
+| return predicted / mispredicted (RAS 4) | 0.55 / 4.14 | `depth1..8` |
+| indirect jump (not a return) | 3.45 | `jalr1`, `jr_tab` |
+| L1 I miss, L2 hit / PSRAM / flash | 12.2 / 164.2 / 1,397 | `code` sweeps (flash: `p4-v1-flash.json`) |
+| L1 D load miss, L2 hit / PSRAM / SRAM / flash | 8.2 / 154.4 / 9.0 / 1,390 | `chase`, `dstride` sweeps |
+| same, image in PSRAM (XIP), L2 hit / miss | 9.0 / 154.8 | `dstride rodata` |
+| L1 D store miss, L2 hit / PSRAM | 5.8 / 163.5 | `sstride` |
+| ROM memcpy, 127 bytes, aligned / not | 136.8 / 650.3 (+ cache accesses) | `memcpy` with offsets |
+| ROM `__ctzsi2` | 15.3 | `ctz` |
+| measurement overhead | 214.6 per kernel run | intercept |
+
+Kernels the model does not represent, excluded from the fit and reported: `br_nt` (the chip mispredicts twice per
+iteration, every BHT index function tried gives once: -5.8 %), `br_t16` (17 taken branches in a 16-entry BTB: the
+chip keeps some, LRU none: +33 %), back-to-back taken branches `br_t4..14`, `j_4`, `j_8` (-5..-9 %); after the fit
+`call8` +13 %, `call_leaf3` -7 %.
+
+Geometry (not fitted): L1 I 16 KB 4-way, L1 D 64 KB 2-way, L2 256 KB 8-way, 64-byte lines, LRU; BHT 4096 2-bit
+counters indexed by 12 bits of global history; BTB 16 entries; RAS 4.
+
+### 13.3 Validation
+
+All runs: 3,000 frames, keys from `tools/gbrv.py` START, monkey 77:500, renderer none, firmware and model on the
+same ELF; model parameters fixed before the runs (p4-v1; p4-v1-flash for the flash build). µs per frame:
+
+| Run | Board | Model | Error | Board instr/frame | Model instr/frame |
+|---|---|---|---|---|---|
+| V0 SML gcc | 208.1 | 205.0 | -1.5 % | 49,740 | 49,490 |
+| V0 SML book | 416.0 | 400.3 | -3.8 % | 92,937 | 92,559 |
+| V0 SML bookc | 337.6 | 314.0 | -7.0 % | 77,715 | 77,386 |
+| V0 SML interp | 630.8 | 626.9 | -0.6 % | 166,032 | 165,515 |
+| V0 Metroid II gcc | 259.8 | 251.2 | -3.3 % | 60,192 | 59,996 |
+| V0 Metroid II interp | 850.3 | 846.2 | -0.5 % | 223,457 | 222,889 |
+| V0 SML2 gcc | 320.6 | 320.5 | 0.0 % | 82,206 | 81,974 |
+| V0 SML2 interp | 1075.0 | 1069.8 | -0.5 % | 282,219 | 281,512 |
+| hram4 SML gcc | 208.2 | 205.2 | -1.4 % | 49,728 | 49,478 |
+| hram4 SML book | 371.1 | 357.7 | -3.6 % | 76,203 | 75,853 |
+| hram4 SML bookc | 291.1 | 268.2 | -7.9 % | 60,979 | 60,680 |
+| hram4 SML interp | 630.8 | 626.9 | -0.6 % | 166,032 | 165,515 |
+| L2 128 KB SML gcc | 261.4 | 225.7 | **-13.6 %** | 49,774 | 49,490 |
+| L2 128 KB SML book | 835.8 | 770.0 | -7.9 % | 93,201 | 92,559 |
+| L2 128 KB SML bookc | 611.3 | 476.2 | **-22.1 %** | 77,887 | 77,386 |
+| L2 128 KB SML interp | 631.5 | 626.9 | -0.7 % | 166,032 | 165,515 |
+| L2 128 KB Metroid II gcc | 406.1 | 321.9 | **-20.7 %** | 60,284 | 59,996 |
+| L2 128 KB SML2 gcc | 467.3 | 389.4 | **-16.7 %** | 82,298 | 81,974 |
+| flash-XIP SML gcc | 228.9 | 211.8 | -7.5 % | 49,754 | 49,490 |
+| flash-XIP SML book | 746.5 | 603.7 | **-19.1 %** | 93,145 | 92,559 |
+| flash-XIP SML bookc | 496.1 | 354.1 | **-28.6 %** | 77,814 | 77,386 |
+| flash-XIP SML interp | 631.9 | 628.6 | -0.5 % | 166,032 | 165,515 |
+| flash-XIP Metroid II gcc | 322.9 | 265.5 | **-17.8 %** | 60,232 | 59,996 |
+| flash-XIP SML2 gcc | 372.2 | 337.3 | -9.4 % | 82,239 | 81,974 |
+
+Pairs (criterion §7.3; ties < 2 % apart on the board not counted):
+
+| Set | Runs | Pairs (ties) | Same order | Ratio error > 15 % | Worst ratio error |
+|---|---|---|---|---|---|
+| V0 | 8 | 28 (0) | 27 of 28 | 0 | 7.0 % |
+| V0 + hram4 | 12 | 66 (2) | 63 of 64 | 0 | 8.5 % |
+| + L2 128 KB | 18 | 153 (6) | 144 of 147 | 44 | 28.3 % |
+| + flash-XIP (all) | 24 | 276 (11) | 253 of 265 | 92 | 40.1 % |
+
+Misses in order (board / model, µs): V0 SML bookc vs V0 SML2 gcc (337.6 / 320.6 against 314.0 / 320.5); within the
+flash build, SML book vs SML interp (746.5 / 631.9 against 603.7 / 628.6) — on flash the book engine is slower than
+the interpreter, and the model does not see it; the other ten each pair an L2 128 KB or flash run with another
+run. Every pair above 15 % involves an L2 128 KB or a flash run.
+
+Components (V0, per frame, board / model): conditional branches SML gcc 8,526 / 8,272, interp 35,769 / 35,482;
+stores 5,783 / 5,245 and 19,575 / 19,003; mispredictions 1,056 / 878 and 4,057 / 3,331 — the model's predictor
+mispredicts 17-20 % less than the chip's (its `br_nt` miss, at about 3.7 cycles each: under 1 % of a frame). The
+book engines' branch and store counts on the board include the ROM memcpy's byte loops, which the model's stub
+reports as instructions only.
+
+Not done: caps 1/8/32/128 and before/after the device fast paths (§7.2 V4-V7): they need recompiled games or old
+runtime sources per variant; the runs above already show where the model holds and where it does not.
+
+### 13.4 Glue or structure: the answer
+
+Model breakdown, SML, V0 firmware, µs per frame (`various/model-v0-sml-*.json`):
+
+| Group | gcc | bookc | book |
+|---|---|---|---|
+| compiled code (gcc regions / bookc regions / book image) | 101.0 | 152.5 | 233.6 |
+| glue (`slice`, `after`, `gbx_dev_rd/wr`, HRAM copies) | — | 80.1 (copies 57.9) | 80.8 (copies 57.8) |
+| dispatcher (`gb_run_frame`, lookups) | 25.2 | 4.9 | 5.1 |
+| devices | 61.7 | 59.0 | 59.5 |
+| interpreter (blocks the engine cannot run) | 14.4 | 11.1 | 12.0 |
+| driver, renderer none, other | 2.6 | 6.3 | 9.3 |
+| **total (board)** | **205.0 (208.1)** | **314.0 (337.6)** | **400.3 (416.0)** |
+
+The model's bookc - gcc gap is 109.0 µs (board 129.5): **structure 51.5 µs** (the regions: more instructions,
+29,617 per frame against 21,326, and more L2 instruction fetches), **glue 59.8 µs** (glue + dispatch: 85.0 against
+gcc's 25.2), other -2.3. Of the glue, 57.9 µs are the two 127-byte HRAM copies per slice (32 per frame: 20.2 slices per
+frame, 8.5 of them empty, which copy in only), and 45 µs of that is the byte-by-byte copy: `offsetof(gb_t, hram)`
+is 0xa845 and the ROM's memcpy copies words only when both pointers are equally aligned.
+
+Confirmation on the chip (build `hram4`, `GB_HRAM_ALIGN=4`, prediction committed in 25de25a before the flash):
+
+| SML | V0 board | hram4 board | Board change | Model change |
+|---|---|---|---|---|
+| gcc | 208.1 | 208.2 | +0.1 | +0.2 |
+| book | 416.0 | 371.1 | -44.9 | -42.6 |
+| bookc | 337.6 | 291.1 | -46.5 | -45.8 |
+| interp | 630.8 | 630.8 | 0.0 | 0.0 |
+
+So: of the 128 µs, 46.5 were one misaligned array. With HRAM aligned the gap on the board is 83 µs; in the model
+(63.0 µs) 51.5 µs of it is the book's code and 14.1 µs the remaining glue (glue + dispatch 39.3 against gcc's
+dispatcher 25.2: register copies, `after()`, the device wrappers, the aligned copies), other -2.6.
+
+### 13.5 Limits as measured
+
+| Left out | Measured | Size |
+|---|---|---|
+| core 0 (LCD task, its PSRAM reads, DMA) | `lcd off` on the board vs model's picture copy alone | SML gcc 3.1 µs, bookc 6.5 µs per frame at L2 256 KB; 18-21 µs at L2 128 KB |
+| the L2 beyond an 8-way LRU cache of core 1's lines | L2 128 KB and flash runs; flash `code`/`dstride rodata` at 128-256 KB (-15..-27 %) | model 8-29 % too fast when L2 misses are many or expensive. Not core 0's LCD traffic alone (LCD off: 18-21 µs of it). Not the replacement policy (random/PLRU/FIFO move the model further away). A code sweep on the L2 128 KB build hits up to 128 KB, so core 1 gets the whole capacity for a sequential loop. A 4-way L2 in the model gives V0 bookc 343.6 (board 337.6) but L2 128 KB bookc only 490.0 (board 611.3): associativity and conflict behaviour need their own kernel |
+| interrupts on core 1, `offer_frame`'s notify | `minstret` - model instructions | 230-710 instructions per frame (0.3-0.7 %) |
+| BHT details | mispredictions board vs model | model 17-20 % fewer; < 1 % of the time |
+| image data (XIP) vs heap PSRAM | `dstride rodata` vs `psram`; flash rodata L2 hits | 9-11 vs 8.2 cycles per L2 hit; varies between runs |
+| PIE renderer | not executed (renderer none) | out of scope |
+
+### 13.6 Next steps
+
+1. Make `hram` aligned by default (a gb.h change for GBRV-002/004; worth 46 µs per frame in bookc, 45 in book).
+2. Measure the L2's associativity and conflict behaviour with a set-conflict kernel (strides of L2 size / ways),
+   and core 0's L2 traffic while the LCD runs; then a p4-v2 and a rerun of the L2 128 KB and flash validation
+   (p4-v1 stays as the validated version).
+3. Reduce the remaining glue (14 µs) and the empty slices (8.5 per frame each costs a copy-in).
+4. Use the model as the cost function for the book's backend and region cap choices (GBRV-004): it reproduces
+   rankings at 256 KB and attributes time per region and per event class.
