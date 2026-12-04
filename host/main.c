@@ -153,7 +153,7 @@ static void sound_frame(gb_t *g, uint32_t f, int hash) {
     fprintf(trace_f, "F %llu %u\n", (unsigned long long)unwrap(g->cyc), n);
     fwrite(s, 4, n, s16_f); /* little-endian hosts: int16 left, right */
   }
-  snd_cum = gb_apu_hash(snd_cum, s, n);
+  if (hash) snd_cum = gb_apu_hash(snd_cum, s, n); /* only when asked: it costs as much as making the samples */
   if (hash) printf("{\"sframe\":%u,\"shash\":\"%08x\",\"scum\":\"%08x\",\"n\":%u}\n", f, gb_apu_hash(GB_APU_HASH0, s, n), snd_cum, n);
 }
 
