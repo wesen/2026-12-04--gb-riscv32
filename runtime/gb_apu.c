@@ -21,6 +21,12 @@
  *      store nothing. The state, and so what the CPU reads, is the same with sound on or off.
  *   6. Dropped: apu_start/apu_log/LOG (the compiled machine's write log; we call the unit at write time) and the
  *      __builtin_trap of stage 1's sample(). APU_STAGE is GB_APU_STAGE, APU_COUNT is GB_APU_COUNT.
+ *   7. (GBRV-008) A log again, of our own: with a->log set, every call that moves time is appended to it with the
+ *      runtime time it was given (gb_apu_write, gb_apu_div, gb_apu_read of NR52, gb_apu_run), and gb_apu_apply makes
+ *      the same call on another unit, so that unit's samples are this one's. And a LAZY mode for the unit that only
+ *      answers reads: catching up runs the frame sequencer's steps alone (seq_to), never the spans, which only clock
+ *      the timers that shape samples; a frame end does nothing unless the sequencer fell 32 steps behind or a rebase
+ *      is due. What a read sees (registers, on flags, length, sweep) changes only at accesses and sequencer steps.
  *
  * The book's own description follows.
  *
@@ -149,6 +155,25 @@ static void trigger(apu_t *a, int i, uint32_t T) {
 }
 
 /* ------------------------------------------------------ the frame sequencer */
+/* (the book's sequence(), its sweep part taken out so that seq_lazy can share it) */
+static inline void sweep_clock(apu_t *a) {
+  struct chan *c = &a->ch[0];
+  uint32_t pace = (a->r[0] >> 4) & 7;
+  if (c->on && --a->sweep_t == 0) {
+    a->sweep_t = pace ? pace : 8;
+    if (a->sweep_on && pace) {
+      uint32_t n = sweep_next(a);
+      if (n > 2047)
+        c->on = 0;
+      else if (a->r[0] & 7) {
+        a->shadow = n;
+        a->r[0x03] = n & 0xff;
+        a->r[0x04] = (a->r[0x04] & 0xf8) | (n >> 8);
+        if (sweep_next(a) > 2047) c->on = 0;
+      }
+    }
+  }
+}
 static void sequence(apu_t *a) {
   uint32_t s = a->step;
   if (!(s & 1))
@@ -156,24 +181,7 @@ static void sequence(apu_t *a) {
       struct chan *c = &a->ch[i];
       if (a->r[BASE[i] + 4] & 0x40 && c->len > 0 && --c->len == 0) c->on = 0;
     }
-  if (s == 2 || s == 6) {
-    struct chan *c = &a->ch[0];
-    uint32_t pace = (a->r[0] >> 4) & 7;
-    if (c->on && --a->sweep_t == 0) {
-      a->sweep_t = pace ? pace : 8;
-      if (a->sweep_on && pace) {
-        uint32_t n = sweep_next(a);
-        if (n > 2047)
-          c->on = 0;
-        else if (a->r[0] & 7) {
-          a->shadow = n;
-          a->r[0x03] = n & 0xff;
-          a->r[0x04] = (a->r[0x04] & 0xf8) | (n >> 8);
-          if (sweep_next(a) > 2047) c->on = 0;
-        }
-      }
-    }
-  }
+  if (s == 2 || s == 6) sweep_clock(a);
   if (s == 7)
     for (int i = 0; i < 4; i++) {
       struct chan *c = &a->ch[i];
@@ -544,8 +552,45 @@ static void advance(apu_t *a, uint32_t T) {
 #endif
 
 /* ------------------------------------------------- (ours) time and the buffer */
+/* (GBRV-008) n frame-sequencer steps of a LAZY unit with the sound on: sequence() without the envelopes, which only
+ * shape samples. No register changes during the steps (the sweep writes NR13 and NR14's low bits, not the length
+ * enable), so the length counters that run are found once; when none runs and channel 1 is off (so its sweep is
+ * idle), a step changes nothing but the step counter. */
+static void seq_lazy(apu_t *a, uint32_t n) {
+  uint32_t lm = 0, s = a->step;
+  for (int i = 0; i < 4; i++)
+    if (a->r[BASE[i] + 4] & 0x40 && a->ch[i].len > 0) lm |= 1u << i;
+  if (!lm && !a->ch[0].on) {
+    a->step = (s + n) & 7;
+    return;
+  }
+  for (; n; n--, s = (s + 1) & 7) {
+    if (!(s & 1))
+      for (uint32_t m = lm; m; m &= m - 1) {
+        int i = __builtin_ctz(m);
+        if (--a->ch[i].len == 0) a->ch[i].on = 0, lm &= ~(1u << i);
+      }
+    if ((s == 2 || s == 6) && a->ch[0].on) sweep_clock(a);
+  }
+  a->step = s;
+}
+
+/* (GBRV-008) a LAZY unit brought to T: the frame sequencer's steps before T, as advance() takes them, and no spans */
+static void seq_to(apu_t *a, uint32_t T) {
+  if (a->seq_at < T) {
+    uint32_t n = (T - 1 - a->seq_at) / SEQ + 1;
+    a->seq_at += n * SEQ;
+    if (a->r[NR52]) seq_lazy(a, n);
+  }
+  if (T > a->now) a->now = T;
+}
+
 /* advance(T) in pieces that fit out[]: when a piece fills it, the buffer's samples are dropped (nobody took them) */
 static void catch_up(apu_t *a, uint32_t T) {
+  if (a->mute == GB_APU_LAZY) {
+    seq_to(a, T);
+    return;
+  }
   for (;;) {
     uint32_t room = OUT_MAX - a->n;
     uint32_t need = (a->mute || T <= a->sample_at) ? 0 : (T - 1 - a->sample_at) / SAMPLE + 1;
@@ -594,6 +639,8 @@ uint8_t gb_apu_read(gb_apu *a, uint32_t cyc, uint16_t addr) {
   uint32_t i = addr - 0xff10u;
   if (i >= 0x20) return a->r[i];
   if (i == NR52) {
+    if (a->mute == GB_APU_NONE) return (uint8_t)(0x70 | a->r[NR52]); /* (GBRV-008) a measurement: no unit */
+    if (a->log) gb_apu_log_put(a->log, cyc, GB_APU_EV_READ, 0);
     catch_up(a, T);
     uint32_t v = 0x70 | a->r[NR52];
     for (int k = 0; k < 4; k++)
@@ -606,6 +653,11 @@ uint8_t gb_apu_read(gb_apu *a, uint32_t cyc, uint16_t addr) {
 void gb_apu_write(gb_apu *a, uint32_t cyc, uint16_t addr, uint8_t v) {
   uint32_t T = unit_time(a, cyc);
   uint32_t i = addr - 0xff10u;
+  if (a->mute == GB_APU_NONE) { /* (GBRV-008) a measurement: no unit, the register stored */
+    a->r[i] = i == NR52 ? v & 0x80 : v;
+    return;
+  }
+  if (a->log) gb_apu_log_put(a->log, cyc, i, v);
   catch_up(a, T);
   if (i >= 0x20) {
     a->r[i] = v;
@@ -643,7 +695,9 @@ void gb_apu_write(gb_apu *a, uint32_t cyc, uint16_t addr, uint8_t v) {
 
 /* a write to DIV at T: a frame-sequencer step if DIV's bit 4 was set */
 void gb_apu_div(gb_apu *a, uint32_t cyc) {
+  if (a->mute == GB_APU_NONE) return;
   uint32_t T = unit_time(a, cyc);
+  if (a->log) gb_apu_log_put(a->log, cyc, GB_APU_EV_DIV, 0);
   catch_up(a, T);
   uint32_t d = a->seq_at - T;
   if (d >= 1 && d <= SEQ / 2 && a->r[NR52]) sequence(a);
@@ -651,12 +705,33 @@ void gb_apu_div(gb_apu *a, uint32_t cyc) {
 }
 
 void gb_apu_run(gb_apu *a, uint32_t cyc) {
-  catch_up(a, unit_time(a, cyc));
+  if (a->log) gb_apu_log_put(a->log, cyc, GB_APU_EV_RUN, a->log->run_v);
+  uint32_t T = unit_time(a, cyc);
+  if (a->mute >= GB_APU_LAZY) {
+    if (a->mute == GB_APU_NONE) return;
+    /* (GBRV-008) nothing to make: the sequencer runs at the next access, unless it fell 32 steps behind (so that no
+     * single access pays for minutes of steps) or the rebase is due (it moves seq_at, which must be current) */
+    if (T < GB_APU_REBASE && (int32_t)(T - a->seq_at) < (int32_t)(32 * SEQ)) return;
+    seq_to(a, T);
+  } else {
+    catch_up(a, T);
+  }
   if (a->now >= GB_APU_REBASE) { /* (ours) keep unit times far below 2^32: move time 0 forward */
     uint32_t d = a->now & ~(SAMPLE - 1);
     a->base += d, a->now -= d, a->seq_at -= d, a->sample_at -= d;
     for (int i = 0; i < 4; i++) a->ch[i].next -= d; /* read only while a channel is on */
   }
+}
+
+int gb_apu_apply(gb_apu *a, const gb_apu_ev *e) {
+  uint32_t op = e->opv & 0xff, v = (e->opv >> 8) & 0xff;
+  if (op < 0x30) gb_apu_write(a, e->cyc, (uint16_t)(0xff10 + op), (uint8_t)v);
+  else if (op == GB_APU_EV_DIV) gb_apu_div(a, e->cyc);
+  else if (op == GB_APU_EV_READ) (void)gb_apu_read(a, e->cyc, 0xff26);
+  else if (op == GB_APU_EV_RUN) { gb_apu_run(a, e->cyc); return 1; }
+  else if (op == GB_APU_EV_RESET) gb_apu_reset(a, e->cyc);
+  else if (op == GB_APU_EV_MUTE) a->mute = (uint8_t)v;
+  return 0;
 }
 
 uint32_t gb_apu_hash(uint32_t h, const uint32_t *s, uint32_t n) {
