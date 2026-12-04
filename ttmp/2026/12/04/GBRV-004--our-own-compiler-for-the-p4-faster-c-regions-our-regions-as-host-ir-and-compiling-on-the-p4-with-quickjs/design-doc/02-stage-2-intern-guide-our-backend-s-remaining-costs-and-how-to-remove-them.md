@@ -12,12 +12,22 @@ Topics:
 DocType: design-doc
 Intent: long-term
 Owners: []
-RelatedFiles: []
+RelatedFiles:
+    - Path: repo://costmodel/gbrun.js
+      Note: engines ours/oursc, chain group
+    - Path: repo://hir/ours/asm.js
+      Note: tailCalls, stripSaves, wrapper (T2, T4a)
+    - Path: repo://hir/ours/bits.js
+      Note: threadEdges drops unreachable blocks
+    - Path: repo://hir/ours/chain.js
+      Note: C and assembler helpers, entry routine
+    - Path: repo://hir/ours/module.js
+      Note: chainExits (T2/T3)
 ExternalSources: []
-Summary: "Where the P4 time of our own compiler's code (Track B Stage 1, engine ours) goes against gcc's, the techniques that can remove it (slow-path calling convention and cold-code placement, chaining between regions, inline caches, pinned guest registers), each with pseudocode, a prediction from GBRV-003's cycle model and acceptance tests; then the plan to beat gcc on SML and run all three games on ours."
+Summary: 'Where the P4 time of our own compiler''s code (Track B Stage 1, engine ours) went against gcc''s, the techniques that remove it (chaining between regions by tail calls, run-time targets through the dispatcher''s cache, an entry routine instead of callee-saved saves, the allocator''s rare-call rule off), each with pseudocode, a prediction from GBRV-003''s cycle model and acceptance tests; results: ours beats gcc on the board by 4.6-7.7% on SML, Metroid II and SML2, all hash lists equal.'
 LastUpdated: 2026-12-04T12:26:57.075870503-05:00
-WhatFor: "Onboarding for Track B Stage 2 and the record of its predictions before the board measured them."
-WhenToUse: "Before changing hir/ours/, hir/rv32/ or the dispatcher for speed; when reading GBRV-004's Stage 2 diary steps."
+WhatFor: Onboarding for Track B Stage 2 and the record of its predictions before the board measured them.
+WhenToUse: Before changing hir/ours/, hir/rv32/ or the dispatcher for speed; when reading GBRV-004's Stage 2 diary steps.
 ---
 
 # Stage 2 intern guide: our backend's remaining costs and how to remove them
@@ -301,7 +311,20 @@ caller-saved registers would add about 30 instructions to each, more than the sa
 (see T4a), dropped. The saves around slow calls stay the largest item (§3.5, 1,138 instructions); with T4a the
 callee-saved registers cost a region nothing, so the allocator's `shrinkWrap: false` (which stops treating rare calls
 as a reason to keep values in caller-saved registers) should move the values that cross slow calls into s-registers
-without the spills of `callSaves: false`: ⟨P1b⟩.
+without the spills of `callSaves: false`. Interpreter (SML, regions, RV32 instructions per frame): `--chain --enter`
+15,729; with `callSaves: false` 16,087; with `shrinkWrap: false` **15,251** (gcc 15,805), stack loads 1,298 and
+stores 461 against 1,425 and 698.
+
+**Prediction for the board firmware** (build/fw-s2, after the merge of GBRV-005's sound, which the model and the
+board now run every frame: about 20,000 more instructions per frame for every engine). Model, SML, µs per frame:
+gcc **256.1**, ours with `--chain --enter --ra '{"shrinkWrap":false}'` **241.5** (-14.6, -5.7%): region code
+94.6 µs (Stage 1 102.4 before the merge, gcc 94.9), dispatcher 4.6, the entry routine and helpers 3.8. With the
+model's usual -1.7% the board should show about 260 against 246. The same firmware's `oursc` slot holds chaining
+alone (`--chain`): model **247.8**.
+
+**Prediction for the three-game firmware** (build/fw-3g, `scripts/33`; model with GBRV-003's V0 heap addresses for
+Metroid II and SML2, `scripts/34`), µs per frame, gcc -> ours: Metroid II **261.0 -> 243.1** (-6.9%), SML2
+**366.4 -> 343.3** (-6.3%).
 
 ### 4.5 T4b — guest registers pinned in host registers across regions (not built)
 
@@ -324,7 +347,7 @@ the loads and stores it removes (about 26). Its upper bound: SML enters about 57
 stores plus 7 for the counter is about 30 instructions per transition, about 1,700 per frame.
 
 **Prediction.** Upper bound about 1,700 instructions per frame; at the model's CPI of about 1.48 and 360 MHz, about
-7 µs per frame on SML. Not built in Stage 2 (§9 of the results says what it would take).
+7 µs per frame on SML. Not built in Stage 2 (§9.5).
 
 ## 5. How the predictions were made
 
@@ -356,16 +379,19 @@ over gcc (it says -0.1). Differences between variants of the same engine are wha
 Every variant, before the board:
 
 1. `make cpu-test`; `scripts/20-ours-optest.sh` (1,151 opcode variants against `emit.js`).
-2. Stage 0 still identical where shared code changed: `scripts/15-ours-host-build.sh GAME`, `16-ours-check.sh`.
-3. Stage 1 in the book's RV32 interpreter: `scripts/26-ours-rv32-elf.sh GAME ours [options]`,
-   `27-ours-rv32-check.js GAME ours 8000 mix` — identical on all three games, calling-convention checks on.
-4. The model on the firmware ELF (`costmodel/gbrun.js ... --engine ours`), against the baseline: the prediction is
-   written into the diary *before* the board run.
+2. `scripts/31-stage2-gate.sh [GAMES] -- OPTIONS`, game by game: the host's Stage 0 build of the same module
+   (`15-ours-host-build.sh --keep-c [--chain]`, `16-ours-check.sh`: 8,000-frame hash lists compiled and interpreted,
+   4,000 frames of lockstep), then Stage 1 in the book's RV32 interpreter (`26-ours-rv32-elf.sh GAME ours OPTIONS`,
+   `27-ours-rv32-check.js GAME ours 8000 mix`: identical to the reference, calling-convention checks on).
+3. The firmware (`28-ours-firmware-prep.sh` with `OURS_ARGS`, `OURSC_ARGS`, `FW_DIR`; `33-fw-three-games.sh`) and
+   the model on its ELF (`36-stage2-model-runs.sh`, `34-model-game.sh`, reports by `37-stage2-model-report.js`): the
+   prediction is written into this guide and the diary *before* the board run.
 
 On the board (`tools/board-lock.sh acquire stage2` first, at most about 30 minutes, release after; flash our own
-firmware at the start of every session): GBRV-002 `scripts/24-board-hash-list.py GAME ours compiled
-build/hir/ref/GAME-compiled.txt 8000` ("0 differ"), then `tools/gbrv.py bench sml,metroid2,sml2 3000 none` with
-`engine ours` set on the console (the bench keeps the engine).
+firmware at the start of every session, `python3 -I tools/gbrv.py flash BIN`): `scripts/32-board-bench.py GAMES
+ENGINES 3000 2 --hashes 8000` — per engine the 8,000-frame hash list (GBRV-002 `scripts/24-board-hash-list.py`, "0
+differ") and two 3,000-frame runs, renderer none; `sound off` / `sound on` on the console around it for the
+CPU-only numbers.
 
 ## 8. Three games on `ours` in 8 MB
 
@@ -376,7 +402,84 @@ is 0.75 and 1.23 MB plus 86 and 106 KB of jump tables, about 2.2 MB more; Stage 
 1.5 MB more and does not fit. So the three-game firmware has `ours` for all three games and `oursc` for SML only
 (`OURSC=0` in `scripts/28` for the other two, `OURS_GAMES="sml;metroid2;sml2"`, `HIR_GAMES=none`).
 
-## 9. References
+## 9. Results
+
+**Stage 2 beats gcc on all three games, on the board, by 4.6-7.7%**, with every frame hash equal to the host's on
+8,000 frames. The options: `hir/ours/build.js --backend book --chain --enter --ra '{"shrinkWrap":false}'` (T2, T3,
+T4a and the allocator change of §4.4). The model's predictions of the differences held within 1 µs on SML and Metroid
+II; T4b was not needed and is not built.
+
+### 9.1 On the chip
+
+All runs: `scripts/32-board-bench.py`, 3,000 frames of the bench input, renderer none, compiled mode, two runs each
+(the two runs differ by at most 0.6 µs); hash lists: 8,000 frames against `build/hir/ref/GAME-compiled.txt`, "0
+differ" for every engine listed. The firmware now carries GBRV-005's sound unit, which runs in every engine; with
+sound on it also mixes samples. µs per frame (`various/stage2-board-bench*.txt`):
+
+| firmware | sound | game | gcc | ours (Stage 2) | | chaining alone (`oursc` slot) |
+|---|---|---|---:|---:|---:|---:|
+| fw-s2 (SML only) | on | SML | 280.2 | **265.1** | -5.4% | 273.1 |
+| fw-s2 | off | SML | 202.6 | **187.9** | -7.3% | 195.8 |
+| fw-3g (three games) | on | SML | 281.4 | **266.6** | -5.3% | 278.2 |
+| fw-3g | on | Metroid II | 286.1 | **268.1** | -6.3% | |
+| fw-3g | on | SML2 | 390.0 | **371.9** | -4.6% | |
+| fw-3g | off | SML | 203.6 | **189.3** | -7.0% | |
+| fw-3g | off | Metroid II | 227.8 | **210.2** | -7.7% | |
+| fw-3g | off | SML2 | 270.6 | **252.1** | -6.8% | |
+
+The goal "beat gcc's 188.3 µs on SML": that number was measured before the sound unit existed. In today's firmware
+with sound off, gcc runs SML at 202.6 µs and ours at **187.9**, under the old 188.3 as well. Stage 1 (195.2 against
+188.3, +3.7%) is now -7.3%: about 11 percentage points.
+
+### 9.2 Prediction against measurement
+
+| | model Δ (µs) | board Δ (µs) |
+|---|---:|---:|
+| SML, chaining alone against gcc (fw-s2, sound on) | -8.3 | -7.1 |
+| SML, Stage 2 against gcc (fw-s2) | -14.6 | -15.1 |
+| Metroid II, Stage 2 against gcc (fw-3g) | -17.9 | -18.0 |
+| SML2, Stage 2 against gcc (fw-3g) | -23.1 | -18.1 |
+
+The model's absolute numbers are 8-9% under the board with sound on (gcc SML 256.1 against 280.2), against -1.7%
+before the merge: the sound unit's code is new to it. Its differences between engines held: within 1.2 µs on SML and
+0.1 µs on Metroid II; SML2's it overestimated by 5 µs (that run used heap addresses from GBRV-003's V0 firmware, the
+only ones recorded for SML2). The two techniques it said to drop (`callSaves: false`, +4.2 µs; `--farcall`,
++0.5 µs) were not measured on the chip.
+
+### 9.3 Where the gain comes from (RV32 instructions per frame, interpreter, 8,000 frames)
+
+| | gcc: regions + dispatcher | Stage 1 | Stage 2: regions + helpers + dispatcher | |
+|---|---:|---:|---:|---:|
+| SML | 15,805 + 4,530 = 20,335 | 16,837 + 4,530 | 15,251 + 818 + 879 = **16,948** | -16.7% |
+| Metroid II | 18,255 + 5,424 = 23,679 | 20,155 + 5,424 | 17,943 + 803 + 559 = **19,305** | -18.5% |
+| SML2 | 29,151 + 9,531 = 38,682 | 30,540 + 9,531 | 27,706 + 855 + 339 = **28,900** | -25.3% |
+
+- Chaining (T2, T3) took the dispatcher from 4,530 to 870 instructions per frame on SML and the dispatcher-level
+  region calls from 56.7 to 5.7 per frame (model); in µs, the model's dispatcher went 21.2 -> 4.5.
+- T4a removed about 17 saves and restores per region entered; with it, `shrinkWrap: false` moved the values that
+  cross slow-path calls into callee-saved registers: SML's region code now executes fewer instructions than gcc's
+  (15,251 against 15,805), where Stage 1 executed 6.5% more.
+- Region text (firmware, linked, RVC): SML 446,760 bytes against gcc's 364,742 (+22%; Stage 1 +37.5%), Metroid II
+  685,426 / 532,006 (+29%), SML2 1,114,426 / 885,610 (+26%). Jump tables come on top, in .rodata.
+
+### 9.4 Three games in 8 MB
+
+fw-3g (`scripts/33-fw-three-games.sh`): gcc and Stage 2 regions for all three games, the chaining-only variant for
+SML in the `oursc` slot; no Stage 0 for Metroid II and SML2 and no book image (Phase B). 0x6cc2b0 bytes, 15% of the
+8 MB partition free. Dropped to make room: `oursc` (Stage 0) for Metroid II and SML2, and the book's RV32 image
+(`GBRV_HIR_GAMES=none`), which was already out of the Stage 1 board firmware.
+
+### 9.5 What is left
+
+- T4b (guest registers pinned across regions): about 30 instructions per region entered, 1,700 per frame on SML
+  (model: about 7 µs); needs a fork of the book's allocator (§4.5).
+- Far calls: our regions are linked more than 1 MiB from the slow paths; a link order that places them near (or a
+  near veneer per file) would turn `auipc; jalr ra` into `jal` without the model's `jalr` penalty of `--farcall`.
+- Jump tables for the entry switch and `again` (48 unpredicted `jr` per frame in Stage 1); with chaining most entries
+  come from known exits, so a direct entry per block (an extra symbol per entry) would skip them.
+- The model with sound: recalibrate or add a kernel for the sound unit's code before using absolute numbers again.
+
+## 10. References
 
 - First guide (`design-doc/01-*.md`) §7.2 (Stage 1 as built), diary `log/02` Steps 10-12.
 - GBRV-003 design doc §8 (the model's workload), §13 (results, validation, limits).

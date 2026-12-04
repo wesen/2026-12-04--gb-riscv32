@@ -1,0 +1,16 @@
+# GBRV-004 Stage 2 on the board (scripts/32-board-bench.py), lease stage2 from 2026-12-04T14:06.
+# Firmware build/fw-s2 (branch at bc3e17c + main 6fcf07c with GBRV-005 sound): SML gcc; ours = --chain --enter
+# --ra '{"shrinkWrap":false}'; oursc slot = --chain alone. Renderer none, compiled mode, 3,000 frames, START keys,
+# monkey 77:500. Hash lists: 8,000 frames against build/hir/ref/sml-compiled.txt.
+ours   sml       hash list 8000 (exit 0): sml engine=ours mode=compiled: 8000 frames compared (8000 from the board, 8000 in build/hir/ref/sml-compiled.txt), 0 differ (21 s)
+ours   sml       run 1:    265.0 us/frame  compiled_share=0.954 hash=ba80e5c5
+ours   sml       run 2:    265.1 us/frame  compiled_share=0.954 hash=ba80e5c5
+ours   sml       mean    265.1 us/frame  (engine ours, mode ours)
+oursc  sml       hash list 8000 (exit 0): sml engine=oursc mode=compiled: 8000 frames compared (8000 from the board, 8000 in build/hir/ref/sml-compiled.txt), 0 differ (21 s)
+oursc  sml       run 1:    273.1 us/frame  compiled_share=0.954 hash=ba80e5c5
+oursc  sml       run 2:    273.2 us/frame  compiled_share=0.954 hash=ba80e5c5
+oursc  sml       mean    273.1 us/frame  (engine oursc, mode oursc)
+gcc    sml       hash list 8000 (exit 0): sml engine=gcc mode=compiled: 8000 frames compared (8000 from the board, 8000 in build/hir/ref/sml-compiled.txt), 0 differ (21 s)
+gcc    sml       run 1:    280.2 us/frame  compiled_share=0.954 hash=ba80e5c5
+gcc    sml       run 2:    280.3 us/frame  compiled_share=0.954 hash=ba80e5c5
+gcc    sml       mean    280.2 us/frame  (engine gcc, mode compiled)

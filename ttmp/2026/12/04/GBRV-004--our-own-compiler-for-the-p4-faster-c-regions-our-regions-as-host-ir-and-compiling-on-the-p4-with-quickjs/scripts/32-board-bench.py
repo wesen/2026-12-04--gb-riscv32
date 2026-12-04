@@ -27,8 +27,8 @@ for game in games:
         if hashes:
             r = subprocess.run([sys.executable, '-I', hl, game, engine, 'compiled', f'build/hir/ref/{game}-compiled.txt',
                                 str(hashes)], capture_output=True, text=True)
-            last = (r.stdout.strip().splitlines() or ['(no output)'])[-1]
-            print(f'{engine:6s} {game:9s} hash list {hashes}: {last}', flush=True)
+            verdict = next((l for l in r.stdout.splitlines() if ' differ' in l), '(no verdict) ' + r.stdout[-200:])
+            print(f'{engine:6s} {game:9s} hash list {hashes} (exit {r.returncode}): {verdict}', flush=True)
         s = gbrv.open_port()
         stats = [l for l in gbrv.command(s, 'stats', echo=False) if '"ev":"stats"' in l]
         renderer0 = stats[0].split('"renderer":"')[1].split('"')[0] if stats else 'words'

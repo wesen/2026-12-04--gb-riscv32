@@ -20,8 +20,8 @@
 - [x] Track B / B1.1: hir/asm.js and hir/rv32 for our module: host-function map, global region symbols, jump tables only <!-- t:l0kq -->
 - [x] Track B / B1.2: host check: runtime + Stage 1 code (rv32imf, no RVC) in the book's RV32 interpreter, 300 frames identical <!-- t:74lq -->
 - [x] Track B / B1.3 BOARD: engine ours: hash list, bench, text size (identical; 195.2 us vs gcc 188.3; region text 486 vs 354 KB) <!-- t:6i7x -->
-- [ ] Track B / B2.1: Stage 2a in C: global register variables, sibling-call chaining, an inline cache for RET; host and BOARD <!-- t:2aan -->
-- [ ] Track B / B2.2: if 2a pays: pinned registers, cross-region jtail and inline caches in our backend fork; GBRV-003 model; BOARD <!-- t:sxif -->
+- [x] Track B / B2.1: Stage 2 as built in our backend (not in C): chaining by tail calls (T2), run-time targets via the dispatcher's lcache (T3), entry routine instead of callee-saved saves (T4a), shrinkWrap:false; gate on three games; BOARD (ours beats gcc 4.6-7.7%, all hash lists equal; design-doc/02 §9) <!-- t:2aan -->
+- [ ] Track B / B2.2: T4b pinned guest registers across regions (needs a fork of the book's allocator), near calls to the slow paths, direct block entries (design-doc/02 §9.5) <!-- t:sxif -->
 - [ ] Track B / B3.1: QuickJS guard (scripts/14-node-vs-qjs.sh) for all three games <!-- t:ej12 -->
 - [ ] Track B / B3.2: per-region records from the host; compile one region from its record under host QuickJS within a heap and time budget <!-- t:041r -->
 - [ ] Track B / B3.3: bit-set liveness in the allocator; a trimmed bundle <!-- t:o457 -->
@@ -29,3 +29,4 @@
 - [ ] Track B / B3.5: firmware with QuickJS linked (build only): size, heap after boot <!-- t:2zmf -->
 - [ ] Track B / B3.6 BOARD: executable memory test (ret in PSRAM with protection off, a .text slot with an MMU alias, internal RAM) <!-- t:ip62 -->
 - [ ] Track B / B3.7 BOARD: calibrate, compile a region on the chip, compile while playing, swap it in, hash list identical <!-- t:am9x -->
+- [x] Track B / B2.3 BOARD: Metroid II and SML2 on engine ours in one firmware within 8 MB (fw-3g, 15% free; oursc for SML only, no book image) <!-- t:l2et -->

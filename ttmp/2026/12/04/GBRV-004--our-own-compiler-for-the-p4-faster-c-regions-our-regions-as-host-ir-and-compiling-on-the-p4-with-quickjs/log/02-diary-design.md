@@ -1136,3 +1136,134 @@ cross slow calls into them: SML's regions 15,729 -> 15,251 instructions per fram
 ### Technical details
 - Interpreter, SML, region instructions per frame: Stage 1 16,837; `--chain` 16,469; `--chain --enter --farcall`
   15,729; `+ callSaves:false` 16,087; `--chain --enter --ra shrinkWrap:false` 15,251; gcc 15,805.
+
+## Step 17: The final variant passes the gate on all three games; predictions for the board firmware; guide uploaded
+
+The Stage 2 options `--chain --enter --ra '{"shrinkWrap":false}'` pass the gate on SML, Metroid II and SML2, with
+cpu-test and the opcode differential test. The model on the board firmware (sound included) predicts SML at 241.5 µs
+per frame for ours against 256.1 for gcc. The guide, with every prediction, went to the reMarkable before any board
+run.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 13
+**Assistant interpretation:** Gate, predict, upload, then the board.
+**Inferred user intent:** see Step 13
+**Commit (code):** bc3e17c — "GBRV-004 Stage 2: model predictions, shrinkWrap:false under T4a, three-game firmware script"
+
+### What I did
+- `scripts/31-stage2-gate.sh "metroid2 sml2" -- --chain --enter --ra '{"shrinkWrap":false}'`: PASS (SML's run in
+  Step 16). `make cpu-test`: PASS. `scripts/20-ours-optest.sh`: `optest: 1151 variants x 200 states: 0 variants
+  differ`.
+- build/fw-s2 (SML: gcc; ours = final; oursc slot = `--chain` alone): 40% free. Model (`scripts/36 s2`).
+- `scripts/33-fw-three-games.sh` -> build/fw-3g: ours for all three games, oursc (chaining alone) for SML, no Stage
+  0 for Metroid II and SML2, no book image: 0x6cc2b0 bytes, 15% free.
+- `scripts/34-model-game.sh` (36 for any game): Metroid II and SML2, gcc and ours, on fw-3g (running).
+- Guide predictions (§4.4) written; `remarquee upload bundle ... --name "GBRV-004 Stage 2 intern guide"
+  --remote-dir /ai/2026/12/04/GBRV-004`: `OK: uploaded GBRV-004 Stage 2 intern guide.pdf -> /ai/2026/12/04/GBRV-004`.
+- Board lease: `tools/board-lock.sh acquire stage2 8` -> `held by stage3 ... not acquired`; waiting again.
+
+### Why
+- Predictions first, then the board, as the assignment asks.
+
+### What worked
+- Interpreter, region RV32 instructions per frame, final variant against gcc: SML 15,251 / 15,805; Metroid II 17,943
+  / 18,255; SML2 27,706 / 29,151; plus the helpers (803-855) and the dispatcher (339-879) against gcc's dispatcher
+  (about 4,500 on SML).
+- Model, fw-s2, SML, 3,000 frames, guest clocks equal: gcc 256.1 µs (67,421 instructions), oursc slot (chaining
+  alone) 247.8, ours (final) 241.5 (63,016; region code 94.6 µs, dispatcher 4.6, entry routine and helpers 3.8).
+
+### What didn't work
+- The A/B firmware (ours `--chain --enter`, oursc `+ callSaves:false`) was built but its model run was stopped after
+  `shrinkWrap:false` replaced both; fw-ab is not used.
+
+### What I learned
+- After the merge, sound synthesis is about 69.6 µs of the model's SML frame ("other"): every engine pays it, so the
+  board's absolute numbers are no longer comparable with Step 10's 188.3; gcc is measured again in the same firmware.
+- In the three-game firmware gcc's SML regions are 364,742 bytes against 353,678 in the SML-only one: with more text
+  between them and the slow paths, the linker can relax fewer calls to `jal`.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- N/A
+
+### What should be done in the future
+- Board session: fw-s2, then fw-3g.
+
+### Code review instructions
+- `build/costmodel-stage2/model-s2-sml-{gcc,ours,oursc}.txt`.
+
+### Technical details
+- N/A
+
+## Step 18: On the chip — ours beats gcc on all three games (4.6-7.7%), every hash list equal
+
+One board session (lease stage2, 14:06-14:17). On the SML-only firmware with sound off, SML runs at 187.9 µs per
+frame on ours against 202.6 on gcc in the same firmware (and under the pre-sound 188.3 of the assignment). On the
+three-game firmware ours is 4.6-7.7% faster than gcc on SML, Metroid II and SML2, sound on or off. All 8,000-frame
+hash lists equal the host's. The model's predicted differences held within 1.2 µs on SML and Metroid II.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 13
+**Assistant interpretation:** Measure on the board under the lease, after the predictions.
+**Inferred user intent:** see Step 13
+**Commit (code):** pending (results)
+
+### What I did
+- `tools/board-lock.sh acquire stage2 30` -> `acquired by stage2` (14:06; stage3 and main-listen held it before).
+- `python3 -I tools/gbrv.py flash build/fw-s2/gbrv-p4.bin` (`Hash of data verified`); `cmd games`: SML ours=yes
+  oursc=yes.
+- `scripts/32-board-bench.py sml ours,oursc 3000 2 --hashes 8000`, then `sml gcc ...` (various/stage2-board-bench.txt).
+- Flashed build/fw-3g; `32 ... metroid2,sml2 ours,gcc 3000 2 --hashes 8000`, `32 ... sml ours,oursc,gcc ...`
+  (various/stage2-board-bench-3g.txt); `cmd "sound off"`, `32 ... sml,metroid2,sml2 gcc,ours 3000 2`, `cmd "sound
+  on"` (stage2-board-bench-3g-soundoff.txt).
+- Flashed fw-s2 again; sound off; `32 ... sml gcc,ours,oursc 3000 2` (stage2-board-bench-s2-soundoff.txt); sound on.
+- `tools/board-lock.sh release stage2` -> `released by stage2`.
+- Results section §9 in the guide.
+
+### Why
+- One firmware per question: fw-s2 has SML's three variants with SML's code near the slow paths; fw-3g is the
+  three-game firmware the assignment asks for.
+
+### What worked
+- Hash lists, 8,000 frames, "0 differ": SML gcc, ours, oursc (both firmwares); Metroid II gcc, ours; SML2 gcc, ours.
+- µs per frame (gcc / ours / chaining alone):
+
+  | | sound on | sound off |
+  |---|---|---|
+  | fw-s2 SML | 280.2 / 265.1 / 273.1 | 202.6 / 187.9 / 195.8 |
+  | fw-3g SML | 281.4 / 266.6 / 278.2 | 203.6 / 189.3 / — |
+  | fw-3g Metroid II | 286.1 / 268.1 | 227.8 / 210.2 |
+  | fw-3g SML2 | 390.0 / 371.9 | 270.6 / 252.1 |
+
+- Model differences against the board: SML chaining -8.3 / -7.1, SML Stage 2 -14.6 / -15.1, Metroid II -17.9 /
+  -18.0, SML2 -23.1 / -18.1 µs.
+
+### What didn't work
+- The first run of script 32 printed the hash-list script's last line (the run summary), not its verdict; fixed to
+  print the "... differ" line and the exit status, and run again.
+
+### What I learned
+- gcc on SML is 202.6 µs with sound off in today's firmware against 188.3 in Step 10's: the sound unit runs (muted)
+  in every engine. The comparison that counts is within one firmware.
+- The model is 8-9% under the board now that sound is in the frame (it was -1.7%), but its differences between
+  engines held.
+- Chaining alone gains less in the three-game firmware (278.2 against gcc's 281.4) than in the SML-only one (273.1
+  against 280.2): its text is larger (513,230 bytes) and lies farther away.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- SML2: the model said -23.1 µs and the board -18.1; that run used heap addresses from GBRV-003's V0 firmware.
+
+### What should be done in the future
+- T4b, near calls to the slow paths, direct entries instead of the entry jump table (guide §9.5).
+
+### Code review instructions
+- `various/stage2-board-bench*.txt`; guide §9.
+
+### Technical details
+- The bench's `hash=ba80e5c5` is the same for every game with renderer none (no picture is drawn); the hash lists
+  are run with the renderer the firmware had.
