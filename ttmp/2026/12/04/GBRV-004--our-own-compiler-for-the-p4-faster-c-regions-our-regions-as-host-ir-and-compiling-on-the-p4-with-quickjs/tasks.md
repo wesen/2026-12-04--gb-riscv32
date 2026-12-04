@@ -14,7 +14,7 @@
 - [ ] Track A / A9 BOARD: bench all three games after A1-A5 (CPU only and pie); board-vs-host hashes; update the guide <!-- t:67md -->
 - [ ] Track B / B0.1: gb_t prefix of fixed-width fields, rpage/wpage, gb_set_page; layout asserts from hir/ours/gbt.js; gate <!-- t:cv8m -->
 - [ ] Track B / B0.2: host build for 32-bit modules: non-PIE, static ROM buffer, address assert (make host-ours) <!-- t:0w81 -->
-- [ ] Track B / B0.3: hir/ours/sem.js (lowering fork) and hir/ours/module.js (generator); unit test against emit.js on sample blocks <!-- t:t8se -->
+- [x] Track B / B0.3: hir/ours/sem.js (lowering fork) and hir/ours/module.js (generator); unit test against emit.js on sample blocks <!-- t:t8se -->
 - [ ] Track B / B0.4: hir/ours/print.js (toC + linkage) and tables; whole games: hash lists, lockstep, cachegrind +-5%, text +-10% <!-- t:l8lx -->
 - [ ] Track B / B0.5 BOARD: engine oursc: 8,000-frame hash list, bench (about 207 us for SML) <!-- t:6pzq -->
 - [ ] Track B / B1.1: hir/asm.js and hir/rv32 for our module: host-function map, global region symbols, jump tables only <!-- t:l0kq -->

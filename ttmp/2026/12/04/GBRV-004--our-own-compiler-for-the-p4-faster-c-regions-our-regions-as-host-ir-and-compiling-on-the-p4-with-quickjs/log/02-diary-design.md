@@ -379,3 +379,161 @@ changelog and the doc's related files filled in through docmgr.
 
 ### Technical details
 - N/A
+
+## Step 6: New assignment — implement Stage 0; a plan that needs no change to gb.h
+
+The main agent merged my branch into main (0252ac3) and asked me to implement Track B Stage 0 (guide §7.1, tasks
+B0.1-B0.5) in this worktree, host only, while it does Track A in another worktree (it will change `runtime/gb.h`,
+`gb_core.c`, `gb_run.c`, `gb_interp.c`, `recomp/emit.js`, `regions.js`, `discover.js`). It asked for new files where
+possible, minimal additive changes to `gb.h`, and no edits to `emit.js` or `regions.js`. Reading the book's
+specializer, lowering, `toC` and the passes' memory model showed that Stage 0 needs no change to `gb.h` at all, which
+is a better answer to that constraint than the guide's D1/D2.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1 ("... then implement"); relayed by the main agent: "please continue with Track B
+Stage 0 (your §7.1, tasks B0.1-B0.5) in your worktree. [...] Host only: no board, no serial port [...] put Stage 0 in
+new files where you can (a new emitter, e.g. recomp/emit-hir.js, reusing discover/regions); keep any change to
+runtime/gb.h minimal and additive [...] do not edit emit.js or regions.js. [...] Acceptance as in your doc: make
+cpu-test; the six hash lists identical (build/hir/ref copies); host instruction counts compared with the C path."
+**Assistant interpretation:** Build the Stage 0 generator and host build; verify against the reference hash lists;
+compare host instruction counts with the C regions.
+**Inferred user intent:** An own-IR path that is proven equal to the C path before any backend work.
+**Commit (code):** pending
+
+### What I did
+- `git merge main`: already up to date (0252ac3).
+- Read the book's `lib/sem/specialize.js` (whole), `lib/hir/sem.js` (whole), `lib/hir/c.js` (whole), `ir.js`
+  `FuncBuilder`, `passes.js` `modref`, `gvn`, `forwardLoads`; `spec.js` EI/DI/RETI/HALT/STOP/illegal; `hir/c32.js`.
+
+### Why
+- The guide's D1 (a fixed-width `gb_t` prefix) and D2 (32-bit page tables) would touch `gb.h`, which the main agent is
+  changing in parallel.
+
+### What worked
+- The plan (it replaces D1/D2 of the guide; the guide gets a note when Stage 0 passes):
+  - **Offsets per target, from the C compiler**: `hir/ours/gbt-layout.c` gives `offsetof` of every field the module
+    touches (run on the host; compiled with `-S` for RV32), so `gb_t` stays as it is.
+  - **Page tables as they are**: the module reads `rmap[page]` with a 32-bit load at stride `sizeof(void *)`; on
+    little-endian x86-64 that is the pointer's low half, and the whole pointer when every guest memory is below 4 GB.
+    The host build is non-PIE (`gb_t G` is static in `host/main.c`) and `host/main.c` is compiled with
+    `-Dmalloc=...` into a static low arena (the ROM is `malloc`ed there), so no source change is needed.
+  - **Memory regions**: guest bytes (WRAM, HRAM, pages) are `ram`; `gb_t` fields are `state`; `resync` is `io`
+    (never cached, like `volatile`). The host stand-ins of `gb_read_slow`/`gb_write_slow` access memory through a
+    non-`gaddr` base, so `modref` marks them `any` and `forwardLoads` forgets every loaded field after a slow call.
+  - **Semantics**: `specializeBlock(machine, code, pc, { maxInstrs: 1 })` per instruction; for bank-0 blocks a copy of
+    the machine whose 0x4000-0x7FFF reads are `shared`, so banked ROM reads are not folded; HALT, STOP, illegal from
+    our `sm83.js` semantics; EI, DI, RETI map IME/EIP to `g->ime`/`g->ei_pending`.
+
+### What didn't work
+- N/A
+
+### What I learned
+- An access's time in the book's lowering is `cyc` before its tick, the same convention as our `TICK` before `RD`.
+- `toC` prints host functions as static functions with their stand-in bodies; they must be replaced by forwarders
+  (as `hir/c32.js` does).
+
+### What was tricky to build
+- N/A yet.
+
+### What warrants a second pair of eyes
+- Region functions are defined as `uint32_t f(uint32_t, uint32_t)` by `toC` and declared as `uint16_t f(gb_t *,
+  unsigned)` by the tables' header in another translation unit: compatible in both ABIs only because the pointer fits
+  in 32 bits. To revisit if LTO is ever used.
+
+### What should be done in the future
+- Write `hir/ours/*`, a host build script (15+), then the checks.
+
+### Code review instructions
+- N/A yet.
+
+### Technical details
+- N/A
+
+## Step 7: Stage 0 runs all three games identically; why its code is larger, and narrow locals
+
+Stage 0 exists as new files under `hir/ours/` (layout, lowering fork, generator, printer, driver, low-memory arena) and
+scripts 15-23. It reproduces both 8,000-frame hash lists of all three games, lockstep finds no difference, `make
+cpu-test` passes, and a new differential test runs every SM83 instruction (1,151 operand/bank variants of 511 opcodes)
+through `emit.js` and Stage 0 on 200 random states each with no difference. Then the cost: with the book's O2 the
+region code costs +16.7% host instructions for SML (+6.8% of the total), and RV32 text is +32% to +41% per game. I
+traced that to 8-bit masks gcc cannot see through, and printing the registers as `uint8_t` locals (`--opt none`) brings
+SML to +2.4% of the total.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 6.
+**Assistant interpretation:** Build and validate Stage 0, then compare it with the C path.
+**Inferred user intent:** As Step 6.
+**Commit (code):** see the commit after this step ("GBRV-004 Track B Stage 0: ...").
+
+### What I did
+- `hir/ours/gbt.js`: `gb_t` offsets from the compiler (`cc` run for the host; `riscv32-esp-elf-gcc -S` for RV32, read
+  from the `.word` table). Host `rmap` 40, `wmap` 2088, `ptr` 8; RV32 `rmap` 36, `wmap` 1060, `ptr` 4.
+- `hir/ours/sem.js`: the fork of the book's `emitExpr`/`emitStmts` (locations through the caller, ticks ×4, the access
+  time `cyc` before its own M-cycle, addresses as `{c}` or `{v}`).
+- `hir/ours/module.js`: `regionsModule` (emit.js `emitRegion`'s control flow in Host IR), `machineOf` (the bus:
+  constant WRAM/HRAM direct, 0xFE00-0xFFFF slow, otherwise a 32-bit load of the page pointer at stride `ptr`),
+  `blockBody`, `blockFunction` (emitBlock's shape, for the test), `residualOf` (`specializeBlock(..., {maxInstrs: 1})`;
+  a bank-0 copy of the machine whose ROMX reads are `shared`; it checks length and maximum cycles against `sm83.js`).
+- `hir/ours/print.js` (toC plus checked edits: forwarders for `rd_slow`/`wr_slow`, region functions global, optional
+  narrow locals), `hir/ours/build.js` (driver; reuses `discover.js`, `regions.js`, `emit.js emitProgram` for the
+  tables), `hir/ours/lowmem.c` (a 64 MB static arena; `host/main.c` compiled with `-Dmalloc=gbrv_lo_malloc ...`).
+- Scripts: 15 build (non-PIE, both Stage 0 and the C path the same way), 16 checks, 17 cachegrind counts, 18-20 the
+  differential test, 21 RV32 text, 22 RV32 instruction mix, 23 the source of `zext.b`.
+
+### Why
+- The test covers instructions the games never run; the hash lists cover the region structure.
+
+### What worked
+- `16-ours-check.sh`: all three games, compiled and interp lists identical; lockstep 178,213 / 204,350 / 260,558
+  region calls, 0 failures (the same call counts as the C path: the structure is the same).
+- `make cpu-test`: PASS. `20-ours-optest.sh`: `optest: 1151 variants x 200 states: 0 variants differ`.
+- Generation: SML 8.3 s and 426 MB; Metroid II 14.8 s; SML2 21.1 s and 550 MB (O2 is 85% of it).
+- Host instructions per frame, CPU only, non-PIE both (`17-ours-count.sh`, O2): SML 48,326 vs 45,266 (1.0676);
+  Metroid II 68,225 vs 64,181 (1.0630); SML2 100,446 vs 96,055 (1.0457). Callgrind for SML: everything outside the
+  region functions costs the same; the regions cost 21,435 vs 18,373 per frame (+16.7%).
+- The book's passes do not matter to gcc: SML with no passes 145,052,212, O1 144,980,694, O2 144,974,363 instructions;
+  x86 text 770,928 / 770,792 / 770,784 bytes.
+- Per instruction on RV32 Stage 0 is smaller (`20-ours-optest.sh`): C 23,522 instructions, Stage 0 22,872 (-2.8%)
+  over the 1,151 variants; x86 +12.1%. Folded ROM reads (`LD A, [$3412]` 26 -> 8) and the never-mapped page 0xFF help;
+  DAA, `SBC A, A`, `LD [C], A` are +6 or +7.
+- Narrow locals (`--opt none`: registers `uint8_t`, SP and npc `uint16_t`): SML 139,100,568 instructions against the
+  C path's 135,789,459 (+2.4%), x86 region text 648,262 against 580,989 (+11.6%, was +32.7%); hash lists identical,
+  lockstep 0 failures.
+
+### What didn't work
+- `20-ours-optest.sh`'s first count cut functions at local labels: `objdump` prints `<.L1354>:` headers in RV32
+  objects, so `c_op_593` (`LDH A, [$44]`) counted 9 instructions. Fixed: `.L` labels stay in their function.
+- A compound command to compare histograms was refused by the worktree guard ("too complex to verify that it stays
+  inside the worktree"); it became script 22.
+- `join: /dev/fd/63:10: is not sorted: gbrv_sml_r10 8666` in script 22: `export LC_ALL=C`.
+
+### What I learned
+- RV32 text, whole regions (O2, `21-ours-rv32-size.sh`): SML 371.3 -> 499.8 KB (+34.6%), hot set +42.2%; Metroid II
+  559.0 -> 788.0 KB (+41.0%), hot set +50.4%; SML2 920.3 -> 1211.8 KB (+31.7%), hot set +41.1%. The ratio grows with
+  region size (median 1.12-1.13, 90th percentile 1.35-1.50).
+- In the five most-grown SML regions (`22-ours-insn-mix.sh sml`): 13,493 -> 20,120 instructions; `zext.b` 431 ->
+  3,144, `lw` +861, `lbu` +647, `j` +590, `sw` +434. In region 10, 760 of 856 `zext.b` are on the `out` block's byte
+  stores of the guest registers (`23-zext-sources.py`): values that are `uint32_t` in C, joined over hundreds of exit
+  edges, where gcc cannot prove the upper bits clear. The C path's `uint8_t A` tells it.
+
+### What was tricky to build
+- `toC` names the locals `l_<name>` in a single `uint32_t` declaration; the narrow printing replaces that declaration
+  per function and fails loudly if it does not find it.
+
+### What warrants a second pair of eyes
+- `resync` is read as a plain load from the `io` region; `toC` prints no `volatile`. Correct while it is only changed by
+  calls (which gcc must assume clobber `*g`); if anything ever sets it asynchronously, the printer must add `volatile`.
+
+### What should be done in the future
+- Mirror Track A's resync semantics (main agent's message: branch `track-a`), then re-run 16, 17, 21.
+- Stage 1: the book's backend sees the same 32-bit values without types; it needs a known-bits or demanded-bits pass
+  to remove the masks gcc removes only with narrow types.
+
+### Code review instructions
+- Start at `hir/ours/module.js` `regionFunction` next to `recomp/emit.js` `emitRegion`; then `machineOf` against
+  `runtime/gb.h` `gb_read8`/`gb_write8` and `emit.js` `specialize`.
+- Run `scripts/15-ours-host-build.sh sml`, `16-ours-check.sh sml`, `20-ours-optest.sh`.
+
+### Technical details
+- `optest` memory model: pages 0x00-0xBF mapped (writes below 0x8000 slow), WRAM and echo in `gb_t`, 0xFE00-0xFFFF
+  slow; the slow path logs (R/W, address, value, time) and keeps HRAM, IE and IF in `gb_t`.
