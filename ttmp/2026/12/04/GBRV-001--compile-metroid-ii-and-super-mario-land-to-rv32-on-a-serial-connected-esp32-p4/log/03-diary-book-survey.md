@@ -201,3 +201,213 @@ games before building the recompiler on it.
 
 ### Technical details
 - Frame hash = md5 of the 160x144 shade buffer `m.frame`; PNG shades 0..3 -> gray 0xFF/0xAA/0x55/0x00, 2x scale.
+
+## Step 4: Static discovery statistics on the three ROMs
+
+I wrote `scripts/02-book-discover-stats.js`, which runs each analysis of `lib/static/discover.js` (linear sweep,
+recursive descent, recursive descent with `allBanks`, value analysis) in a child process with a time limit, and
+measures coverage against the distinct `bank:pc` set the FullMachine executes in the same 600-frame script.
+Discovery never crashed, but the precise modes find only 8-42% of the executed code.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Deliverable 3: time, per-bank counts, unresolved computed jumps, crashes.
+**Inferred user intent:** Know whether the book's static discovery can drive a whole-game recompile.
+**Commit (code):** N/A
+
+### What I did
+- `node ttmp/2026/12/04/GBRV-001--*/scripts/02-book-discover-stats.js roms/*.gb` (background, ~9 minutes total).
+- Counted keys with a bank number beyond the ROM in a one-off `node -e` (Metroid II values mode).
+
+### Why
+- static.js recompiles exactly what discovery finds; anything else falls back to the interpreter.
+
+### What worked
+- Value analysis: SML 5.3 s (439 found, 15.8% coverage), Metroid II 40.8 s (3,621, 38.9%), SML2 473 s (34,792,
+  42.0%). rd: 8.3% / 16.5% / 8.7%. rd-all: 49.9% / 69.0% / 91.5%. Sweep: >99.9% but decodes data (up to 404k).
+- Each game executes 1-3 distinct JP HL sites and 6 HRAM PCs (~49k steps).
+
+### What didn't work
+- First version truncated the child's JSON: I called `process.exit(0)` right after `process.stdout.write` to a
+  pipe; the parent got `SyntaxError` on `JSON.parse` with the output cut mid-array. Fixed by not exiting.
+
+### What I learned
+- The value analysis' 5-bit BANK domain is not reduced to ROM size: Metroid II (16 banks) got 208 keys under
+  bank 31 (alias of 15).
+
+### What was tricky to build
+- Keeping ROM data out of outputs: the script writes only counts and `bank:pc` keys are not stored in the JSON.
+
+### What warrants a second pair of eyes
+- Coverage is relative to one 600-frame run; longer play executes more code.
+
+### What should be done in the future
+- See Step 7 (seeded discovery).
+
+### Code review instructions
+- `scripts/02-book-discover-stats.js`; results `various/02-book-discover-stats-results.json`.
+
+### Technical details
+- Child processes run with `--max-old-space-size=8192`, timeout 900 s each.
+
+## Step 5: The book's static recompiler — C shape and a gcc build for the P4 toolchain
+
+I reproduced the book's static recompiler on its own `sieve` bench program (to show generated C without any
+commercial code) and then emitted C for SML from `allBanks` discovery and compiled it with the ESP-IDF RISC-V gcc.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Show the generated C shape, runtime/fallback interface, cycles/sync, bank keying, and
+what must change for gcc on the P4.
+**Inferred user intent:** Decide whether static.js's output can be built for the P4 as is.
+**Commit (code):** N/A
+
+### What I did
+- Symlinked esp-clang's `ld.lld` into a scratch `bin/` and ran a scratch script calling
+  `recompile('sieve', ..., {linkages:['table','goto']})` from `tools/host/static.js` (not its main, which writes
+  under imports/). Result: `same: true`, 10.45 / 7.85 RV32 instructions per M-cycle — identical to the book's
+  `checks/out/static.json`.
+- Scratch script `static-emit.js`: `discover(values:false, allBanks:true)` -> `blocksOf` -> `gotoProgram` and
+  `tableProgram` for SML (C stays in the scratchpad; it embeds the ROM).
+- `riscv32-esp-elf-gcc (esp-14.2.0_20241119) -march=rv32imafc_zicsr_zifencei -mabi=ilp32f -O2 -ffreestanding -w -c`.
+
+### Why
+- The P4 build will use gcc from ESP-IDF, not clang + the book's interpreter.
+
+### What worked
+- Both linkages compile. goto: 183.8 s, 788 MB peak RSS, .text 726,300 B, .rodata 658,156 B. table: 19.8 s,
+  348 MB, .text 383,316 B, .rodata 1,247,488 B. 666 blocks, 671 class checks, C 2.0 / 2.4 MB.
+
+### What didn't work
+- The first gcc invocation exceeded the 180 s foreground limit and was moved to the background (no error).
+
+### What I learned
+- One-function goto linkage does not scale; dense `LBLX[nbanks*0x8000]` tables are 4 MB for SML2.
+- The CPU-only C runtime maps everything >= 0x8000 to `RAM[a & 0x7fff]`: echo RAM lands at 0x6000-0x7DFF instead
+  of mirroring WRAM, and SRAM ignores enable/banking.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- Compile times were measured once on this host.
+
+### What should be done in the future
+- Per-block or per-bank functions, sparse dispatch, ROM outside generated C.
+
+### Code review instructions
+- Scratch scripts are not in the repo; the doc's section 5 records the commands and numbers.
+
+### Technical details
+- `ld.lld` 15.0.0 from esp-clang works with the book's linker script.
+
+## Step 6: The span renderers on the real games
+
+I wrote `scripts/03-book-span-renderers.js` around the book's `tools/ppu/spans.js play()`: every span the JS PPU
+draws is also drawn by `lib/ppu/span.c` (clang -O2 RV32IM on the book's interpreter with `vector:true`) and
+compared pixel for pixel. All five renderers were pixel-exact on all three games for 600 frames.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Supports the span.c section (API, model SIMD) with evidence on the real games.
+**Inferred user intent:** Know whether span.c can be the P4 renderer and what the SIMD port is worth.
+**Commit (code):** N/A
+
+### What I did
+- `PATH=$PATH:<scratch bin with ld.lld> node ttmp/2026/12/04/GBRV-001--*/scripts/03-book-span-renderers.js roms/*.gb`
+- Test-assembled candidate PIE instructions with `riscv32-esp-elf-as -march=rv32imafc_zicsr_zifencei_xesppie`.
+
+### Why
+- span.c is the only C PPU code in the book.
+
+### What worked
+- RV32 instructions per pixel (ref / span / packed / words / vec): Metroid II 55.18 / 24.78 / 13.12 / 11.36 / 8.56;
+  SML2 53.95 / 24.71 / 12.61 / 11.14 / 8.06; SML 51.57 / 24.11 / 12.02 / 10.28 / 7.46. All `ok: true`.
+- These assemble: esp.vld.128.ip, esp.vst.128.ip, esp.vld.l.64.ip, esp.vld.h.64.ip, esp.andq, esp.orq, esp.xorq,
+  esp.notq, esp.vcmp.eq.u8/s8, esp.vldbc.8.ip, esp.src.q, esp.movx.w.sar.bytes, esp.zero.q, esp.movi.8.q.
+
+### What didn't work
+- `esp.vmov.s8.qacc q0` did not assemble (I guessed the mnemonic; not needed).
+
+### What I learned
+- The model SIMD's VSPLAT has no direct PIE counterpart from a GPR; broadcast-load from memory instead.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- PIE semantics (lane order, SAR direction) are not verified; only assembly succeeded.
+
+### What should be done in the future
+- Validate a PIE port of row_vec on the P4 against ppu_span_words.
+
+### Code review instructions
+- `scripts/03-book-span-renderers.js`; results `various/03-book-span-renderers-results.json`.
+
+### Technical details
+- 13.8 M pixels per game; 91-98k spans; 141-151 pixels per span.
+
+## Step 7: Is JP HL the blocker? Discovery seeded with dynamic JP HL targets
+
+Because the precise discovery modes stopped at computed jumps and unknown banks, I recorded the dynamic targets of
+every executed `JP HL` on the oracle and reran discovery with them as `entries`. With `allBanks`, coverage became
+100% on all three games.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Explain the coverage gap found in Step 4 with evidence.
+**Inferred user intent:** Know what a recompiler must add to discovery.
+**Commit (code):** N/A
+
+### What I did
+- `node ttmp/2026/12/04/GBRV-001--*/scripts/04-book-discover-seeded.js roms/*.gb` (11 s).
+
+### Why
+- To separate the two causes (computed jumps, unknown banks) before recommending a design.
+
+### What worked
+- JP HL targets: Metroid II 10, SML 5, SML2 12. Coverage rd -> rd+targets: 16.5% -> 40.7%, 8.3% -> 63.3%,
+  8.7% -> 15.4%; rd-all -> rd-all+targets: 69.0% -> 100%, 49.9% -> 100%, 91.5% -> 100% (found 113,742 /
+  7,278 / 96,582 instructions).
+
+### What didn't work
+- N/A
+
+### What I learned
+- Both blockers matter: jump tables and banked calls with an unknown bank. Seeding + allBanks covers everything
+  executed, but over-approximates heavily.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- Coverage is of one short run; jump tables have entries a 600-frame run does not take.
+
+### What should be done in the future
+- Jump-table recognition and per-call-site bank inference in the real recompiler.
+
+### Code review instructions
+- `scripts/04-book-discover-seeded.js`; results `various/04-book-discover-seeded-results.json`.
+
+### Technical details
+- Seeds are `[bank, pc]` pairs; the value-analysis variant (`--values`) was not run (SML2 alone takes ~8 min).
+
+## Step 8: Write the reference document
+
+I wrote `reference/02-book-codebase-map-for-the-gb-to-rv32-recompiler.md` (created with docmgr): verdict, module
+map with signatures/data shapes/line references, fidelity table, static.js C emission, span.c and the model SIMD
+ops, the four experiments, ranked gaps and reproduction commands. Frontmatter validated with
+`docmgr validate frontmatter`.
+
+### Evidence and commits
+- Data-shape examples generated by a scratch script on a hand-made 32 KB ROM (no commercial code); the C excerpt
+  comes from the book's own `sieve` program.
+- No commits (the main agent commits). Files added: scripts 01-04, various/0[1-4]-*.json, the reference doc,
+  this diary, one `.gitignore` line. Screenshots stay in the ignored `various/book-smoke/`.
+
+### Noteworthy decisions or failures
+- Escaped `|` inside code spans in markdown tables after noticing they would split cells.
+- Corrected two numbers while proofreading (blocks share 76/86/88%, SML timings from the committed JSON run).
+
+### Remaining requirements and next action
+- Hand back to the main agent.

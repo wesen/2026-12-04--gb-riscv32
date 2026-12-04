@@ -1,0 +1,143 @@
+{
+ "frames": 600,
+ "results": {
+  "Metroid II - Return of Samus (World)": {
+   "executed": 2986,
+   "jpHLtargets": 10,
+   "rd": {
+    "ms": 114,
+    "found": 1960,
+    "executedFound": 493,
+    "fraction": 0.1651,
+    "unresolvedByKind": {
+     "leaves ROM": 1,
+     "bank unknown": 15,
+     "computed jump": 1
+    }
+   },
+   "rd+jphl": {
+    "ms": 142,
+    "found": 4119,
+    "executedFound": 1215,
+    "fraction": 0.4069,
+    "unresolvedByKind": {
+     "bank unknown": 30,
+     "computed jump": 1,
+     "leaves ROM": 1
+    }
+   },
+   "rd-all": {
+    "ms": 1640,
+    "found": 102813,
+    "executedFound": 2061,
+    "fraction": 0.6902,
+    "unresolvedByKind": {
+     "leaves ROM": 52,
+     "computed jump": 13
+    }
+   },
+   "rd-all+jphl": {
+    "ms": 974,
+    "found": 113742,
+    "executedFound": 2986,
+    "fraction": 1,
+    "unresolvedByKind": {
+     "leaves ROM": 76,
+     "computed jump": 15
+    }
+   }
+  },
+  "Super Mario Land 2 - 6 Golden Coins (USA, Europe) (Rev 2)": {
+   "executed": 3409,
+   "jpHLtargets": 12,
+   "rd": {
+    "ms": 94,
+    "found": 1553,
+    "executedFound": 298,
+    "fraction": 0.0874,
+    "unresolvedByKind": {
+     "bank unknown": 11,
+     "leaves ROM": 2,
+     "computed jump": 2
+    }
+   },
+   "rd+jphl": {
+    "ms": 28,
+    "found": 1878,
+    "executedFound": 525,
+    "fraction": 0.154,
+    "unresolvedByKind": {
+     "bank unknown": 17,
+     "leaves ROM": 2,
+     "computed jump": 2
+    }
+   },
+   "rd-all": {
+    "ms": 4653,
+    "found": 90648,
+    "executedFound": 3118,
+    "fraction": 0.9146,
+    "unresolvedByKind": {
+     "computed jump": 35,
+     "leaves ROM": 176
+    }
+   },
+   "rd-all+jphl": {
+    "ms": 466,
+    "found": 96582,
+    "executedFound": 3409,
+    "fraction": 1,
+    "unresolvedByKind": {
+     "computed jump": 36,
+     "leaves ROM": 191
+    }
+   }
+  },
+  "Super Mario Land (World) (Rev 1)": {
+   "executed": 2295,
+   "jpHLtargets": 5,
+   "rd": {
+    "ms": 16,
+    "found": 240,
+    "executedFound": 190,
+    "fraction": 0.0828,
+    "unresolvedByKind": {
+     "bank unknown": 3,
+     "leaves ROM": 1,
+     "computed jump": 1
+    }
+   },
+   "rd+jphl": {
+    "ms": 341,
+    "found": 4636,
+    "executedFound": 1452,
+    "fraction": 0.6327,
+    "unresolvedByKind": {
+     "bank unknown": 20,
+     "leaves ROM": 2,
+     "computed jump": 1
+    }
+   },
+   "rd-all": {
+    "ms": 108,
+    "found": 2005,
+    "executedFound": 1144,
+    "fraction": 0.4985,
+    "unresolvedByKind": {
+     "leaves ROM": 5,
+     "computed jump": 5
+    }
+   },
+   "rd-all+jphl": {
+    "ms": 91,
+    "found": 7278,
+    "executedFound": 2295,
+    "fraction": 1,
+    "unresolvedByKind": {
+     "leaves ROM": 7,
+     "computed jump": 6
+    }
+   }
+  }
+ }
+}

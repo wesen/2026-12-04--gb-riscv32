@@ -17,8 +17,17 @@
 #include "gb.h"
 
 #define TICK(n) (cyc += (uint32_t)(n))
+#ifdef GB_TEST_BUS
+/* Test builds only (tests/cpu/cpu_vectors.c, `make cpu-test`): every data access goes through hooks the test
+ * defines, so it can log the address, value and time of each one. Normal builds never define GB_TEST_BUS. */
+uint8_t gb_test_rd(gb_t *g, uint16_t a, uint32_t cyc);
+void gb_test_wr(gb_t *g, uint16_t a, uint8_t v, uint32_t cyc);
+#define RD(ad) gb_test_rd(g, (uint16_t)(ad), cyc)
+#define WR(ad, v) gb_test_wr(g, (uint16_t)(ad), (uint8_t)(v), cyc)
+#else
 #define RD(ad) gb_read8(g, (uint16_t)(ad), cyc)
 #define WR(ad, v) gb_write8(g, (uint16_t)(ad), (uint8_t)(v), cyc)
+#endif
 
 #define BC ((uint16_t)((B << 8) | C))
 #define DE ((uint16_t)((D << 8) | E))

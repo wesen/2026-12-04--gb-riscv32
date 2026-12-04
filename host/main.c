@@ -22,8 +22,10 @@
 #include <time.h>
 
 #include "gb.h"
+#include "gb_script.h"
 
-extern const gb_program gbrv_program __attribute__((weak));
+/* the compiled programs linked into this binary (build/games/GAME/registry.c), NULL-terminated */
+extern const gb_program *const gbrv_programs[] __attribute__((weak));
 
 /* ------------------------------------------------------------------ PNG (stored deflate, no dependencies) */
 static uint32_t crc_tab[256];
@@ -86,58 +88,10 @@ static int write_png(const char *path, const uint8_t *shades, int w, int h) {
   return 0;
 }
 
-/* ------------------------------------------------------------------ key script */
-typedef struct { uint32_t frame, dur; uint8_t keys; } press_t;
-static press_t presses[256];
-static int npresses;
-
-static uint8_t key_bits(const char *s) {
-  static const struct { const char *n; uint8_t b; } K[] = {
-      {"right", GB_RIGHT}, {"left", GB_LEFT}, {"up", GB_UP}, {"down", GB_DOWN},
-      {"a", GB_A}, {"b", GB_B}, {"select", GB_SELECT}, {"start", GB_START}};
-  uint8_t bits = 0;
-  char buf[64];
-  snprintf(buf, sizeof buf, "%s", s);
-  for (char *t = strtok(buf, "+"); t; t = strtok(NULL, "+"))
-    for (size_t i = 0; i < sizeof K / sizeof K[0]; i++)
-      if (!strcmp(t, K[i].n)) bits |= K[i].b;
-  return bits;
-}
-static void parse_keys(const char *script) {
-  char *s = strdup(script), *save = NULL;
-  for (char *item = strtok_r(s, ",", &save); item && npresses < 256; item = strtok_r(NULL, ",", &save)) {
-    char keys[64] = {0};
-    unsigned f = 0, d = 1;
-    if (sscanf(item, "%u:%63[a-z+]:%u", &f, keys, &d) >= 2)
-      presses[npresses++] = (press_t){f, d, key_bits(keys)};
-  }
-  free(s);
-}
-/* --monkey SEED:START: from frame START on, seeded random key segments of 4 to 60 frames */
-static uint32_t monkey_seed, monkey_start, monkey_on;
-static uint8_t *monkey_keys;
-static void monkey_init(uint32_t frames) {
-  static const uint8_t CHOICES[] = {GB_RIGHT, GB_RIGHT | GB_A, GB_RIGHT | GB_B, GB_RIGHT | GB_A | GB_B, GB_LEFT,
-                                    GB_LEFT | GB_A, GB_A, GB_B, GB_UP, GB_DOWN, GB_UP | GB_B, GB_DOWN | GB_B, 0,
-                                    0, GB_RIGHT, GB_START, GB_SELECT, GB_A | GB_UP, GB_RIGHT | GB_DOWN};
-  monkey_keys = calloc(frames + 2, 1);
-  uint32_t x = monkey_seed ? monkey_seed : 1, f = monkey_start;
-  while (f <= frames) {
-    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-    uint8_t k = CHOICES[x % sizeof CHOICES];
-    if (k == GB_START || k == GB_SELECT) x ^= 0x5bd1e995; /* rarer */
-    uint32_t len = 4 + (x >> 8) % 57;
-    if (k == GB_START || k == GB_SELECT) len = 3;
-    for (uint32_t i = 0; i < len && f <= frames; i++, f++) monkey_keys[f] = k;
-  }
-}
-static uint8_t keys_at(uint32_t frame) {
-  uint8_t k = 0;
-  if (monkey_on && frame >= monkey_start) k |= monkey_keys[frame];
-  for (int i = 0; i < npresses; i++)
-    if (frame >= presses[i].frame && frame < presses[i].frame + presses[i].dur) k |= presses[i].keys;
-  return k;
-}
+/* ------------------------------------------------------------------ input: runtime/gb_script.c */
+static gb_script script;
+static const char *keys_arg = "";
+static uint32_t monkey_seed, monkey_start;
 
 /* ------------------------------------------------------------------ profile: what the interpreter executed */
 static uint8_t *exec_bits, *lead_bits; /* one bit per (bank, offset) of the ROM; leaders: reached by a transfer */
@@ -251,7 +205,7 @@ int main(int argc, char **argv) {
   for (int i = 2; i < argc; i++) {
     const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
     if (!strcmp(a, "--frames") && v) { frames = (uint32_t)atoi(v); i++; }
-    else if (!strcmp(a, "--keys") && v) { parse_keys(v); i++; }
+    else if (!strcmp(a, "--keys") && v) { keys_arg = v; i++; }
     else if (!strcmp(a, "--hash-every") && v) { hash_every = (uint32_t)atoi(v); i++; }
     else if (!strcmp(a, "--png") && v) { png_list = v; i++; }
     else if (!strcmp(a, "--png-dir") && v) { png_dir = v; i++; }
@@ -259,7 +213,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--profile") && v) { profile = v; i++; }
     else if (!strcmp(a, "--misses") && v) { misses = v; i++; }
     else if (!strcmp(a, "--sav") && v) { sav = v; i++; }
-    else if (!strcmp(a, "--monkey") && v) { sscanf(v, "%u:%u", &monkey_seed, &monkey_start); monkey_on = 1; i++; }
+    else if (!strcmp(a, "--monkey") && v) { sscanf(v, "%u:%u", &monkey_seed, &monkey_start); i++; }
     else if (!strcmp(a, "--no-blocks")) no_blocks = 1;
     else if (!strcmp(a, "--step")) step = 1;
     else if (!strcmp(a, "--lockstep")) lockstep = 1;
@@ -268,11 +222,12 @@ int main(int argc, char **argv) {
   uint32_t rom_n = 0;
   uint8_t *rom = read_file(rom_path, &rom_n);
   if (!rom) { fprintf(stderr, "cannot read %s\n", rom_path); return 1; }
-  const gb_program *prog = &gbrv_program ? &gbrv_program : NULL;
-  if (prog && prog->rom_crc32 != gb_crc32(rom, rom_n)) {
-    fprintf(stderr, "compiled program %s was made from another ROM; running interpreter only\n", prog->name);
-    prog = NULL;
-  }
+  const gb_program *prog = NULL;
+  uint32_t crc = gb_crc32(rom, rom_n);
+  if (gbrv_programs)
+    for (int i = 0; gbrv_programs[i]; i++)
+      if (gbrv_programs[i]->rom_crc32 == crc) prog = gbrv_programs[i];
+  if (gbrv_programs && !prog) fprintf(stderr, "no compiled program matches this ROM; running interpreter only\n");
   static gb_t G;
   gb_t *g = &G;
   int rc = gb_init(g, rom, rom_n, no_blocks ? NULL : prog);
@@ -288,7 +243,7 @@ int main(int argc, char **argv) {
   }
   crc_init();
   len_init();
-  if (monkey_on) monkey_init(frames);
+  gb_script_init(&script, keys_arg, monkey_seed, monkey_start);
   if (profile) {
 #ifndef GB_PROFILE
     fprintf(stderr, "--profile needs a GB_PROFILE build (make host-profile)\n");
@@ -314,7 +269,7 @@ int main(int argc, char **argv) {
   clock_gettime(CLOCK_MONOTONIC, &t0);
   uint32_t done = 0;
   for (uint32_t f = 1; f <= frames; f++) {
-    gb_set_keys(g, keys_at(f));
+    gb_set_keys(g, gb_script_keys(&script, f));
     if (step) {
       uint32_t start = g->frames, limit = g->cyc + GB_CYCLES_PER_FRAME;
       while (g->frames == start && BEFORE(g->cyc, limit)) gb_interp_step(g);
