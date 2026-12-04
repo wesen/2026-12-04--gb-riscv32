@@ -284,7 +284,7 @@ small unifdef (`scripts/20-unifdef-fp.py`) and measured it on the board: the CPU
 **User prompt (verbatim):** see Step 1.
 **Assistant interpretation:** Implement the book's §13.4 device optimisations, adapted to our runtime.
 **Inferred user intent:** All of Chapter 13 that pays off, on the chip.
-**Commit (code):** see the commit after this entry — "Device fast paths (book §13.4, adapted): ..."
+**Commit (code):** 7384567 — "Device fast paths (book §13.4, adapted): cartridge mapping, OAM DMA copy and wait loop, PPU whole lines"
 
 ### What I did
 - `scripts/19-hash-lists.sh save build/hashes-before-fastpaths` (8000 frames × 3 games × compiled/interp, frame hash and
