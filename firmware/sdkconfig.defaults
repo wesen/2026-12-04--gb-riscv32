@@ -1,0 +1,36 @@
+# gbrv-p4 on the PicoCalc's ESP32-P4 (Waveshare ESP32-P4-WIFI6 core, rev v1.3, 32 MB flash, 32 MB PSRAM).
+# Derived from ds-js-os firmware/port/esp32p4/sdkconfig.defaults (see the GBRV-001 platform reference, section 4).
+CONFIG_IDF_TARGET="esp32p4"
+
+# Console: UART0 through the board's CH343 (GPIO37 TX, GPIO38 RX), 115200 baud.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+# The same table as picocalc-os, byte for byte, so its NVS and /files survive and it can be restored.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# PSRAM at 200 MHz needs the experimental-features switch (otherwise it silently runs at 20 MHz).
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_HEX=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# LP SRAM is ~70x slower than main SRAM; keep it out of the heap.
+CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n
+
+# 360 MHz is the only normal CPU clock for a rev < 3.0 P4 in IDF 5.4.2.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
+CONFIG_CACHE_L2_CACHE_LINE_64B=y
+
+# 1 ms tick: the keyboard controller needs a 2 ms gap between register write and read.
+CONFIG_FREERTOS_HZ=1000
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# The emulation task on core 1 never has to yield.
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+CONFIG_ESP_SYSTEM_USE_EH_FRAME=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384

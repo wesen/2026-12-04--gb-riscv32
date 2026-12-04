@@ -1,0 +1,14 @@
+/* The games embedded in the firmware (the table is written by main/CMakeLists.txt into the build). */
+#pragma once
+#include <stdint.h>
+
+#include "gb.h"
+
+typedef struct {
+  const char *name, *title;
+  const uint8_t *rom_start, *rom_end;
+  const gb_program *prog; /* NULL: interpreted only */
+} gbrv_game;
+
+extern const gbrv_game gbrv_games[];
+extern const int gbrv_ngames;

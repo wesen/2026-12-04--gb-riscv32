@@ -1,0 +1,342 @@
+/* gbrv-p4 — Game Boy games recompiled to RV32, on the PicoCalc's ESP32-P4.
+ *
+ * Tasks:
+ *   emu      core 1, prio 5   runs the machine (compiled blocks + interpreter), paced to 59.73 frames/s,
+ *                             and executes every console command between frames
+ *   lcd      core 0, prio 4   draws the newest finished frame, 2x, on the ST7365P
+ *   kbd      core 0, prio 5   polls the keyboard controller every 20 ms
+ *   console  core 0, prio 3   reads command lines from UART0 and queues them for emu
+ *
+ * Console commands (each reply ends with "#OK <command>"):
+ *   help | games | game N|NAME | reset | mode compiled|interp | keys SPEC|none | press SPEC FRAMES
+ *   stats | hash | shot | renderer ref|span|packed|words|pie | palette green|gray | misses [clear]
+ *   run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY]   reset, then run unpaced with scripted input,
+ *                                                    printing "#HASH frame hash" every EVERY frames
+ *   turbo on|off | lcd on|off | hold | reboot
+ */
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "console.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "gb.h"
+#include "gb_script.h"
+#include "gbrv_games.h"
+#include "kbd.h"
+#include "lcd.h"
+
+static const char *TAG = "gbrv";
+#define FRAME_US 16742.706 /* 70224 T-cycles at 4,194,304 Hz */
+
+static gb_t G; /* internal SRAM: the machine is hot */
+static int cur_game = -1;
+static uint8_t *rom_copy;    /* the ROM in PSRAM */
+static uint8_t *miss_bits;   /* (bank, pc) where the dispatcher found no block, for hybrid recompilation */
+static uint32_t miss_bits_n;
+static QueueHandle_t cmdq;
+
+/* the display hand-off: emu copies a finished frame here when the lcd task is idle */
+static uint8_t disp_fb[PPU_W * PPU_H];
+static volatile int disp_busy, lcd_enabled = 1;
+static volatile uint32_t disp_frames;
+static TaskHandle_t lcd_h;
+static uint16_t palette[4] = {0xe7da, 0x8e0e, 0x334a, 0x08c4}; /* DMG green */
+
+/* run state */
+static uint8_t con_keys, turbo;
+static uint32_t press_left;
+static uint8_t press_keys;
+static const char *renderer_name = "words";
+
+/* statistics over the last reporting window */
+static struct {
+  uint32_t frames, emu_us_max;
+  uint64_t emu_us, t0;
+  uint64_t blocks_cyc0, interp_cyc0;
+} win;
+
+/* ------------------------------------------------------------------ games */
+static void on_miss(gb_t *g, uint32_t bank, uint16_t pc) {
+  uint32_t off = bank * 0x4000u + (pc & 0x3fffu);
+  if (miss_bits && off / 8 < miss_bits_n) miss_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
+}
+
+static void set_renderer(const char *name) {
+  if (!strcmp(name, "ref")) G.span = ppu_span_ref;
+  else if (!strcmp(name, "span")) G.span = ppu_span;
+  else if (!strcmp(name, "packed")) G.span = ppu_span_packed;
+#ifdef GBRV_PIE
+  else if (!strcmp(name, "pie")) G.span = ppu_span_pie;
+#endif
+  else { G.span = ppu_span_words; name = "words"; }
+  renderer_name = name;
+}
+
+static int load_game(int i) {
+  if (i < 0 || i >= gbrv_ngames) return -1;
+  const gbrv_game *gm = &gbrv_games[i];
+  uint32_t n = (uint32_t)(gm->rom_end - gm->rom_start);
+  if (i != cur_game) {
+    free(rom_copy);
+    free(miss_bits);
+    rom_copy = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    memcpy(rom_copy, gm->rom_start, n);
+    miss_bits_n = n / 8 + 1;
+    miss_bits = heap_caps_calloc(miss_bits_n, 1, MALLOC_CAP_SPIRAM);
+  }
+  int use_blocks = cur_game == i ? G.use_blocks : 1;
+  int rc = gb_init(&G, rom_copy, n, gm->prog);
+  if (rc) { printf("gb_init failed: %d\n", rc); return rc; }
+  if (gm->prog && gm->prog->rom_crc32 != gb_crc32(rom_copy, n)) {
+    printf("program %s does not match its ROM; interpreting\n", gm->name);
+    G.prog = NULL;
+  }
+  G.use_blocks = G.prog && use_blocks;
+  G.on_miss = on_miss;
+  set_renderer(renderer_name);
+  cur_game = i;
+  memset(&win, 0, sizeof win);
+  win.t0 = esp_timer_get_time();
+  printf("#GBRV {\"ev\":\"game\",\"name\":\"%s\",\"title\":\"%s\",\"rom\":%" PRIu32 ",\"crc32\":\"%08" PRIx32
+         "\",\"compiled\":%d}\n", gm->name, gm->title, n, gb_crc32(rom_copy, n), G.use_blocks);
+  return 0;
+}
+
+/* ------------------------------------------------------------------ display */
+static void lcd_task(void *arg) {
+  lcd_init(40000000);
+  lcd_fill(0x0000);
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    lcd_draw_gb(disp_fb, palette);
+    disp_frames++;
+    disp_busy = 0;
+  }
+}
+
+static void offer_frame(void) {
+  if (!lcd_enabled || disp_busy) return;
+  if (G.lcd_on) memcpy(disp_fb, G.ppu.fb, sizeof disp_fb);
+  else memset(disp_fb, 0, sizeof disp_fb);
+  disp_busy = 1;
+  xTaskNotifyGive(lcd_h);
+}
+
+/* ------------------------------------------------------------------ output helpers */
+static void print_stats(const char *ev) {
+  uint64_t now = esp_timer_get_time();
+  double secs = (now - win.t0) / 1e6;
+  const gb_stats *s = &G.stats;
+  double bc = (double)(s->block_cycles - win.blocks_cyc0), ic = (double)(s->interp_cycles - win.interp_cyc0);
+  printf("#GBRV {\"ev\":\"%s\",\"game\":\"%s\",\"mode\":\"%s\",\"renderer\":\"%s\",\"fps\":%.2f,\"emu_us\":%.0f,"
+         "\"emu_us_max\":%" PRIu32 ",\"load\":%.3f,\"compiled_share\":%.4f,\"lcd_fps\":%.1f,\"frames\":%" PRIu32
+         ",\"kbd\":%d,\"heap_int\":%u,\"heap_psram\":%u}\n",
+         ev, cur_game >= 0 ? gbrv_games[cur_game].name : "-", G.use_blocks ? "compiled" : "interp", renderer_name,
+         secs > 0 ? win.frames / secs : 0, win.frames ? (double)win.emu_us / win.frames : 0, win.emu_us_max,
+         win.frames ? (double)win.emu_us / win.frames / FRAME_US : 0, bc + ic > 0 ? bc / (bc + ic) : 0,
+         secs > 0 ? disp_frames / secs : 0, G.frames, kbd_ok(),
+         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  memset(&win, 0, sizeof win);
+  win.t0 = now;
+  win.blocks_cyc0 = s->block_cycles;
+  win.interp_cyc0 = s->interp_cycles;
+  disp_frames = 0;
+}
+
+static void base64_lines(const uint8_t *p, size_t n) {
+  static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  char line[80];
+  int k = 0;
+  for (size_t i = 0; i < n; i += 3) {
+    uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+    line[k++] = T[(v >> 18) & 63];
+    line[k++] = T[(v >> 12) & 63];
+    line[k++] = i + 1 < n ? T[(v >> 6) & 63] : '=';
+    line[k++] = i + 2 < n ? T[v & 63] : '=';
+    if (k >= 76) { line[k] = 0; puts(line); k = 0; }
+  }
+  if (k) { line[k] = 0; puts(line); }
+}
+
+/* the frame as 2 bits per pixel, four pixels to a byte, leftmost in the high bits */
+static void shot(void) {
+  static uint8_t packed[PPU_W * PPU_H / 4];
+  for (int i = 0; i < PPU_W * PPU_H; i += 4)
+    packed[i / 4] = (uint8_t)((G.ppu.fb[i] & 3) << 6 | (G.ppu.fb[i + 1] & 3) << 4 | (G.ppu.fb[i + 2] & 3) << 2 |
+                              (G.ppu.fb[i + 3] & 3));
+  printf("#SHOT 160 144 2bpp frame=%" PRIu32 " hash=%08" PRIx32 " lcd=%d\n", G.frames, gb_frame_hash(&G), G.lcd_on);
+  base64_lines(packed, sizeof packed);
+  printf("#END %08" PRIx32 "\n", gb_crc32(packed, sizeof packed));
+}
+
+/* ------------------------------------------------------------------ commands (run on the emu task) */
+static int game_index(const char *s) {
+  for (int i = 0; i < gbrv_ngames; i++)
+    if (!strcmp(s, gbrv_games[i].name)) return i;
+  char *end;
+  long v = strtol(s, &end, 10);
+  return (*s && !*end) ? (int)v : -1;
+}
+
+static void run_script(uint32_t frames, const char *keys, uint32_t seed, uint32_t start, uint32_t every) {
+  static gb_script sc;
+  load_game(cur_game);
+  gb_script_init(&sc, keys, seed, start);
+  uint64_t t0 = esp_timer_get_time();
+  for (uint32_t f = 1; f <= frames; f++) {
+    gb_set_keys(&G, gb_script_keys(&sc, f));
+    gb_run_frame(&G);
+    if (every && f % every == 0) printf("#HASH %" PRIu32 " %08" PRIx32 " %" PRIu32 "\n", f, gb_frame_hash(&G), G.cyc);
+    if ((f & 31) == 0) offer_frame();
+  }
+  uint64_t us = esp_timer_get_time() - t0;
+  const gb_stats *s = &G.stats;
+  double run = (double)s->block_cycles + (double)s->interp_cycles;
+  printf("#GBRV {\"ev\":\"run\",\"game\":\"%s\",\"mode\":\"%s\",\"renderer\":\"%s\",\"frames\":%" PRIu32
+         ",\"us\":%" PRIu64 ",\"fps\":%.1f,\"us_per_frame\":%.1f,\"realtime_x\":%.2f,\"hash\":\"%08" PRIx32
+         "\",\"cyc\":%" PRIu32 ",\"blocks_run\":%" PRIu64 ",\"compiled_share\":%.4f,\"interp_insns\":%" PRIu64
+         ",\"lookups\":%" PRIu64 ",\"lookup_misses\":%" PRIu64 ",\"irqs\":%" PRIu64 "}\n",
+         gbrv_games[cur_game].name, G.use_blocks ? "compiled" : "interp", renderer_name, frames, us,
+         frames * 1e6 / (double)us, us / (double)frames, FRAME_US * frames / (double)us, gb_frame_hash(&G), G.cyc,
+         s->blocks_run, run > 0 ? s->block_cycles / run : 0, s->interp_insns, s->lookups, s->lookup_misses, s->irqs);
+}
+
+static void command(char *line) {
+  char *argv[8];
+  int argc = 0;
+  for (char *t = strtok(line, " \t"); t && argc < 8; t = strtok(NULL, " \t")) argv[argc++] = t;
+  if (!argc) return;
+  const char *c = argv[0];
+  if (!strcmp(c, "help")) {
+    puts("help | games | game N|NAME | reset | mode compiled|interp | keys SPEC|none | press SPEC FRAMES");
+    puts("stats | hash | shot | renderer ref|span|packed|words|pie | palette green|gray | misses [clear]");
+    puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | hold | reboot");
+    puts("keys: arrows=D-pad X/K/L=A Z/J=B Enter=START Space=SELECT; F1-F3 game, F5 mode, F6 renderer, Esc reset");
+  } else if (!strcmp(c, "games")) {
+    for (int i = 0; i < gbrv_ngames; i++)
+      printf("%d %s \"%s\" rom=%u compiled=%s%s\n", i, gbrv_games[i].name, gbrv_games[i].title,
+             (unsigned)(gbrv_games[i].rom_end - gbrv_games[i].rom_start), gbrv_games[i].prog ? "yes" : "no",
+             i == cur_game ? " (running)" : "");
+  } else if (!strcmp(c, "game") && argc > 1) {
+    load_game(game_index(argv[1]));
+  } else if (!strcmp(c, "reset")) {
+    load_game(cur_game);
+  } else if (!strcmp(c, "mode") && argc > 1) {
+    G.use_blocks = G.prog && !strcmp(argv[1], "compiled");
+    printf("mode %s\n", G.use_blocks ? "compiled" : "interp");
+  } else if (!strcmp(c, "keys") && argc > 1) {
+    con_keys = strcmp(argv[1], "none") ? gb_key_bits(argv[1]) : 0;
+  } else if (!strcmp(c, "press") && argc > 2) {
+    press_keys = gb_key_bits(argv[1]);
+    press_left = (uint32_t)atoi(argv[2]);
+  } else if (!strcmp(c, "stats")) {
+    print_stats("stats");
+  } else if (!strcmp(c, "hash")) {
+    printf("#HASH %" PRIu32 " %08" PRIx32 " %" PRIu32 "\n", G.frames, gb_frame_hash(&G), G.cyc);
+  } else if (!strcmp(c, "shot")) {
+    shot();
+  } else if (!strcmp(c, "renderer") && argc > 1) {
+    set_renderer(argv[1]);
+    printf("renderer %s\n", renderer_name);
+  } else if (!strcmp(c, "palette") && argc > 1) {
+    static const uint16_t green[4] = {0xe7da, 0x8e0e, 0x334a, 0x08c4}, gray[4] = {0xffff, 0xad55, 0x52aa, 0x0000};
+    memcpy(palette, strcmp(argv[1], "gray") ? green : gray, sizeof palette);
+  } else if (!strcmp(c, "misses")) {
+    if (argc > 1 && !strcmp(argv[1], "clear")) memset(miss_bits, 0, miss_bits_n);
+    else
+      for (uint32_t off = 0; off < miss_bits_n * 8; off++)
+        if (miss_bits[off >> 3] & (1u << (off & 7)))
+          printf("M %" PRIu32 " %04" PRIx32 "\n", off / 0x4000, off / 0x4000 ? 0x4000 + (off & 0x3fff) : off);
+  } else if (!strcmp(c, "run") && argc > 1) {
+    uint32_t frames = (uint32_t)atoi(argv[1]), seed = 0, start = 0, every = argc > 4 ? (uint32_t)atoi(argv[4]) : 60;
+    if (argc > 3) sscanf(argv[3], "%" SCNu32 ":%" SCNu32, &seed, &start);
+    run_script(frames, argc > 2 && strcmp(argv[2], "-") ? argv[2] : "", seed, start, every);
+  } else if (!strcmp(c, "turbo") && argc > 1) {
+    turbo = !strcmp(argv[1], "on");
+  } else if (!strcmp(c, "lcd") && argc > 1) {
+    lcd_enabled = !strcmp(argv[1], "on");
+  } else if (!strcmp(c, "hold")) {
+    kbd_hold();
+    puts("i2c0 held between transactions; reboot or flash now");
+  } else if (!strcmp(c, "reboot")) {
+    kbd_hold();
+    printf("#OK reboot\n");
+    fflush(stdout);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    esp_restart();
+  } else {
+    printf("unknown command %s (try help)\n", c);
+  }
+  printf("#OK %s\n", c);
+}
+
+static void on_line(const char *line) {
+  char buf[256];
+  snprintf(buf, sizeof buf, "%s", line);
+  xQueueSend(cmdq, buf, pdMS_TO_TICKS(100));
+}
+
+/* ------------------------------------------------------------------ the emulation task */
+static void emu_task(void *arg) {
+  load_game(0);
+  double deadline = (double)esp_timer_get_time();
+  uint64_t last_report = esp_timer_get_time();
+  char line[256];
+  for (;;) {
+    while (xQueueReceive(cmdq, line, 0) == pdTRUE) {
+      command(line);
+      deadline = (double)esp_timer_get_time();
+    }
+    switch (kbd_take_command()) {
+    case KBD_CMD_GAME1: load_game(0); break;
+    case KBD_CMD_GAME2: load_game(1); break;
+    case KBD_CMD_GAME3: load_game(2); break;
+    case KBD_CMD_MODE: G.use_blocks = G.prog && !G.use_blocks; print_stats("mode"); break;
+    case KBD_CMD_RENDERER: {
+      static const char *R[] = {"words", "packed", "span", "ref", "pie"};
+      int k = 0;
+      while (k < 5 && strcmp(R[k], renderer_name)) k++;
+      set_renderer(R[(k + 1) % 5]);
+      print_stats("renderer");
+      break;
+    }
+    case KBD_CMD_RESET: load_game(cur_game); break;
+    default: break;
+    }
+    uint8_t keys = kbd_gb_keys() | con_keys;
+    if (press_left) { keys |= press_keys; press_left--; }
+    gb_set_keys(&G, keys);
+    uint64_t t0 = esp_timer_get_time();
+    gb_run_frame(&G);
+    uint64_t t1 = esp_timer_get_time();
+    uint32_t us = (uint32_t)(t1 - t0);
+    win.frames++;
+    win.emu_us += us;
+    if (us > win.emu_us_max) win.emu_us_max = us;
+    offer_frame();
+    if (t1 - last_report > 10000000) { print_stats("status"); last_report = t1; }
+    /* pace to the Game Boy's 59.73 frames per second */
+    deadline += FRAME_US;
+    double now = (double)esp_timer_get_time();
+    if (turbo || now - deadline > 4 * FRAME_US) { deadline = now; continue; }
+    if (deadline - now > 2500) vTaskDelay(pdMS_TO_TICKS((uint32_t)((deadline - now) / 1000) - 1));
+    while ((double)esp_timer_get_time() < deadline) {}
+  }
+}
+
+void app_main(void) {
+  cmdq = xQueueCreate(8, 256);
+  console_start(on_line);
+  ESP_LOGI(TAG, "gbrv-p4: %d games, gb_t %u bytes", gbrv_ngames, (unsigned)sizeof(gb_t));
+  kbd_start();
+  xTaskCreatePinnedToCore(lcd_task, "lcd", 4096, NULL, 4, &lcd_h, 0);
+  xTaskCreatePinnedToCore(emu_task, "emu", 16384, NULL, 5, NULL, 1);
+}
