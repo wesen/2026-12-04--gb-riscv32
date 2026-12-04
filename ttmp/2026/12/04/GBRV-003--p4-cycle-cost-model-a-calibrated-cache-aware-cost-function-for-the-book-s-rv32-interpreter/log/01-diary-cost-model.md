@@ -799,3 +799,20 @@ the cause without settling it; p4-v1 stays the validated version. The board is b
 
 ### Technical details
 - The 7 LCD-off runs: `various/bench-v0-lcdoff.jsonl`, `various/bench-l2-128-lcdoff.jsonl`.
+
+## Step 13: Results uploaded
+
+The design doc with §13 was uploaded under a new name; the first version ("GBRV-003 Design - P4 cycle cost model")
+stays on the device with any annotations.
+
+### Evidence and commits
+- `remarquee upload bundle .../design-doc/01-design-...md --name "GBRV-003 Results - P4 cycle cost model"
+  --remote-dir /ai/2026/12/04/GBRV-003 --toc-depth 2 --non-interactive`: "OK: uploaded GBRV-003 Results - P4 cycle
+  cost model.pdf -> /ai/2026/12/04/GBRV-003".
+- Commits: c656346, 25de25a, 4e31733, 0af8943, f99f8f4, and this one.
+
+### Noteworthy decisions or failures
+- Task `scuj` (V1-V7) left open: V4-V7 not run; recorded as tasks.
+
+### Remaining requirements and next action
+- Final report to the launching agent.
