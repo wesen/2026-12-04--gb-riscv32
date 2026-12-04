@@ -127,3 +127,43 @@ close to the book. If the driver is a large share, lever 6 first.
 - GBRV-005 design-doc/01 and log/02; book chapter 14 (`imports/one-machine-many-targets/book/chapters/14-sound.md`
   §14.3-14.6); `lib/hir/devices.js` (the book's write log).
 - GBRV-003 design-doc §13 (the cost model, its limits).
+
+## 8. Phase 1 results: attribution
+
+**Host** (x86 proxy; `scripts/01-host-sound-attribution.sh`; callgrind, 3,000 bench frames, compiled, renderer none).
+Instructions per frame:
+
+| | SML | Metroid II | SML2 |
+|---|---|---|---|
+| frame-end synthesis, `gb_apu_run` from `gb_run_frame` | 25,419 | 12,279 | 32,957 |
+| catch-up at sound-register writes, `gb_apu_write` (writes per frame) | 2,298 (1.1) | 2,579 (1.9) | 4,511 (2.3) |
+| muted instead: frame end + writes | 4,818 + 438 | 1,757 + 652 | 2,099 + 1,016 |
+| whole run, sound on / off | 70,258 / 47,797 | 73,693 / 61,244 | 122,854 / 88,500 |
+
+**Board** (`scripts/02-board-sound-modes.py`; gcc engine, 3,000 bench frames, renderer none). µs per frame, with the
+P4's `#PERF` counters per frame:
+
+| | off (state only) | synth (samples, no driver) | on | synthesis | driver |
+|---|---|---|---|---|---|
+| SML | 202.8 (50,592 instr) | 260.5 (67,302) | 280.4 (73,120) | +57.7 µs, +16,710 instr | +19.9 µs, +5,818 instr |
+| Metroid II | 228.2 (55,796) | 266.5 (66,089) | 286.8 (71,911) | +38.3, +10,293 | +20.3, +5,822 |
+| SML2 | 270.5 (71,007) | 369.1 (100,693) | 389.3 (106,535) | +98.6, +29,686 | +20.2, +5,842 |
+
+How to read it:
+- **Synthesis is the bulk** and is already at frame end. Games write sound registers only 1-2 times a frame, so
+  per-access catch-up is small, and lever 2 (frame-end batching) alone would gain little.
+- **Synthesis costs 19 (Metroid II), 30 (SML) and 54 (SML2) RV32 instructions per sample**, for about 549 samples a
+  frame. The book's 24 is its own test tune; our games keep the channels busier.
+- **The driver is a constant 20 µs:** 10.6 instructions per sample for the volume multiply, the int16 split and
+  `i2s_channel_write`'s copy.
+- **It is instructions, not misses.** The added cycles per added instruction are about 1.24. L1 I-misses rise by 600-1,900
+  per frame and L2 misses by 40-140: small at 12-160 cycles each.
+- **Muted state-keeping costs about 14 µs** against the runtime before the sound unit (SML gcc 188.3 µs).
+
+**Decision** (§4's rule). Synthesis is most of it and the driver is a constant 20 µs. Lever 1 takes both off the
+emulator core: synthesis and the driver move to core 0, and the emulator core only logs. Lever 5 then removes most of
+what stays (the muted unit kept for register reads). Making synthesis itself cheaper per sample (SML2: 54 instructions
+per sample) and folding the volume into the tables (lever 3) remain worthwhile for total CPU, but not for the emulator
+core.
+
+The firmware gained `sound synth` for this measurement: the unit makes samples while the driver is off.

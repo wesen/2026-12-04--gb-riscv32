@@ -100,10 +100,11 @@ static const uint16_t BAR_BG = 0x0000, BAR_FG = 0xc618, BAR_GREEN = 0x07e0, BAR_
 /* sound (GBRV-005): on = the unit makes samples and the I2S plays them (and paces the emulator); off = the unit keeps
  * its state without samples (gb_apu mute), the channel is stopped, the esp_timer paces */
 static int snd_hash;                   /* `sound hash on`: run prints #SND lines */
+static int snd_synth; /* GBRV-008 `sound synth`: the unit makes samples, the driver is off (measures synthesis alone) */
 static uint64_t snd_clear_t;           /* when the sound statistics were cleared (for the measured rate) */
 static void apply_sound(int on) {
   sound_enable(on);
-  G.snd.mute = !sound_enabled();
+  G.snd.mute = !(sound_enabled() || snd_synth);
   status_dirty = 1;
 }
 
@@ -297,7 +298,7 @@ static int load_game(int i) {
   }
   G.use_blocks = G.prog && use_blocks;
   G.on_miss = on_miss;
-  G.snd.mute = !sound_enabled(); /* gb_init cleared it */
+  G.snd.mute = !(sound_enabled() || snd_synth); /* gb_init cleared it */
   set_renderer(renderer_name);
   cur_game = i;
   apply_mode(use_blocks);
@@ -542,7 +543,13 @@ static void command(char *line) {
                              (uint32_t)offsetof(gb_t, frames)};
     cal_command(argc, argv, &ai);
   } else if (!strcmp(c, "sound")) {
-    if (argc > 1 && (!strcmp(argv[1], "on") || !strcmp(argv[1], "off"))) apply_sound(!strcmp(argv[1], "on"));
+    if (argc > 1 && (!strcmp(argv[1], "on") || !strcmp(argv[1], "off"))) {
+      snd_synth = 0;
+      apply_sound(!strcmp(argv[1], "on"));
+    }
+    /* GBRV-008: the unit makes its samples but the driver is off (sound_play returns at once), to measure synthesis
+     * apart from the output path; kept across game reloads */
+    else if (argc > 1 && !strcmp(argv[1], "synth")) { snd_synth = 1; apply_sound(0); }
     else if (argc > 1 && !strcmp(argv[1], "tone")) sound_tone(argc > 2 ? atoi(argv[2]) : 440, argc > 3 ? atoi(argv[3]) : 1000);
     else if (argc > 2 && !strcmp(argv[1], "hash")) snd_hash = !strcmp(argv[2], "on");
     else if (argc > 1 && !strcmp(argv[1], "clear")) { sound_clear_stats(); G.snd.dropped = 0; snd_clear_t = esp_timer_get_time(); }

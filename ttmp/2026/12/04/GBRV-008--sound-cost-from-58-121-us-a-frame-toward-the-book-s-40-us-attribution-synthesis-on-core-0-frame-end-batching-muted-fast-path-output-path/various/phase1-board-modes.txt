@@ -1,0 +1,9 @@
+sml       sound off     202.8 us/frame  cyc 73,016  ins 50,592  l1i_m 14,821  l1d_m 813  l2i_m 428  l2d_m 274  hash ba80e5c5
+sml       sound synth   260.5 us/frame  cyc 93,780  ins 67,302  l1i_m 15,434  l1d_m 957  l2i_m 444  l2d_m 287  hash ba80e5c5
+sml       sound on      280.4 us/frame  cyc 100,937  ins 73,120  l1i_m 16,070  l1d_m 1,058  l2i_m 460  l2d_m 305  hash ba80e5c5
+metroid2  sound off     228.2 us/frame  cyc 82,141  ins 55,796  l1i_m 18,143  l1d_m 1,173  l2i_m 842  l2d_m 458  hash ba80e5c5
+metroid2  sound synth   266.5 us/frame  cyc 95,949  ins 66,089  l1i_m 18,793  l1d_m 1,315  l2i_m 884  l2d_m 485  hash ba80e5c5
+metroid2  sound on      286.8 us/frame  cyc 103,259  ins 71,911  l1i_m 19,533  l1d_m 1,444  l2i_m 953  l2d_m 511  hash ba80e5c5
+sml2      sound off     270.5 us/frame  cyc 97,395  ins 71,007  l1i_m 16,707  l1d_m 1,125  l2i_m 811  l2d_m 418  hash ba80e5c5
+sml2      sound synth   369.1 us/frame  cyc 132,881  ins 100,693  l1i_m 17,874  l1d_m 1,272  l2i_m 914  l2d_m 461  hash ba80e5c5
+sml2      sound on      389.3 us/frame  cyc 140,135  ins 106,535  l1i_m 18,577  l1d_m 1,367  l2i_m 949  l2d_m 473  hash ba80e5c5
