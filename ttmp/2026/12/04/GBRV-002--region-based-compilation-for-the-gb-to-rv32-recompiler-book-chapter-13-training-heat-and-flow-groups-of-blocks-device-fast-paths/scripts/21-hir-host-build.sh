@@ -14,7 +14,7 @@ cc -std=gnu11 $opt -fno-strict-aliasing -w -Iruntime -Ihir -c "$d/$g.flat.c" -o 
 t1=$(date +%s)
 cc -c "$d/$g.data.S" -o "$o/data.o"
 cc $CF -Iruntime -Ihir -c "$d/$g.prog.c" -o "$o/prog.o"
-for f in gb_core gb_ppu gb_interp gb_run ppu_span gb_script; do cc $CF -Iruntime -c runtime/$f.c -o "$o/$f.o"; done
+for f in gb_core gb_ppu gb_interp gb_run ppu_span gb_script gb_apu; do cc $CF -Iruntime -c runtime/$f.c -o "$o/$f.o"; done
 cc $CF -Iruntime -Ihir -c hir/gbx.c -o "$o/gbx.o"
 cc $CF -Iruntime -Ihir -c hir/host_hook.c -o "$o/host_hook.o"
 cc $CF -Iruntime -Dgb_run_frame=gbx_host_run_frame -c host/main.c -o "$o/main.o"

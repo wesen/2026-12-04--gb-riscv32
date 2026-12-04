@@ -106,6 +106,7 @@ int gb_run_frame(gb_t *g) {
     gb_interp_run(g, g->horizon);
     g->resync = 0;
   }
+  gb_apu_run(&g->snd, g->cyc); /* the frame's samples (GBRV-005) */
   return g->frame_done;
 }
 

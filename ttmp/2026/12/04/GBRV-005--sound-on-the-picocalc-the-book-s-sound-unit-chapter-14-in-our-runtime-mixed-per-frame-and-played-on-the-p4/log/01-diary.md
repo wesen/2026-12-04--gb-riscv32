@@ -91,3 +91,57 @@ agents; ticket GBRV-005"
 
 ### Technical details
 - N/A
+
+## Step 2: Sound merged into main; checks on main; the keyboard wedge and the reset helper
+
+The sound subagent finished (its diary: log/02). I merged its branch (751be06) and ran the Track A gate on main:
+hash lists unchanged, lockstep 0, compiled identical to interpreted for all three games. Its board session wedged the
+PicoCalc's keyboard controller through `gbrv.py reset`; `reset` now sends `hold` first, as `flash` does. The user
+power-cycled the board. The listening test waits for the Stage 3 agent's board lease.
+
+### Prompt Context
+**User prompt (verbatim):** "power cycled" (after the subagent reported the wedge); see Step 1 for the request.
+**Assistant interpretation:** Merge the sound work, then have the user listen on the board.
+**Inferred user intent:** Hear the games.
+**Commit (code):** 751be06 (merge), a2acf0e — "gbrv.py reset: send hold before pulsing EN"
+
+### What I did
+- Reviewed the branch: `g->apu[]` replaced by `gb_apu snd` at the end of `gb_t` (later fields keep their offsets
+  except those after the old register copy; `ours` modules must be regenerated); the unit is brought up to date at
+  each sound-register access, at DIV writes and at frame end, so NR52 reads are exact even with sound off.
+- `git merge` (no conflicts); GBRV-004 `scripts/40-track-a-gate.sh main-sound`: cpu-test PASS; lockstep 0
+  (163,512 / 182,408 / 238,730 blocks); equivalence IDENTICAL; all six reference lists identical. Host instructions
+  per frame with the sound unit making samples: SML 70,265, Metroid II 73,710, SML2 122,866 (42,052 / 58,300 /
+  84,839 before).
+- Firmware for listening: `idf.py ... -D GBRV_HIR_GAMES=none -D GBRV_OURS_GAMES=none build`, 3,906,000 bytes
+  (0x3b99d0), gcc engine only (the `ours` images on disk predate the gb_t change).
+- `tools/board-lock.sh acquire main-listen 1`: "held by stage3 ... (17 min)"; waiting for it.
+
+### Why
+- The frame hashes not changing (no game reads NR52 in the standard input) let the merge keep every reference list.
+
+### What worked
+- The merge and the gate.
+
+### What didn't work
+- The board was wedged by `gbrv.py reset` pulsing EN during the firmware's keyboard polling (subagent's diary).
+
+### What I learned
+- The keyboard controller also switches the speaker amplifiers (subagent's guide §6), so a wedge would also silence
+  the speakers.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- Host instructions per frame with sound making samples are 1.45-1.67x those without; on the board the subagent
+  measured 58-121 µs a frame for sound (0.35-0.72% of the core).
+
+### What should be done in the future
+- Listening test; Stage 2/3 branches must regenerate `ours` modules for the new gb_t when they merge main.
+
+### Code review instructions
+- `runtime/gb_apu.c`, `runtime/gb_core.c` (sound hooks), `firmware/main/sound.c`; `tools/gbrv.py reset`.
+
+### Technical details
+- N/A

@@ -161,5 +161,6 @@ int gbx_run_frame(gb_t *g, const gbx_program *p) {
     gb_interp_run(g, g->horizon);
     g->resync = 0;
   }
+  gb_apu_run(&g->snd, g->cyc); /* the frame's samples, as in gb_run.c (GBRV-005) */
   return g->frame_done;
 }

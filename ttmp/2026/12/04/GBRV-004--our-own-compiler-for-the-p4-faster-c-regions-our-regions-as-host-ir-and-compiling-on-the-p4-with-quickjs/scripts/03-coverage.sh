@@ -16,7 +16,7 @@ games=${1:-"sml metroid2 sml2"} frames=${2:-3000}
 declare -A R=([sml]="roms/Super Mario Land (World) (Rev 1).gb" [metroid2]="roms/Metroid II - Return of Samus (World).gb"
               [sml2]="roms/Super Mario Land 2 - 6 Golden Coins (USA, Europe) (Rev 2).gb")
 declare -A K=([sml]="100:start:5" [metroid2]="300:start:5,400:start:5" [sml2]="200:start:5,300:a:5,400:start:5")
-RT="runtime/gb_core.c runtime/gb_ppu.c runtime/gb_interp.c runtime/gb_run.c runtime/ppu_span.c runtime/gb_script.c"
+RT="runtime/gb_core.c runtime/gb_ppu.c runtime/gb_interp.c runtime/gb_run.c runtime/ppu_span.c runtime/gb_script.c runtime/gb_apu.c" # gb_apu.c: GBRV-005
 mkdir -p build/coverage
 for g in $games; do
   node "$S/01-coverage-blocks.js" "${R[$g]}" build/coverage/$g.blocks build/games/$g/prof/*.txt

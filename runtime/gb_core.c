@@ -174,11 +174,9 @@ void gb_set_keys(gb_t *g, uint8_t keys) {
   }
 }
 
-/* ------------------------------------------------------------------ sound registers: kept, never played */
-static const uint8_t APU_OR[0x30] = {
-    0x80, 0x3f, 0x00, 0xff, 0xbf, 0xff, 0x3f, 0x00, 0xff, 0xbf, 0x7f, 0xff, 0x9f, 0xff, 0xbf, 0xff,
-    0xff, 0x00, 0x00, 0xbf, 0x00, 0x00, 0x70, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+/* ------------------------------------------------------------------ sound: gb_apu.c (GBRV-005) */
+/* The unit requests no interrupt, so it never enters next_event and its writes need no resync. It is brought up to the
+ * time of each access (gb_apu_read/write/div), and to the end of each frame by gb_run_frame. */
 
 /* ------------------------------------------------------------------ the slow path */
 static uint8_t io_read(gb_t *g, uint8_t r, uint32_t cyc) {
@@ -194,8 +192,9 @@ static uint8_t io_read(gb_t *g, uint8_t r, uint32_t cyc) {
   default: break;
   }
   if (r >= 0x10 && r < 0x40) {
-    if (r == 0x26) return (uint8_t)(0x70 | (g->apu[0x16] & 0x80)); /* NR52: power, no channel playing */
-    return (uint8_t)(g->apu[r - 0x10] | APU_OR[r - 0x10]);
+    uint8_t v = gb_apu_read(&g->snd, cyc, (uint16_t)(0xff00 | r));
+    if (g->on_sound) g->on_sound(g, 'R', cyc, (uint16_t)(0xff00 | r), v);
+    return v;
   }
   if (r >= 0x40 && r <= 0x4b) return gb_ppu_read(g, (uint16_t)(0xff00 | r), cyc);
   return 0xff;
@@ -212,7 +211,13 @@ static void io_write(gb_t *g, uint8_t r, uint8_t v, uint32_t cyc) {
     gb_reschedule(g);
     gb_resync_all(g, cyc);
     return;
-  case 0x04: timer_catch_up(g, cyc); g->div_base = cyc; g->tima_t = cyc; break;
+  case 0x04:
+    timer_catch_up(g, cyc);
+    if (g->on_sound) g->on_sound(g, 'D', cyc, 0xff04, v);
+    gb_apu_div(&g->snd, cyc); /* DIV's bit 4 clocks the sound unit's frame sequencer */
+    g->div_base = cyc;
+    g->tima_t = cyc;
+    break;
   case 0x05: timer_catch_up(g, cyc); g->tima = v; break;
   case 0x06: timer_catch_up(g, cyc); g->tma = v; break;
   case 0x07: timer_catch_up(g, cyc); g->tac = v & 7; break;
@@ -230,7 +235,11 @@ static void io_write(gb_t *g, uint8_t r, uint8_t v, uint32_t cyc) {
     return;
   }
   default:
-    if (r >= 0x10 && r < 0x40) { g->apu[r - 0x10] = v; return; }
+    if (r >= 0x10 && r < 0x40) {
+      if (g->on_sound) g->on_sound(g, 'W', cyc, (uint16_t)(0xff00 | r), v);
+      gb_apu_write(&g->snd, cyc, (uint16_t)(0xff00 | r), v);
+      return;
+    }
     if (r >= 0x40 && r <= 0x4b) { gb_ppu_write(g, (uint16_t)(0xff00 | r), v, cyc); return; }
     g->io[r] = v;
     return;
@@ -320,10 +329,9 @@ void gb_reset(gb_t *g) {
   g->tima = 0; g->tma = 0; g->tac = 0; g->tima_t = 0;
   g->p1_sel = 0x30; g->keys = 0;
   g->sb = 0; g->sc = 0; g->serial_busy = 0;
-  static const uint8_t apu0[0x17] = {0x80, 0xbf, 0xf3, 0xff, 0xbf, 0xff, 0x3f, 0x00, 0xff, 0xbf, 0x7f, 0xff,
-                                     0x9f, 0xff, 0xbf, 0xff, 0xff, 0x00, 0x00, 0xbf, 0x77, 0xf3, 0xf1};
-  memset(g->apu, 0, sizeof g->apu);
-  memcpy(g->apu, apu0, sizeof apu0);
+  /* the sound unit as the boot ROM leaves it. Its frame sequencer steps where DIV's bit 4 falls: DIV's counter is 0xABCC
+   * at time 0, so first at 0x1434 (the book's DIV starts at 0, its first step at 8192) */
+  gb_apu_reset(&g->snd, GB_APU_SEQ - ((0u - g->div_base) & (GB_APU_SEQ - 1)));
   /* the PPU: LCD on, line 0 */
   g->ppu.lcdc = 0x91; g->ppu.bgp = 0xfc; g->ppu.obp0 = 0xff; g->ppu.obp1 = 0xff;
   g->ppu.lineOf = -1;
