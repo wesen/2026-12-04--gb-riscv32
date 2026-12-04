@@ -1,0 +1,8 @@
+oursc  sml       none    compiled     190.2 us/frame  compiled_share=0.954 hash=ba80e5c5
+oursc  sml       none    interp       643.5 us/frame  compiled_share=0.000 hash=ba80e5c5
+oursc  sml       pie     compiled     547.4 us/frame  compiled_share=0.954 hash=3146913e
+oursc  sml       pie     interp       999.0 us/frame  compiled_share=0.000 hash=3146913e
+ours  sml       none    compiled     195.2 us/frame  compiled_share=0.954 hash=ba80e5c5
+ours  sml       none    interp       643.5 us/frame  compiled_share=0.000 hash=ba80e5c5
+ours  sml       pie     compiled     552.1 us/frame  compiled_share=0.954 hash=3146913e
+ours  sml       pie     interp       999.0 us/frame  compiled_share=0.000 hash=3146913e

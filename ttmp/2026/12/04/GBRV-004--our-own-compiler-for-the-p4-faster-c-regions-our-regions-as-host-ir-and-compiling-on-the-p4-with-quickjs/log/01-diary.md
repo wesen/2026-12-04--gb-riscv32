@@ -488,3 +488,79 @@ only for a PC in HRAM.
 
 ### Technical details
 - N/A
+
+## Step 10: On the chip — Track A -9.5/-15.8/-19.1%; our compiler within 1.0% (Stage 0) and 3.7% (Stage 1) of gcc
+
+GBRV-003 finished and released the board. I merged Track A (c762622) and the compiler branch (3a953d6, Stages 0-1)
+into main, made the aligned HRAM layout the default as the user approved, rebuilt, and checked and measured everything
+on the chip. Every engine gives the host's frame hash and cycle count on all 8,000 frames. Track A takes 9.5-19.1% off
+compiled mode's CPU time per frame. Our own compiler runs SML at 190.2 µs (Stage 0, our Host IR through gcc) and
+195.2 µs (Stage 1, through the book's RV32 backend), against 188.3 for our C path.
+
+### Prompt Context
+**User prompt (verbatim):** "- Your call: it recommends making HRAM alignment the default. <- yes / continue"
+(quoting my status message, then the instruction); earlier "how far are we?".
+**Assistant interpretation:** Make HRAM alignment the default; continue with the merge, the host check, the flash and
+the board checks and benchmarks.
+**Inferred user intent:** See Track A and the own compiler on the real hardware.
+**Commit (code):** 5760757 — "HRAM aligned by default (GBRV_HRAM_ALIGN 4)"; this step's commit follows ("GBRV-004 board
+results ...").
+
+### What I did
+- `git merge track-a` (c762622); `git merge worktree-agent-a61935f39c93366fa` (3a953d6). The second merge ran inside a
+  command the user interrupted; I first told the user it had not run, then found the merge commit and corrected that.
+- `runtime/gb.h`: `GB_HRAM_ALIGN` defaults to 4 (5760757). Host gate on merged main (`scripts/40-track-a-gate.sh
+  main-merged`): cpu-test PASS, lockstep 0, equivalence IDENTICAL, six lists identical; 42,052 / 58,300 / 84,839.
+- `scripts/28-ours-firmware-prep.sh sml --build`: the build overflowed ("Part 'factory' 0/0 @ 0x10000 size 0x800000
+  (overflow 0x18410)") because main also links the book's two SML images. Rebuilt without them:
+  `idf.py ... -D GBRV_HIR_GAMES=none -D GBRV_OURS_GAMES=sml build`: 4,870,160 bytes (42% free). Flashed (app only).
+- `tools/gbrv.py bench` and two ticket scripts picked GBRV-003's new `#PERF {"ev":"run",...}` line instead of the
+  `#GBRV` run summary (`IndexError: list index out of range` at `summary.split('"us_per_frame":')[1]`); they now require
+  the `#GBRV` prefix (tools/gbrv.py, GBRV-002 scripts/24, GBRV-001 scripts/09).
+
+### Why
+- The book engines were already measured on the chip (GBRV-002, GBRV-003 with HRAM aligned); leaving them out is what
+  makes room for ours/oursc in the 8 MB partition.
+
+### What worked
+- GBRV-002 `scripts/24-board-hash-list.py`, 8,000 frames each, "0 differ": SML gcc, SML oursc, SML ours, Metroid II
+  gcc, SML2 gcc.
+- `tools/gbrv.py bench GAMES 3000 none,pie` (µs per frame; renderer none = CPU only):
+
+  | | before Track A (GBRV-003 V0, board) | Track A, gcc | oursc | ours |
+  |---|---|---|---|---|
+  | SML compiled | 208.1 | 188.3 (-9.5%) | 190.2 | 195.2 |
+  | Metroid II compiled | 259.8 | 218.8 (-15.8%) | | |
+  | SML2 compiled | 320.6 | 259.5 (-19.1%) | | |
+  | SML / Metroid II / SML2 interp | 630.8 / 850.3 / 1075.0 | 643.4 / 866.7 / 1097.4 | | |
+  | with PIE: SML / Metroid II / SML2 compiled | (561.8 / 696.0 / 671.9, GBRV-002) | 544.7 / 664.9 / 619.6 | 547.4 | 552.1 |
+
+  (various/board-bench-gcc-tracka.txt, various/board-bench-ours.txt)
+
+### What didn't work
+- The first firmware build (overflow, above) and the first bench (wrong summary line, above).
+
+### What I learned
+- On the chip Track A gains more than the host predicted (host -7.8/-9.8/-12.4%): fewer instructions and 6-7.5% less
+  code, and code size matters more on the P4.
+- Our compiler's Stage 1 costs 3.7% over gcc on the chip although its region text is 36% larger: SML's hot code fits
+  the 256 KB L2 either way (GBRV-004 §5.3).
+
+### What was tricky to build
+- Keeping the comparison fair: the "before" numbers are GBRV-003's V0 runs (same firmware generation, the same bench
+  input), not older builds.
+
+### What warrants a second pair of eyes
+- Interpreter-only mode is 1.9-2.1% slower on the chip than before Track A (host: +1.0% after A3 went out of line);
+  not investigated. It is not the shipping path, but the interpreter still runs about 3-5% of compiled mode's cycles.
+
+### What should be done in the future
+- Stage 2 (register allocation around slow-path calls, pinned registers, chaining); the cost model (GBRV-003) as its
+  cost function; A4 part 2 and A6 on the board; Metroid II and SML2 for ours/oursc (partition space).
+
+### Code review instructions
+- `runtime/gb.h` (HRAM alignment); `tools/gbrv.py` line 165; reproduce with the commands above.
+
+### Technical details
+- Board firmware: main at 5760757 plus `-D GBRV_HIR_GAMES=none -D GBRV_OURS_GAMES=sml`; internal heap after boot
+  200,023 bytes.
