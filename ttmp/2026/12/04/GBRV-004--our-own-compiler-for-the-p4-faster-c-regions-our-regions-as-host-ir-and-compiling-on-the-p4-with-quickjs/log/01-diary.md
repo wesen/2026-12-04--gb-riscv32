@@ -564,3 +564,20 @@ results ...").
 ### Technical details
 - Board firmware: main at 5760757 plus `-D GBRV_HIR_GAMES=none -D GBRV_OURS_GAMES=sml`; internal heap after boot
   200,023 bytes.
+
+## Step 11: Results section in the guide, uploaded
+
+Short form. The guide got §13 (Track A host and board tables, Stage 0/1 on the board, corrections found during
+implementation, what remains) and was uploaded as a new document; the original design upload is untouched.
+
+### Evidence and commits
+- 5b42a2e "GBRV-004 guide: results section ..."; `remarquee upload bundle ... --name "GBRV-004 Results - faster C
+  regions and our own compiler" --remote-dir /ai/2026/12/04/GBRV-004 --toc-depth 2 --non-interactive`:
+  "OK: uploaded GBRV-004 Results - faster C regions and our own compiler.pdf -> /ai/2026/12/04/GBRV-004".
+
+### Noteworthy decisions or failures
+- N/A
+
+### Remaining requirements and next action
+- Stage 2 (register allocation around slow-path calls, pinned registers, chaining) with GBRV-003's model as the cost
+  function; A4 part 2 and A6 on the board; Stage 3 (QuickJS on the P4).
