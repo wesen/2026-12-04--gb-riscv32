@@ -617,3 +617,29 @@ diary, docmgr, design doc, as usual.").
 
 ### Technical details
 - N/A
+
+## Step 13: Stage 2 merged — our backend beats gcc on the board by 4.6-7.7%
+
+Short form. The Stage 2 subagent (log/02 Steps 13-19; its helpers log/04 and log/05) finished: region chaining,
+an entry routine that saves callee-saved registers once per dispatcher call, and shrink-wrapping off. On the board,
+in the same firmware, `ours` runs SML at 187.9 µs per frame against gcc's 202.6 with sound off (265.1 vs 280.2 with
+sound on); Metroid II 210.2 vs 227.8; SML2 252.1 vs 270.6. All 8,000-frame hash lists equal the host's.
+
+### Evidence and commits
+- Subagent commits 8ca7dd0, bc3e17c, f279ece, ec0551f (and 6fcf07c, its merge of main with sound); merged into main
+  as a396d38 (no conflicts; nothing changed in runtime/, recomp/, firmware/ sources or tools/). `make cpu-test`: PASS.
+- Its guide: design-doc/02 (predictions written before each board session; uploaded twice to /ai/2026/12/04/GBRV-004).
+- Board logs: various/stage2-board-bench*.txt.
+
+### Noteworthy decisions or failures
+- The 188.3 µs target was measured before the sound merge; with the sound unit in every engine (it keeps its state
+  even when muted) gcc itself is 202.6 µs today, so comparisons are within one firmware.
+- The options (`--chain --enter --ra '{"shrinkWrap":false}'`) are not hir/ours/build.js's defaults, so the Stage 3
+  subagent's pipeline is unaffected.
+- The three-game firmware (7.1 MB) drops `oursc` for Metroid II and SML2 and the book images.
+- Not built: guest registers pinned across regions (needs a fork of the book's allocator; up to about 7 µs on SML
+  by the model).
+
+### Remaining requirements and next action
+- Stage 3 (running); the user's listening test for sound; sound's cost with output on (SML gcc 202.6 -> 280.2 µs)
+  is the largest single item now.
