@@ -1,0 +1,240 @@
+{
+  "_about": "P4 cycle model parameters, version 0: first readings of the calibration kernels by hand (diary Step 4-5), before any fit. Kept for the record; p4.json is the calibrated file.",
+  "clockMHz": {
+    "value": 360,
+    "source": "build/fw/sdkconfig CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360; cal info cpu_hz 360000000"
+  },
+  "geometry": {
+    "l1i": {
+      "size": 16384,
+      "ways": 4,
+      "line": 64,
+      "policy": "lru",
+      "_source": "ROM cache.h MAX_L1_ICACHE_SIZE/WAY, TRM 9.3.3.2"
+    },
+    "l1d": {
+      "size": 65536,
+      "ways": 2,
+      "line": 64,
+      "policy": "lru",
+      "_source": "ROM cache.h MAX_L1_DCACHE_SIZE/WAY, TRM 9.3.3.2"
+    },
+    "l2": {
+      "size": 262144,
+      "ways": 8,
+      "line": 64,
+      "policy": "lru",
+      "_source": "sdkconfig CACHE_L2_CACHE_256KB, LINE_64B; TRM 8-way"
+    }
+  },
+  "cpu": {
+    "loadUse": {
+      "value": 1,
+      "source": "cal lw_chain: 65.03 cycles / 34 instructions per iteration (31 stalls / 32 loads); lw_use2: none at distance 2"
+    },
+    "mulUse": {
+      "value": 1,
+      "source": "cal mul_dep 65.02 / 34; mul_use1 none at distance 2"
+    },
+    "divUse": {
+      "value": 0,
+      "source": "cal div_x/divu_x/rem_x/remu_x: 50.11 cycles / 50.03 instructions with a dependent use, 7 operand pairs"
+    },
+    "divToMd": {
+      "value": 1,
+      "source": "cal divu_chain: 65.11 cycles / 34 instructions (31 stalls for 32 dependent divides); div_x: none when an ALU instruction consumes the result"
+    },
+    "storeDataLate": {
+      "value": 1,
+      "source": "cal ld_st: 34.03 / 34 (a load's value stored by the next instruction: no stall)"
+    },
+    "storeLoadSame": {
+      "value": 2,
+      "source": "cal st_ld_same: 66.02 / 34 (2 per store-load pair to the same word); st_ld_diff 34.02: none"
+    }
+  },
+  "predictor": {
+    "bht": {
+      "index": "ghr",
+      "histBits": 12,
+      "indexBits": 12,
+      "init": 1,
+      "_source": "TRM 2.12.1.3: BHT 512 x 16 bit, global history; index function to be chosen by calibration"
+    },
+    "btb": {
+      "entries": 16,
+      "policy": "lru",
+      "_source": "TRM 2.12.1.3: 16 entries"
+    },
+    "ras": {
+      "entries": 4,
+      "_source": "TRM 2.12.2.2: four levels"
+    }
+  },
+  "cost": {
+    "retire": 1,
+    "hz.load": 0,
+    "hz.mul": 0,
+    "hz.div": 0,
+    "hz.other": 0,
+    "br.hit0": {
+      "value": 0.67,
+      "source": "cal br_t4..br_t14 (back-to-back taken, BTB hit)"
+    },
+    "br.hit1": {
+      "value": 1,
+      "source": "cal loop (3 cycles for addi; bnez), br_alt, br_pat4"
+    },
+    "br.hit2": {
+      "value": 0,
+      "source": "cal tgt_al, br_base"
+    },
+    "br.nobtb": {
+      "value": 2,
+      "source": "cal br_t24/32/64, j_16/32/64, br_t64_gap: 2.00 per taken transfer"
+    },
+    "br.mis": {
+      "value": 3,
+      "source": "cal br_nt: 6 extra cycles, 2.00 mispredictions (mhpmcounter8) per iteration"
+    },
+    "ret.hit": {
+      "value": 1,
+      "source": "cal depth1..4: +1 per level"
+    },
+    "ret.miss": {
+      "value": 4,
+      "source": "cal depth5,6,8: +4 per level beyond the 4-entry RAS"
+    },
+    "jalr": {
+      "value": 3,
+      "source": "cal jalr1: 50 cycles / 18 instructions with 8 jalr + 8 ret"
+    },
+    "i.l2": {
+      "value": 12,
+      "source": "cal code 24-196 KB: 28.05 cycles per 64 B line of 16 instructions"
+    },
+    "i.psram": {
+      "value": 164,
+      "source": "cal code 384-512 KB: 180.1 cycles per line"
+    },
+    "i.flash": {
+      "value": 0,
+      "source": "not yet measured (flash XIP build)"
+    },
+    "i.sram": {
+      "value": 8,
+      "source": "guess; not measured"
+    },
+    "d.l2": {
+      "value": 8.5,
+      "source": "cal chase psram 96-192 KB: +7.9; dstride psram 128 KB: +9.0"
+    },
+    "d.psram": {
+      "value": 154,
+      "source": "cal chase psram 4 MB: 156.17 - 2.10"
+    },
+    "d.flash": {
+      "value": 0,
+      "source": "not yet measured (flash XIP build)"
+    },
+    "d.sram": {
+      "value": 9,
+      "source": "cal dstride sramro 128-256 KB: (130.1 - 58.3) / 8 per load"
+    },
+    "s.l2": {
+      "value": 5.75,
+      "source": "cal sstride psram 128 KB: 10.03 - 4.28"
+    },
+    "s.psram": {
+      "value": 163,
+      "source": "cal sstride psram 4 MB: 167.84 - 4.28 (includes write-backs)"
+    },
+    "s.flash": {
+      "value": 0
+    },
+    "s.sram": {
+      "value": 6,
+      "source": "guess; not measured"
+    },
+    "wb": {
+      "value": 0,
+      "source": "folded into s.psram for now"
+    },
+    "stub": 0,
+    "fetch.straddle": 0,
+    "d.xl2": {
+      "value": 11,
+      "source": "cal dstride rodata 128-256 KB: (146.2 - 58.2) / 8"
+    },
+    "d.xpsram": {
+      "value": 180,
+      "source": "cal dstride rodata 512 KB: 1440.1 / 8"
+    }
+  },
+  "stubs": {
+    "memcpy": [
+      [
+        16,
+        50
+      ],
+      [
+        32,
+        73
+      ],
+      [
+        64,
+        89
+      ],
+      [
+        127,
+        139
+      ],
+      [
+        128,
+        127
+      ],
+      [
+        160,
+        143
+      ],
+      [
+        256,
+        201
+      ],
+      [
+        1024,
+        704
+      ],
+      [
+        4096,
+        2670
+      ],
+      [
+        8192,
+        5278
+      ]
+    ],
+    "memset": [
+      [
+        16,
+        38
+      ],
+      [
+        64,
+        59
+      ],
+      [
+        128,
+        78
+      ],
+      [
+        1024,
+        414
+      ],
+      [
+        8192,
+        3105
+      ]
+    ]
+  }
+}

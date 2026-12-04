@@ -96,7 +96,13 @@ struct gb {
 
   /* ---- memories */
   uint8_t wram[0x2000];
+  /* GBRV-003: GB_HRAM_ALIGN (an experiment build option) aligns HRAM, which hir/gbx.c copies twice per slice; the
+   * default layout leaves it at an odd offset, where the ROM's memcpy copies byte by byte */
+#ifdef GB_HRAM_ALIGN
+  uint8_t hram[0x80] __attribute__((aligned(GB_HRAM_ALIGN)));
+#else
   uint8_t hram[0x80]; /* 0xFF80-0xFFFF; hram[0x7f] is IE */
+#endif
   uint8_t io[0x80];   /* raw IO register storage for registers without a device */
 
   /* ---- interrupts */

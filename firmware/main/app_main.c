@@ -17,12 +17,17 @@
  *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot
  *   pie test [N] [SEED] | pie bench [FRAMES]        (GBRV_PIE builds) the PIE renderer checked against words,
  *                                                    and the renderers and PIE operations timed alone
+ *   cal info | cal list | cal run NAME [ITERS] [SIZE] [ARG] [MEM] | cal sweep NAME MEM | cal pipe
+ *                                                    (GBRV-003) micro-benchmarks and counters for the cost model;
+ *                                                    `run` also prints "#PERF {...}": core 1's counters over the run
  */
 #include <inttypes.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "calibrate.h"
 #include "console.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -367,6 +372,8 @@ static void run_script(uint32_t frames, const char *keys, uint32_t seed, uint32_
   static gb_script sc;
   load_game(cur_game);
   gb_script_init(&sc, keys, seed, start);
+  cal_perf p0, p1;
+  cal_perf_read(&p0);
   uint64_t t0 = esp_timer_get_time();
   for (uint32_t f = 1; f <= frames; f++) {
     gb_set_keys(&G, gb_script_keys(&sc, f));
@@ -375,6 +382,8 @@ static void run_script(uint32_t frames, const char *keys, uint32_t seed, uint32_
     if ((f & 31) == 0) offer_frame();
   }
   uint64_t us = esp_timer_get_time() - t0;
+  cal_perf_read(&p1);
+  cal_perf_print("run", &p0, &p1);
   const gb_stats *s = &G.stats;
   double run = (double)s->block_cycles + (double)s->interp_cycles;
   printf("#GBRV {\"ev\":\"run\",\"game\":\"%s\",\"mode\":\"%s\",\"renderer\":\"%s\",\"frames\":%" PRIu32
@@ -449,6 +458,13 @@ static void command(char *line) {
   } else if (!strcmp(c, "pie") && argc > 1 && !strcmp(argv[1], "bench")) {
     ppu_span_pie_bench(&G.ppu, argc > 2 ? atoi(argv[2]) : 200); /* pie bench [FRAMES]: the renderers alone */
 #endif
+  } else if (!strcmp(c, "cal")) {
+    const cal_app_info ai = {&G, rom_copy, miss_bits, tb, (uint32_t)sizeof(gb_t), (uint32_t)offsetof(gb_t, use_blocks),
+                             (uint32_t)offsetof(gb_t, span), (uint32_t)offsetof(gb_t, on_miss),
+                             (uint32_t)offsetof(gb_t, slice), (uint32_t)(offsetof(gb_t, ppu) + offsetof(struct ppu, fb)),
+                             (uint32_t)offsetof(gb_t, lcd_on), (uint32_t)offsetof(gb_t, cyc),
+                             (uint32_t)offsetof(gb_t, frames)};
+    cal_command(argc, argv, &ai);
   } else if (!strcmp(c, "turbo") && argc > 1) {
     turbo = !strcmp(argv[1], "on");
   } else if (!strcmp(c, "status") && argc > 1) {
@@ -485,6 +501,7 @@ static void on_line(const char *line) {
 
 /* ------------------------------------------------------------------ the emulation task */
 static void emu_task(void *arg) {
+  cal_perf_init(); /* core 1's counters (GBRV-003) */
   load_game(0);
   double deadline = (double)esp_timer_get_time();
   uint64_t last_report = esp_timer_get_time();

@@ -1,0 +1,336 @@
+{
+  "_about": "P4 cycle model parameters, calibrated by costmodel/fit.js from ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl (196 kernels; excluded: br_t16,br_nt,br_t4,br_t8,br_t12,br_t14,j_4,j_8). Values not fitted are kept from costmodel/params/p4-v0.json.",
+  "clockMHz": {
+    "value": 360,
+    "source": "build/fw/sdkconfig CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360; cal info cpu_hz 360000000"
+  },
+  "geometry": {
+    "l1i": {
+      "size": 16384,
+      "ways": 4,
+      "line": 64,
+      "policy": "lru",
+      "_source": "ROM cache.h MAX_L1_ICACHE_SIZE/WAY, TRM 9.3.3.2"
+    },
+    "l1d": {
+      "size": 65536,
+      "ways": 2,
+      "line": 64,
+      "policy": "lru",
+      "_source": "ROM cache.h MAX_L1_DCACHE_SIZE/WAY, TRM 9.3.3.2"
+    },
+    "l2": {
+      "size": 262144,
+      "ways": 8,
+      "line": 64,
+      "policy": "lru",
+      "_source": "sdkconfig CACHE_L2_CACHE_256KB, LINE_64B; TRM 8-way"
+    }
+  },
+  "cpu": {
+    "loadUse": {
+      "value": 1,
+      "source": "cal lw_chain: 65.03 cycles / 34 instructions per iteration (31 stalls / 32 loads); lw_use2: none at distance 2"
+    },
+    "mulUse": {
+      "value": 1,
+      "source": "cal mul_dep 65.02 / 34; mul_use1 none at distance 2"
+    },
+    "divUse": {
+      "value": 0,
+      "source": "cal div_x/divu_x/rem_x/remu_x: 50.11 cycles / 50.03 instructions with a dependent use, 7 operand pairs"
+    },
+    "divToMd": {
+      "value": 1,
+      "source": "cal divu_chain: 65.11 cycles / 34 instructions (31 stalls for 32 dependent divides); div_x: none when an ALU instruction consumes the result"
+    },
+    "storeDataLate": {
+      "value": 1,
+      "source": "cal ld_st: 34.03 / 34 (a load's value stored by the next instruction: no stall)"
+    },
+    "storeLoadSame": {
+      "value": 2,
+      "source": "cal st_ld_same: 66.02 / 34 (2 per store-load pair to the same word); st_ld_diff 34.02: none"
+    }
+  },
+  "predictor": {
+    "bht": {
+      "index": "ghr",
+      "histBits": 12,
+      "indexBits": 12,
+      "init": 1,
+      "_source": "TRM 2.12.1.3: BHT 512 x 16 bit, global history; index function to be chosen by calibration"
+    },
+    "btb": {
+      "entries": 16,
+      "policy": "lru",
+      "_source": "TRM 2.12.1.3: 16 entries"
+    },
+    "ras": {
+      "entries": 4,
+      "_source": "TRM 2.12.2.2: four levels"
+    }
+  },
+  "cost": {
+    "retire": 1,
+    "hz.load": 0,
+    "hz.mul": 0,
+    "hz.div": 0,
+    "hz.other": 0,
+    "br.hit0": {
+      "value": 0.533,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "br.hit1": {
+      "value": 0.929,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "br.hit2": {
+      "value": 0.005,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "br.nobtb": {
+      "value": 2,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "br.mis": {
+      "value": 3.658,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "ret.hit": {
+      "value": 0.546,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "ret.miss": {
+      "value": 4.14,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "jalr": {
+      "value": 3.454,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "i.l2": {
+      "value": 12.164,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "i.psram": {
+      "value": 164.146,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "i.flash": {
+      "value": 0,
+      "source": "not yet measured (flash XIP build)"
+    },
+    "i.sram": {
+      "value": 8,
+      "source": "guess; not measured"
+    },
+    "d.l2": {
+      "value": 8.133,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "d.psram": {
+      "value": 154.416,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "d.flash": {
+      "value": 0,
+      "source": "not yet measured (flash XIP build)"
+    },
+    "d.sram": {
+      "value": 8.992,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "s.l2": {
+      "value": 5.757,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "s.psram": {
+      "value": 163.463,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "s.flash": {
+      "value": 0
+    },
+    "s.sram": {
+      "value": 6,
+      "source": "guess; not measured"
+    },
+    "wb": {
+      "value": 0,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "stub": 0,
+    "fetch.straddle": 0,
+    "d.xl2": {
+      "value": 11.245,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    },
+    "d.xpsram": {
+      "value": 172.759,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl)"
+    }
+  },
+  "stubs": {
+    "memcpy": [
+      [
+        16,
+        46.2
+      ],
+      [
+        32,
+        65.7
+      ],
+      [
+        64,
+        89.7
+      ],
+      [
+        127,
+        138
+      ],
+      [
+        128,
+        124.5
+      ],
+      [
+        160,
+        140.7
+      ],
+      [
+        256,
+        194.9
+      ],
+      [
+        1024,
+        694.4
+      ],
+      [
+        4096,
+        2662.8
+      ],
+      [
+        8192,
+        5276.1
+      ],
+      [
+        23040,
+        14752.2
+      ]
+    ],
+    "memset": [
+      [
+        16,
+        29.2
+      ],
+      [
+        64,
+        51.2
+      ],
+      [
+        128,
+        73.3
+      ],
+      [
+        1024,
+        412.5
+      ],
+      [
+        8192,
+        3100.9
+      ]
+    ],
+    "memcpyIns": [
+      [
+        16,
+        37.8
+      ],
+      [
+        32,
+        57.8
+      ],
+      [
+        64,
+        75.8
+      ],
+      [
+        127,
+        121.8
+      ],
+      [
+        128,
+        111.8
+      ],
+      [
+        160,
+        129.8
+      ],
+      [
+        256,
+        183.8
+      ],
+      [
+        1024,
+        681.8
+      ],
+      [
+        4096,
+        2651.8
+      ],
+      [
+        8192,
+        5263.8
+      ],
+      [
+        23040,
+        14737.8
+      ]
+    ],
+    "memsetIns": [
+      [
+        16,
+        24.7
+      ],
+      [
+        64,
+        42.7
+      ],
+      [
+        128,
+        66.7
+      ],
+      [
+        1024,
+        402.7
+      ],
+      [
+        8192,
+        3090.7
+      ]
+    ],
+    "_source": "base cycles per call of the ROM routines, from the memcpy/memset kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal2.jsonl), mean over buffer placements"
+  },
+  "measurementOverhead": {
+    "value": 214.4,
+    "unit": "cycles per measured kernel run",
+    "source": "fitted intercept: the counter reads around each kernel (calibrate.c measure)"
+  }
+}

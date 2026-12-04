@@ -184,3 +184,315 @@ firmware ELF already holds every engine with the exact addresses the chip runs t
 ### Technical details
 - Memory map used by the model: 0x30100000 SPM (8 KB, uncached), 0x40000000-0x43FFFFFF flash via L1+L2,
   0x48000000-0x4BFFFFFF PSRAM via L1+L2, 0x4FC00000 HP ROM (L1), 0x4FF00000-0x4FFBFFFF HP SRAM (L1).
+
+## Step 3: Design doc written, committed and uploaded
+
+I wrote the design doc (intern guide) before any implementation, as the brief requires. Its central decision refines
+the brief: instead of building a separate bare-metal image per engine, the model loads the firmware's own ELF, which
+already holds every engine at the addresses the chip runs it at, and plays `main` by calling the firmware's functions
+through the symbol table.
+
+### Evidence and commits
+- Commit 4073061 — "GBRV-003: P4 cycle cost model ticket and design doc (intern guide)".
+- `remarquee upload bundle .../design-doc/01-design-a-calibrated-p4-cycle-model-for-rv32-code-intern-guide.md --name
+  "GBRV-003 Design - P4 cycle cost model" --remote-dir "/ai/2026/12/04/GBRV-003" --toc-depth 2 --non-interactive` →
+  "OK: uploaded GBRV-003 Design - P4 cycle cost model.pdf -> /ai/2026/12/04/GBRV-003".
+- `docmgr doctor --ticket GBRV-003`: all checks passed. Ten tasks; the first (design doc) checked.
+
+### Noteworthy decisions or failures
+- Modelling the firmware ELF instead of separate bare-metal images: same compiler, flags (`-fno-jump-tables`) and
+  link addresses as the chip, all four engines in one image; variants are firmware builds that are also measured.
+- Validation configurations are re-measured on the board with the code that is modelled (the GBRV-002 numbers are
+  from older code), and quoted for comparison only.
+- `git status` showed `ttmp/.../GBRV-002-.../log/03-diary.md` modified by the main agent; I did not stage it.
+
+### Remaining requirements and next action
+- Step 2 of the plan: the executor (fork of `rv32-interp.js` with RVC), ELF loader and stubs; prove it by frame hashes.
+
+## Step 4: The `cal` command on the board — first pipeline measurements
+
+I added the calibration kernels (`firmware/main/calibrate_k.S`, 66 kernels in assembler), the `cal` console command
+and the counters (`firmware/main/calibrate.c`), and a `#PERF` line with core 1's counters around every `run`. The
+first quick set (`cal pipe` plus divide operands and jump tables) came back fully deterministic (median = minimum on
+every kernel) and with several results no count could have predicted: a taken branch that misses the 16-entry BTB
+costs exactly 2 cycles, a predicted return 1, an indirect jump 3, a misprediction 3, and a divide costs nothing extra.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Phase 2, calibration on the chip (design §6).
+**Inferred user intent:** Parameters that come from the chip, measured with known instruction sequences.
+**Commit (code):** (pending; committed with the executor)
+
+### What I did
+- `firmware/main/calibrate_k.S`: kernels as GNU as macros (`kernel`, `loop`, `endk`); `calibrate.c`: `cal info`,
+  `cal list`, `cal run NAME [ITERS] [SIZE] [ARG] [MEM]`, `cal sweep NAME MEM`, `cal pipe`; counters `mcycle`,
+  `minstret`, `mhpmcounter8/9/13` (events 0x6, 0x7, 0xB), the cache access counters of core 1's buses; each kernel
+  warmed up once, then run 5 times with interrupts masked; best run reported with median and maximum.
+- `firmware/main/app_main.c`: `cal` command, `cal_perf_init()` on the emulation task, `#PERF` around `run_script`'s
+  loop. `firmware/main/CMakeLists.txt`: the new sources, `hal esp_hw_support` in PRIV_REQUIRES, and
+  `GBRV_GAMES_DIR` / `GBRV_RUNTIME_DIR` (defaults unchanged) so variants can be built from other directories.
+- `scripts/01-rvc-expand-check.sh` (36 RVC forms vs the assembler: 0 mismatches), `scripts/02-board-cal.py`
+  (collects `#CAL` lines as JSON).
+- Built with `tools/fw-build.sh` (7,628,960 bytes), flashed with `python3 -I tools/gbrv.py flash`.
+
+### Why
+- The kernels sit in the firmware so the board runs one firmware and the model can run the very same kernels from the
+  ELF at the same addresses.
+
+### What worked
+- `cal info`: `"cpu_hz":360000000,"mhcr":"0x00001030"` (RAS, prediction, BTB on), all four autoload (prefetch) bits 0,
+  line sizes 64, `"l2_size":262144`, `"G":"0x4ff40000"`, `"stack":"0x4ff31120"`.
+- Pipeline (cycles per iteration, `various/cal-v0-quick.jsonl`):
+
+  | Kernel | Instructions | Cycles | Reading |
+  |---|---|---|---|
+  | `alu_dep`, `alu_ind`, `lw_ind`, `lw_use2`, `sw_seq`, `sw_same`, `mul_ind`, `mul_use1`, `c_add`, `c_mix` | 34 | 34.02 | 1 IPC, loop branch hidden |
+  | `lw_chain` (32 dependent loads) | 34 | 65.03 | load-use stall 1 cycle at distance 1, none at 2 |
+  | `lw_add`, `lbu_add`, `lb_add`, `lhu_add` | 34 | 50.02 | narrow loads same as `lw` |
+  | `mul_dep` | 34 | 65.02 | dependent `mul`: 1 stall |
+  | `div_x`, `divu_x`, `rem_x`, `remu_x` (7 operand pairs each) | 50.03 | 50.11 | **no stall at all**, independent of operands |
+  | `br_t24/32/64`, `j_16/32/64`, `br_t64_gap` | | | taken branch or jump missing the BTB: +2.00 each |
+  | `br_t4/8/12/14` (back-to-back, BTB hit) | 6/10/14/16 | 10/16/23/26 | +0.6-0.8 per taken branch |
+  | `loop` (addi; bnez) | 2 | 3 | +1 when a taken branch follows a taken branch after one instruction |
+  | `tgt_al`, `tgt_mis` (jumps two instructions apart) | 25 / 33 | 25 / 33 | 0, also to targets at 2 mod 4 |
+  | `depth1..4` / `depth5,6,8` | | +1 per level / +4 more per level beyond 4 | RAS of 4: predicted return +1, mispredicted +4 |
+  | `jalr1` (8 indirect calls + returns) | 18 | 50 | indirect call +3 |
+  | `br_nt` | 34 | 40 | 2.00 mispredictions per iteration (`mhpmcounter8`), 3 cycles each |
+  | `br_rand` vs `lfsr_base` | 9.5 / 10 | 11.78 / 10 | 0.51 mispredictions per iteration; 3 cycles each + d=1 taken |
+
+### What didn't work
+- First build: `ld: section .flash.text VMA [48000040,484a9a7f] overlaps section .flash_rodata_dummy VMA
+  [48000020,484b001f]` — the kernels' `.balign 64` raised the section's alignment and moved `.flash.text` off
+  0x48000020, which IDF's rodata reservation does not follow. Fixed with `.balign 32`.
+
+### What I learned
+- The HP core's `mhcr` 0x7C1, `mexstatus` 0x7E1 and `mhint` 0x7C5 are T-Head CSR names (E906/E907 family); the
+  pipeline numbers fit a T-Head-style 5-stage core.
+- `br_nt` mispredicts twice per iteration although none of its 32 branches is ever taken: the BHT is indexed by global
+  history (TRM), so the loop branch, seen after 32 not-taken branches, shares a counter with them.
+- The divide result is ready for the next instruction. The `%` in `gbx.c` `after()` is therefore not the cost it was
+  suspected to be (GBRV-002 diary Step 8); the model will say what is.
+
+### What was tricky to build
+- Taken branches that hit the BTB are not free when they come close together; the fractional costs of back-to-back
+  branches (`br_t4..14`) do not fit a simple per-branch charge. The model will use a charge that depends on the
+  distance to the previous taken transfer, calibrated here, and report the residuals.
+
+### What warrants a second pair of eyes
+- The divide result (no stall for 32-bit operands up to 0x7fffffff / 3). A pure `divu a2,a2,a3` chain is added in the
+  next firmware revision to confirm it.
+
+### What should be done in the future
+- More kernels: pure divide chain, load-to-store-data dependency, store-then-load of the same word, taken branches at
+  distance 2-4 with BTB hits; memory sweeps (running now).
+
+### Code review instructions
+- `firmware/main/calibrate_k.S` (each kernel's comment says what it isolates), `firmware/main/calibrate.c` `measure`.
+- Reproduce: `python3 -I ttmp/.../scripts/02-board-cal.py OUT.jsonl --quick`.
+
+### Technical details
+- Kernel addresses are printed in every `#CAL` line (`"fn"`, `"a1"`, `"buf"`), so the model runs them at the same
+  addresses with the same arguments.
+
+## Step 5: The executor runs the firmware's own kernels
+
+The model now exists as code under `costmodel/`: an RV32IMAFC executor (`rv32p4.js`, forked from the book's
+`rv32-interp.js` and extended with the C extension from `rvc.js`), the caches (`cache.js`, `memsys.js`), the branch
+predictor (`bpred.js`), an ELF reader (`elf.js`), host stubs for the chip's ROM routines (`stubs.js`) and the API
+(`index.js`). `calrun.js` replays every `#CAL` record of the board in the model: same ELF, same kernel address, same
+iterations and argument, same buffer contents at the same addresses, one warm-up, then the measured run.
+
+The executor charges every cycle to an event class (`retire`, `hz.load`, `br.nobtb`, `br.mis`, `i.l2`, `d.psram`, ...)
+whose cost comes from the parameter file. This replaces the design doc's per-latency parameters (`lat.*`, design §5):
+memsys returns the path an access took and the executor charges that path's class, so every cost is a number the fit
+can set. Recorded here as a deviation from the design; §13 of the design doc will say so.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Phase 2 part (1)-(4): an executor that runs the whole firmware code with RVC and caches.
+**Inferred user intent:** a model that can be checked against the chip kernel by kernel before it is trusted on games.
+**Commit (code):** pending; committed with the calibration (Step 6)
+
+### What I did
+- `costmodel/stubs.js`: memcpy/memset/memmove/memcmp at the ROM addresses of `esp32p4.rom.newlib.ld`, a base cost
+  interpolated in a (bytes, cycles) table plus one data access per 64-byte line touched; later the libgcc soft-double
+  and 64-bit helpers of `esp32p4.rom.libgcc.ld` / `rom.rvfp.ld` (flat 60 cycles, uncalibrated) and the string
+  routines `gb_script` needs.
+- `costmodel/params/p4-v0.json`: costs read off the kernels by hand, with the kernel each comes from.
+- `costmodel/calrun.js`: `node costmodel/calrun.js --elf ELF --cal BOARD.jsonl --params P.json [--out M.jsonl]`.
+
+### What worked
+- First full replay of the quick set: 105 kernels in 13.6 s; instruction counts equal to the board's minus a constant
+  52 (the counter reads inside `measure`), e.g. `j_16` board 360053 model 360001.
+- Pipeline kernels within 0.2 % where the hand values apply (`div_x`, `mulx_x`, `c_add`, `j_16..64`, `br_base`,
+  `br_pat16` including its 6255/6256 mispredictions).
+
+### What didn't work
+- `Error: unsupported instruction 0x0 (len 2) at 0x48011800 (cal_k_loop)`: the loader copied the rodata segment,
+  whose first section `.flash_rodata_dummy` is a reservation that overlaps the text, over the code. Fixed by loading
+  by section (allocated sections with contents; NOBITS zeroed), not by segment.
+- `Error: unsupported instruction 0x0 (len 2) at 0x4fc00890 (__floatunsidf)` from `cal_chain_build`: libgcc's soft
+  double routines are in ROM. Added as stubs.
+- The first model of `br_g1` (taken branches to the very next instruction) was too cheap: the executor detected
+  "taken" as `next != pc + len`, which is false for a branch to the next instruction. Now an explicit taken flag.
+- `call8`, `depth1..4`: a RAS-predicted return counted as "the previous taken transfer" for the distance classes;
+  the board says it does not (depth1 board 5.00, model 6.67). Returns no longer reset the distance.
+
+### What I learned
+- The model's instruction counts match the chip exactly; every cycle difference is a timing difference, never a
+  different path.
+
+### What was tricky to build
+- Making every cost fittable: the cache code must not know latencies, only paths.
+
+### What warrants a second pair of eyes
+- `stubs.js`: the memcpy cost is a table measured with buffers in L1 plus per-line cache accesses; for the 127-byte
+  HRAM copies of the book's glue this is the part that matters most.
+
+### What should be done in the future
+- N/A (continued in Step 6)
+
+### Code review instructions
+- `costmodel/rv32p4.js` `run()` (fetch, interlocks, branches, the stub path), `costmodel/memsys.js`.
+
+### Technical details
+- Loader: `loadElf` copies `elf.sections` with `flags & SHF_ALLOC` inside chip memories; `type 8` (NOBITS) zeroed.
+
+## Step 6: Second firmware revision, more kernels, and the fit
+
+The first kernels left four questions the model could not answer: whether a divide really has no result latency,
+what a load feeding a store's data costs, what a store followed by a load of the same word costs, and what taken
+branches cost at distances 1-5 with BTB hits. The second firmware revision adds kernels for each (`divu_chain`,
+`ld_st`, `st_ld_same`, `st_ld_diff`, `br_g1/2/3/5`, `j_g1/2/3`, `callfar8`, `call_leaf3`), a read-only stride over
+internal SRAM (`dstride sramro`, for L1 D misses served by SRAM) and a 23,040-byte memcpy (the picture copy of
+`offer_frame`). Then the costs were fitted by non-negative least squares on the event counts the model produces.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Phase 2 part (5): calibration on the chip and a fit with residuals reported.
+**Inferred user intent:** calibrated, not guessed, parameters — and honesty about what does not fit.
+**Commit (code):** pending (next step)
+
+### What I did
+- `firmware/main/calibrate_k.S`, `calibrate.c`: the kernels above; `sramro` memory; memcpy up to 32 KB.
+- Built (`tools/fw-build.sh`), archived the ELF/bin as `build/cm/elf/v0-cal2.{elf,bin}` (the first calibration's ELF
+  had been overwritten by this build — from now on every flashed ELF is archived next to its data), flashed with
+  `python3 -I tools/gbrv.py flash build/cm/elf/v0-cal2.bin` ("Hash of data verified"), `game sml`, then
+  `scripts/02-board-cal.py various/cal-v0-cal2.jsonl` (259 records, about 10 minutes).
+- Executor: `divToMd` (a mul/div consuming a divide result), `storeDataLate`, `storeLoadSame`; XIP data classes
+  `d.xl2`/`d.xpsram` for loads from the image in PSRAM (text/rodata), which the board serves more slowly than heap PSRAM.
+- `costmodel/fit.js` (NNLS by coordinate descent on relative errors, intercept = measurement overhead; stub tables
+  derived from the memcpy/memset kernels after the fit); `scripts/03-bht-variants.sh` (BHT index functions);
+  `scripts/04-calibrate.sh` (run kernels, fit, rerun) producing `costmodel/params/p4.json`.
+
+### What worked
+- New kernels (cycles per iteration, board): `divu_chain` 65.11 for 34 instructions — a divide feeding a divide
+  stalls 1; feeding an ALU instruction, 0 (`div_x`). `ld_st` 34.03/34: store data is needed one cycle later than
+  addresses. `st_ld_same` 66.02/34: +2 per store-then-load of the same word; `st_ld_diff` 34.02: none.
+  `br_g1` 26.01/18, `br_g2` 26.01/26, `br_g3` 34/34: a taken branch with a BTB hit costs +1 when the previous taken
+  transfer was 1 instruction earlier, nothing at 2 or more. `callfar8` 66.01/26 (auipc+jalr ra: +5 per call+return).
+  `dstride sramro` 128-256 KB: 130.1 vs 58.3 per 8 loads: an L1 D miss to SRAM costs 9.0.
+  memcpy 23,040 bytes: 14,767 cycles in every placement (sram, psram, s2p, p2s).
+- Fit (196 kernels, 8 excluded and listed below): rms 1.81 %, worst 13.1 % (`call8`). Costs: br.hit0 0.53, br.hit1
+  0.93, br.hit2 0.005, br.nobtb 2.00, br.mis 3.66, ret.hit 0.55, ret.miss 4.14, jalr 3.45, i.l2 12.16, i.psram 164.1,
+  d.l2 8.13, d.psram 154.4, d.sram 8.99, s.l2 5.76, s.psram 163.5, d.xl2 11.2, d.xpsram 172.8, wb 0, overhead 214.
+
+### What didn't work
+- `node costmodel/calrun.js ...`: `Error: unsupported instruction 0x0 (len 2) at 0x4fc00890 (__floatunsidf)` (fixed,
+  Step 5). Inline zsh loop over predictor variants failed — `ValueError: invalid literal for int() with base 10: ''`
+  (zsh does not split `$v`); rewritten as `scripts/03-bht-variants.sh`.
+- `cal sweep` SRAM sizes of 48 KB and up: `no buffer for sram 49152` (heap fragmented); `sramro` replaces them.
+- Not representable, excluded from the fit and reported: `br_nt` (board 2.00 mispredictions per iteration, every BHT
+  index function tried gives 1: ghr 8/10/12/13 bits, gshare, concat), `br_t16` (17 taken branches in a 16-entry BTB:
+  board 38.0, model with LRU 52.0 = no hits; the board keeps some), `br_t4..14`, `j_4`, `j_8` (back-to-back taken
+  branches, not additive: model -5 to -10 %).
+
+### What I learned
+- The divide unit returns 32-bit results without a stall for ALU consumers; the `%` in gbx.c `after()` costs one
+  cycle of issue, not a divide latency.
+- Loads from the XIP image in PSRAM cost more than heap PSRAM (L2 hit 11.2 vs 8.1, miss 173 vs 154).
+
+### What was tricky to build
+- Separating effects that only appear together (branch distance and BTB), which needed kernels at each distance.
+
+### What warrants a second pair of eyes
+- The intercept (214 cycles per measured run) absorbs the counter reads; kernels with few iterations depend on it.
+
+### What should be done in the future
+- A kernel for `__ctzsi2` (ROM), which `gb_service_interrupt` calls (2.8 times per frame in SML); now a flat guess.
+
+### Code review instructions
+- `costmodel/fit.js`; reproduce with `scripts/04-calibrate.sh build/cm/elf/v0-cal2.elf various/cal-v0-cal2.jsonl
+  costmodel/params/p4-v0.json costmodel/params/p4.json`.
+
+### Technical details
+- Board data: `various/cal-v0-cal2.jsonl` (CALINFO taken with `game sml` loaded).
+
+## Step 7: Games in the model, the V0 bench on the board, and an instruction gap that pointed at the HRAM copies
+
+`costmodel/gbrun.js` runs a game's frames in the model the way `run 3000 KEYS 77:500 0` runs them on the board:
+`gb_init` on a ROM copy at the board's heap address, the engine chosen as `apply_mode` does, `gb_script_keys` and
+`gb_run_frame` per frame, `offer_frame`'s 23,040-byte copy every 32 frames. The board side is
+`scripts/05-board-bench.py`, which now records the core's counters around each run (#PERF) and the `cal info` of
+that game. The model's first comparison found a large difference in *instructions*, not cycles, for the book engines
+— and the reason is the most important glue finding so far.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** parts (1), (6), (7): whole-program runs, the like-with-like V0 comparison, attribution.
+**Inferred user intent:** know whether the model reproduces the measured engines before trusting its breakdown.
+**Commit (code):** pending
+
+### What I did
+- `gbrun.js`; `scripts/05-board-bench.py various/bench-v0.jsonl v0 sml:gcc sml:book sml:bookc sml:interp
+  metroid2:gcc metroid2:interp sml2:gcc sml2:interp` (firmware v0-cal2); `scripts/06-model-bench.sh` (the same runs
+  in the model, two at a time).
+- Frame hashes: `gbrun.js ... --renderer ppu_span_words --hashes build/games/sml/hashes.txt`: "hashes and clocks 1000
+  equal" (SML, gcc). With renderer none nothing is drawn, so those runs compare the guest clock after every frame.
+
+### What worked
+- Board V0 (µs/frame, renderer none, 3000 frames): SML gcc 208.0, book 415.9, bookc 336.6, interp 631.6; Metroid II
+  gcc 259.1, interp 850.9; SML2 gcc 319.8, interp 1076.7. (Interp 631.6 vs 611.3 in GBRV-002: a different firmware
+  layout; every comparison here uses the ELF that ran.)
+- First model numbers: SML gcc 203.7 (-2.1 %), interp 626.4 (-0.8 %), Metroid II gcc 248.5 (-4.1 %); guest clocks
+  equal for all 3000 frames in every run. gb_stats equal to the board's (book: blocks_run 35276, interp_insns 280560,
+  irqs 9018).
+- The board's instruction count for bookc was 77,714 per frame, the model's 60,666: +4,246 branches, +4,494 stores,
+  +8,575 L1 D accesses per frame on the board — the signature of a byte-copy loop of about 4 KB per frame. That is
+  the two 127-byte HRAM copies per slice of `hir/gbx.c` (32 copies per frame): `gdb` says `&((gb_t*)0)->hram` is
+  0xa845, an odd offset, and newlib's memcpy copies byte by byte unless both pointers are word-aligned. The
+  calibration had measured memcpy only with aligned buffers.
+
+### What didn't work
+- `Error: unsupported CSR 0x300 at 0x4ff0c5f2 (xPortSetInterruptMaskFromISR)`: `gb_script_init` calls `sscanf`,
+  whose newlib lock masks interrupts; the driver fills the `gb_script` struct itself instead.
+- `Error: access to unmapped address 0xfffff8c8 (last pc 0x48096b48 in ppu_span_words ...)`: gp was 0; gcc relaxes
+  small-data accesses to gp-relative. `loadFirmware` now sets gp to `__global_pointer$`.
+- The groups "book image" and "bookc regions" were swapped: `gbx_program_sml.run` is `gbx_sml_run` (labels
+  `gbx_sml_rgn_N`, the book's RV32 image), `gbx_program_sml_c.run` is `run` (toC's `rgn_N`). Fixed.
+- `05-board-bench.py` first run: `KeyError: 'us_per_frame'` — it took `load_game`'s `#GBRV {"ev":"game"}` line for the
+  run line. Fixed by matching `ev`.
+
+### What I learned
+- Stubs must report the instructions the ROM code retires, or the model's instruction count cannot be compared with
+  minstret; added (`memcpyIns`, `memsetIns` from the same kernels).
+- An unaligned 127-byte copy in a hot path: a cost no instruction count of the book's own code shows.
+
+### What was tricky to build
+- Reproducing `run_script` without FreeRTOS: everything the board does per frame had to be named and either run
+  (`gb_script_keys`, `gb_set_keys`, `gb_run_frame`, the picture copy) or listed as a limit (the notify to the LCD task).
+
+### What warrants a second pair of eyes
+- The remaining gap of about 1,200-1,800 instructions per frame in gcc and interp runs, likely the LCD task or ISRs on
+  the same core (a limit to measure, Step 9).
+
+### What should be done in the future
+- Firmware rev. 3: memcpy kernels with misaligned pointers (`cal run memcpy - N DOFF:SOFF sram`), a `__ctzsi2`
+  kernel (gb_service_interrupt), and a build option `GB_HRAM_ALIGN` for the on-chip confirmation.
+
+### Code review instructions
+- `costmodel/gbrun.js` (the driver and `groupOf`), `scripts/05-board-bench.py`, `scripts/06-model-bench.sh`.
+
+### Technical details
+- gb_stats sits at `use_blocks + 8` (8-aligned): blocks_run, block_cycles, region_blocks, interp_insns, ...
+- SML bookc model: 60,739 slices, 25,463 empty (8.5 empty slices per frame, each with one HRAM copy in).
