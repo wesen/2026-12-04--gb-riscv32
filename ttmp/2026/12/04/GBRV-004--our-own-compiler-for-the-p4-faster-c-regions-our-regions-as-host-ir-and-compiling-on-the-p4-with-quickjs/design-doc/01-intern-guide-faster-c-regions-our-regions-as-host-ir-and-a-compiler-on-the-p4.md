@@ -887,6 +887,17 @@ edits), `hir/ours/build.js` (the command line). Output in `build/games/GAME/ours
 `runtime/gb_core.c` (D1, D2), `hir/gbx.c` (uses the page helper), `host/main.c` and `Makefile` (D8), later
 `firmware/` (`engine oursc`).
 
+> **As built (host, commits 0c8994e and the Track A follow-up; diary `log/02` Steps 6-8).** No runtime file changed.
+> D1 and D2 turned out unnecessary: `hir/ours/gbt.js` asks the C compiler for every offset per target (host `cc`;
+> `riscv32-esp-elf-gcc -S` for the P4), and the module reads a page pointer as its low 32 bits at stride
+> `sizeof(void *)`, which on the host is the whole pointer because the host build is non-PIE and `host/main.c` is
+> compiled with `-Dmalloc=gbrv_lo_malloc ...` into a static arena (`hir/ours/lowmem.c`). Instead of D8's Makefile
+> target there is `scripts/15-ours-host-build.sh`. Results: the six hash lists identical, lockstep clean, a
+> differential test of every instruction against `emit.js` (scripts 18-20). Printed as SSA after O2, Stage 0 costs
+> +5.0% to +6.7% host instructions per frame and +22% to +28% RV32 text: 8-bit values in `uint32_t` hide their range
+> from gcc. Printed with the registers as `uint8_t`/`uint16_t` locals (`--opt none`), +2.5% to +3.1% and +6.7% to
+> +7.1%.
+
 **D1. How the module reaches `gb_t`.** Host IR has no external globals, so each region function takes the machine as
 a parameter, as our C does: `func gbrv_GAME_rN(%g, %entry) -> 1`, with every field at a constant offset from `%g`.
 The offsets must be the same on x86-64 (host checks) and RV32 (the chip). They are, for fixed-width fields placed

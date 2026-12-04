@@ -12,3 +12,8 @@
   `.S`; per-region compile on the P4 estimated at 1-4 minutes; our PMP settings forbid executing heap memory.
 - Intern guide (design-doc/01) written: the whole system, Track A and Track B with pseudocode, acceptance tests and the
   task list; uploaded to reMarkable (/ai/2026/12/04/GBRV-004).
+- Track B Stage 0 on the host (hir/ours/, scripts 15-24): our regions as Host IR through the book's specializer and
+  toC, following Track A's resync semantics. All six hash lists identical, lockstep clean, every instruction equal to
+  emit.js on random states. Against Track A's C path: +2.5% to +3.1% host instructions per frame and +6.7% to +7.1%
+  RV32 text with narrow register locals; +5.0% to +6.7% and +22% to +28% printed after O2 (8-bit masks gcc cannot
+  see through). B0.5 (the board) is open.

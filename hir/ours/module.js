@@ -5,11 +5,14 @@
 // flow as recomp/emit.js emitRegion — entry switch, `again` with the dispatcher's checks, an L-check per block, direct
 // jumps to known successors, `out` storing the registers — but written in the book's Host IR, with each
 // instruction's semantics taken from the book's SM83 specification through its specializer
-// (lib/sem/specialize.js, one instruction at a time) and lowered by hir/ours/sem.js.
+// (lib/sem/specialize.js, one instruction at a time) and lowered by hir/ours/sem.js. With GBRV-004 Track A's runtime:
+// resync is a bit set (blockBody, `again`), a GB_RESYNC_ALL write clamps the horizon so the L-check is the horizon test
+// alone, and a region of one block has no switches (singleFunction, emit.js emitSingle).
 //
 //   regionsModule(rom, groups, firstIndex, byKey, L, name) -> Host IR module (before optimisation)
 //       one function `gbrv_<name>_r<i>(%g, %entry) -> npc` per group, i = firstIndex.., plus the host functions
 //       rd_slow / wr_slow (our gb_read_slow / gb_write_slow)
+//   blockFunction(mb, name, block, L, rom)   one block as `name(%g) -> npc`, emit.js emitBlock's shape (for tests)
 //   residualOf(rom, bank, pc) -> the specializer's residual statements for the one instruction at bank:pc
 //
 // How the module touches memory (Host IR regions; the passes rely on them, see the book's passes.js forwardLoads):
@@ -185,8 +188,12 @@ function machineOf(fb, g, L, fname) {
 }
 
 // a block's instructions, as emit.js blockLines: each one's semantics, and after one whose write may set resync (and
-// is not the block's last) `if (g->resync) { npc = next; goto out; }`
+// is not the block's last) `if (<test>) { npc = next; goto out; }`, where the test is emit.js resyncTest: a block whose
+// code lies in 0x0000-0x3FFF stops only for GB_RESYNC_ALL (a switch of the bank at 0x4000-0x7FFF does not move it and
+// its reads there go through the page table), any other block for any bit (GBRV-004 A1)
+const inBank0 = (b) => b.insns.every((d) => d.next <= 0x4000 && d.pc < 0x4000);
 function blockBody(fb, M, b, res, L, out) {
+  const bank0 = inBank0(b);
   b.insns.forEach((d, j) => {
     const isLast = j === b.insns.length - 1;
     const ours = OURS_ONLY[d.e.kind];
@@ -197,7 +204,8 @@ function blockBody(fb, M, b, res, L, out) {
     } else lowerStmts(fb, res[j], M.ctx);
     if (!isLast && needsResyncCheck(d)) {
       const stop = fb.block(0, 'rs'), cont = fb.block(0, 'cont');
-      fb.br(fb.ne(M.ld(8, 'io', L.resync), fb.const(0)), stop, cont, [], [], 'unlikely');
+      const rs = M.ld(8, 'io', L.resync);
+      fb.br(fb.ne(bank0 ? fb.and(rs, fb.const(L.resync_all)) : rs, fb.const(0)), stop, cont, [], [], 'unlikely');
       fb.at(stop);
       fb.lset('npc', fb.const(d.next));
       fb.jump(out);
@@ -232,7 +240,54 @@ function hostModule() {
   return TX.parse(HOST);
 }
 
+// A region of one block, as emit.js emitSingle (GBRV-004 A4): no entry switch, no `again`; a jump back to the
+// block's own start stays inside after the horizon test alone.
+function singleFunction(mb, fname, b, L, rom) {
+  const fb = mb.func(fname, 2);
+  const g = fb.param(0);
+  const K = (k) => fb.const(k);
+  const res = b.insns.map((d) => (OURS_ONLY[d.e.kind] ? null : residualOf(rom, b.bank, d.pc, d)));
+  const written = new Set();
+  for (const ss of res) if (ss) writes(ss, written);
+  const M = machineOf(fb, g, L, fname);
+  const last = b.insns[b.insns.length - 1];
+  const selfLoop = ['jr', 'jp', 'jrcc', 'jpcc'].includes(last.e.kind) && last.target === b.pc;
+  const entryB = fb.block(0, 'entry'), top = fb.block(0, 'top'), out = fb.block(0, 'out');
+  fb.at(entryB);
+  for (const [n, [f, w]] of Object.entries(REGS)) fb.lset(n, M.ld(w, 'state', L[f]));
+  fb.lset('cyc', M.ld(32, 'state', L.cyc));
+  fb.lset('nb', K(1));
+  fb.lset('npc', K(0));
+  fb.jump(top);
+  fb.at(top);
+  blockBody(fb, M, b, res, L, out);
+  if (selfLoop) {
+    const self = fb.block(0, 'self'), again = fb.block(0, 'loop');
+    fb.br(fb.eq(fb.lget('npc'), K(b.pc)), self, out);
+    fb.at(self);
+    const d = fb.sub(M.ld(32, 'state', L.horizon), fb.add(fb.lget('cyc'), K(b.maxcyc)));
+    fb.br(fb.lts(d, K(0)), out, again, [], [], 'unlikely');
+    fb.at(again);
+    fb.lset('nb', fb.add(fb.lget('nb'), K(1)));
+    fb.jump(top);
+  } else fb.jump(out);
+  fb.at(out);
+  for (const [n, [f, w]] of Object.entries(REGS)) if (written.has(n)) M.st(w, 'state', L[f], fb.lget(n));
+  M.st(32, 'state', L.cyc, fb.lget('cyc'));
+  regionBlocksAdd(fb, M, L);
+  fb.ret(fb.lget('npc'));
+}
+
+// g->stats.region_blocks += nb: a 64-bit counter, as two 32-bit words with the carry
+function regionBlocksAdd(fb, M, L) {
+  const lo = M.ld(32, 'state', L.region_blocks), hi = M.ld(32, 'state', L.region_blocks + 4);
+  const nlo = fb.add(lo, fb.lget('nb'));
+  M.st(32, 'state', L.region_blocks, nlo);
+  M.st(32, 'state', L.region_blocks + 4, fb.add(hi, fb.ltu(nlo, lo)));
+}
+
 function regionFunction(mb, fname, group, byKey, L, rom) {
+  if (group.length === 1) return singleFunction(mb, fname, group[0], L, rom);
   const fb = mb.func(fname, 2);
   const g = fb.param(0), entry = fb.param(1);
   const K = (k) => fb.const(k);
@@ -262,7 +317,9 @@ function regionFunction(mb, fname, group, byKey, L, rom) {
   fb.lset('npc', ld(16, 'state', L.pc));
   fb.jump(out);
 
-  // again: a successor not known in advance; the dispatcher's checks, then the group's switch (emit.js `again`)
+  // again: a successor not known in advance; the dispatcher's checks, then the group's switch (emit.js `again`). Only
+  // GB_RESYNC_ALL stops here: a target in 0x4000-0x7FFF is entered only after the explicit bank test below, so a
+  // leftover GB_RESYNC_ROMX means nothing past this point and is cleared (GBRV-004 A1)
   fb.at(again);
   const chain = (cond, next) => {
     const nx = fb.block(0, 'chk');
@@ -270,7 +327,7 @@ function regionFunction(mb, fname, group, byKey, L, rom) {
     fb.at(nx);
     if (next) next();
   };
-  chain(fb.ne(ld(8, 'io', L.resync), K(0)));
+  chain(fb.ne(fb.and(ld(8, 'io', L.resync), K(L.resync_all)), K(0)));
   chain(fb.ne(ld(8, 'state', L.halted), K(0)));
   chain(fb.ne(ld(8, 'state', L.stopped), K(0)));
   chain(fb.ne(ld(8, 'state', L.ei_pending), K(0)));
@@ -282,6 +339,7 @@ function regionFunction(mb, fname, group, byKey, L, rom) {
     fb.br(fb.ne(pend, K(0)), out, sw, [], [], 'unlikely');
   }
   fb.at(sw);
+  st(8, 'io', L.resync, K(0));
   const byPc = new Map();
   group.forEach((b, i) => {
     if (!byPc.has(b.pc)) byPc.set(b.pc, []);
@@ -309,11 +367,10 @@ function regionFunction(mb, fname, group, byKey, L, rom) {
   }
 
   group.forEach((b, i) => {
-    // L: arrival by a direct jump: if (g->resync || BEFORE(g->horizon, cyc + maxcyc)) { npc = pc; goto out; }
+    // L: arrival by a direct jump: if (BEFORE(g->horizon, cyc + maxcyc)) { npc = pc; goto out; } — one test, since a
+    // write that sets GB_RESYNC_ALL also clamps the horizon to its own time (gb_resync_all, GBRV-004 A2)
     fb.at(Lb[i]);
-    const exit = fb.block(0, 'X'), late = fb.block(0, 'late'), go = fb.block(0, 'N');
-    fb.br(fb.ne(ld(8, 'io', L.resync), K(0)), exit, late, [], [], 'unlikely');
-    fb.at(late);
+    const exit = fb.block(0, 'X'), go = fb.block(0, 'N');
     const d = fb.sub(ld(32, 'state', L.horizon), fb.add(fb.lget('cyc'), K(b.maxcyc)));
     fb.br(fb.lts(d, K(0)), exit, go, [], [], 'unlikely');
     fb.at(exit);
@@ -341,10 +398,7 @@ function regionFunction(mb, fname, group, byKey, L, rom) {
   fb.at(out);
   for (const [n, [f, w]] of Object.entries(REGS)) if (written.has(n)) st(w, 'state', L[f], fb.lget(n));
   st(32, 'state', L.cyc, fb.lget('cyc'));
-  const lo = ld(32, 'state', L.region_blocks), hi = ld(32, 'state', L.region_blocks + 4);
-  const nlo = fb.add(lo, fb.lget('nb'));
-  st(32, 'state', L.region_blocks, nlo);
-  st(32, 'state', L.region_blocks + 4, fb.add(hi, fb.ltu(nlo, lo)));
+  regionBlocksAdd(fb, M, L);
   fb.ret(fb.lget('npc'));
 }
 

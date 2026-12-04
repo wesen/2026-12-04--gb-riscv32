@@ -537,3 +537,78 @@ SML to +2.4% of the total.
 ### Technical details
 - `optest` memory model: pages 0x00-0xBF mapped (writes below 0x8000 slow), WRAM and echo in `gb_t`, 0xFE00-0xFFFF
   slow; the slow path logs (R/W, address, value, time) and keeps HRAM, IE and IF in `gb_t`.
+
+## Step 8: Stage 0 on Track A's runtime; acceptance met with narrow locals; a gap in A2's reasoning
+
+Committed Step 7 as 0c8994e (after `git merge main`, which brought only GBRV-003's opt-in `GB_HRAM_ALIGN` in `gb.h`).
+The main agent then reported Track A on branch `track-a` and asked Stage 0 to mirror it. I merged it and changed the
+generator. Stage 0 reproduces all six lists again, in both printings, with the C path's region-call counts. Against
+Track A's C path, narrow locals meet B0.4's bounds (instructions within ±5%, text within ±10%). A scan for the edge
+case I worried about found blocks where A2's single horizon test would miss a ROMX switch. The recorded runs never
+take that path.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 6. The main agent's message: "Track A A1, A2, A3, A5 (EI part) and A4 part 1 are
+committed on branch `track-a` [...] `git merge track-a` into your branch whenever convenient. What your Stage 0
+emitter must mirror: `g->resync` is a bit set [...] Writes that set ALL also clamp `g->horizon` [...] `again` tests
+`(g->resync & GB_RESYNC_ALL) || ...`, then stores `g->resync = 0` [...] One-block regions have no switches (emit.js
+`emitSingle`) [...] Use the track-a numbers as the C path you compare Stage 0 against."
+**Assistant interpretation:** Merge `track-a`, change `hir/ours/module.js` to the new semantics, re-validate, compare
+with the new C path.
+**Inferred user intent:** Stage 0 must stay the same program as the C path while the runtime changes under it.
+**Commit (code):** see the commit after this step ("GBRV-004 Stage 0 follows Track A ...").
+
+### What I did
+- `git merge track-a` (6bbd83b..76fe87a; `recomp/emit.js`, `discover.js`, `runtime/gb.h`, `gb_core.c`, `gb_interp.c`,
+  `gb_ppu.c`).
+- `hir/ours/module.js`: `inBank0` and the resync test after a write (`resync & GB_RESYNC_ALL` for bank-0 blocks),
+  `again` tests only `GB_RESYNC_ALL` then stores 0 to `resync`, the L-check is the horizon test alone,
+  `singleFunction` (emitSingle's shape with its self-loop), `regionBlocksAdd` shared. `hir/ours/gbt.js` reads
+  `GB_RESYNC_ALL` from `gb.h`.
+- Script 15 regenerates the C path with the current recompiler (and `--keep-c`); 16/17 take variants; 21 takes `--opt`;
+  new 24 (the edge-case scan).
+
+### Why
+- The C path to compare against is Track A's; the hash lists stay the reference (Track A does not change them).
+
+### What worked
+- `16-ours-check.sh` (O2 and `-none`), all three games: compiled and interp lists identical; lockstep 163,512 /
+  182,408 / 238,730 region calls, 0 failures; the C path's lockstep gives the same three counts.
+- `20-ours-optest.sh`: 0 of 1,151 variants differ. `make cpu-test`: PASS.
+- `17-ours-count.sh`, CPU only, per frame (C path non-PIE): SML none 43,100 / O2 44,457 / C 41,793 (1.0313 / 1.0637);
+  Metroid II 59,668 / 61,891 / 57,986 (1.0290 / 1.0673); SML2 86,602 / 88,657 / 84,460 (1.0254 / 1.0497).
+- RV32 text (06, then 21): C 349.1 / 520.9 / 851.6 KB. Narrow: +6.7% / +7.1% / +6.9% (hot sets +8.2% / +8.4% /
+  +7.1%). O2: +25.9% / +27.6% / +22.1% (hot sets +31.2% / +35.6% / +27.8%).
+
+### What didn't work
+- `15-ours-host-build.sh metroid2 --no-gen --opt none` failed: `ls: cannot access
+  'build/games/metroid2/ours-none/*.c': No such file or directory` (`--no-gen` skipped Stage 0's generation too). Added
+  `--keep-c`.
+
+### What I learned
+- Interpretation alone (`--no-blocks`) costs about 5% more host instructions per frame on Track A's runtime: SML
+  121,527 -> 127,631, Metroid II 167,089 -> 174,847, SML2 220,997 -> 231,492 (same non-PIE builds). Probably the OAM
+  DMA check per step; reported, not investigated.
+- `24-romx-tail-check.js`: blocks outside bank 0 that END with a write that may reach the MBC (through HL, DE or BC)
+  and fall through to a known successor in their region: 7 in SML (e.g. 3:4af8 `LD [HL], $ff`), 9 in Metroid II
+  (1:56d9 `LD [HL], A`), 9 in SML2 (4:56f9 `LD [DE], A`). `emit.js` tests resync only after a write that is not the
+  block's last; since A2 the L-check no longer reads resync, and a GB_RESYNC_ROMX write does not clamp the horizon,
+  so such a write into 0x2000-0x3FFF would let the region run on in the old bank's code. The hash lists show these
+  writes do not hit the MBC in the recorded runs. Stage 0 mirrors `emit.js` and has the same gap.
+
+### What was tricky to build
+- Nothing new.
+
+### What warrants a second pair of eyes
+- The A2 gap above (for the main agent: test resync after a may-switch write also when it is a block's last
+  instruction, or clamp the horizon for ROMX too).
+
+### What should be done in the future
+- B0.5 on the board (`engine oursc`, needs `gbt.js` to see the firmware's defines, e.g. `GB_HRAM_ALIGN`).
+- Stage 1: the book's backend sees only 32-bit values; it needs known-bits (or narrow local types) to drop the masks.
+
+### Code review instructions
+- `git diff 0c8994e -- hir/ours/module.js` against `git diff 0c8994e -- recomp/emit.js`.
+
+### Technical details
+- N/A

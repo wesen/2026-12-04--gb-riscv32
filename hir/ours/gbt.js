@@ -32,6 +32,7 @@ function source() {
 const unsigned gbt_layout[] = {
 ${NAMES.map((n) => `  (unsigned)offsetof(gb_t, ${FIELDS[n]}), /* ${n} */`).join('\n')}
   (unsigned)sizeof(void *), /* ptr */
+  (unsigned)GB_RESYNC_ALL, /* resync_all: the resync bit every engine stops for (GBRV-004 A1) */
   (unsigned)sizeof(((gb_t *)0)->hram), (unsigned)sizeof(((gb_t *)0)->wram), /* sizes, checked below */
 };
 #ifdef GBT_MAIN
@@ -47,8 +48,9 @@ function parse(values) {
   const L = {};
   NAMES.forEach((n, i) => (L[n] = values[i]));
   L.ptr = values[NAMES.length];
-  if (values[NAMES.length + 1] !== 0x80 || values[NAMES.length + 2] !== 0x2000)
-    throw new Error(`gbt: hram/wram sizes changed (${values.slice(NAMES.length + 1)})`);
+  L.resync_all = values[NAMES.length + 1];
+  if (values[NAMES.length + 2] !== 0x80 || values[NAMES.length + 3] !== 0x2000)
+    throw new Error(`gbt: hram/wram sizes changed (${values.slice(NAMES.length + 2)})`);
   if (L.ptr !== 4 && L.ptr !== 8) throw new Error(`gbt: pointer size ${L.ptr}`);
   return L;
 }
