@@ -13,22 +13,30 @@ DocType: design-doc
 Intent: long-term
 Owners: []
 RelatedFiles:
-    - Path: repo://hir/p4/records.js
-      Note: host side; the whole-ROM analysis shipped to the device as region records (no ROM bytes)
-    - Path: repo://hir/p4/compile.js
-      Note: device side; one region from its record to allocated RV32 machine functions (no Node APIs)
-    - Path: repo://hir/p4/encode.js
-      Note: device side; the assembler and linker the P4 does not have (byte-identical to GNU as + ld, norvc)
+    - Path: repo://firmware/components/quickjs/iram.lf
+      Note: opt-in placement of QuickJS hot functions in IRAM (no gain measured)
+    - Path: repo://firmware/main/app_main.c
+      Note: engines gcc|ours|oursc; Stage 3 adds engine p4 and the p4 console commands
+    - Path: repo://firmware/main/p4jit.c
+      Note: 'Stage 3 firmware side: code cache alias, QuickJS runtime, P4 object, RAM program, p4c task, p4 commands'
+    - Path: repo://firmware/sdkconfig.defaults
+      Note: XIP from PSRAM, pre-configured memory protection, IDRAM split (the PMP setup of section 6)
     - Path: repo://hir/ours/module.js
       Note: our region structure as Host IR (Stage 0), unchanged; the device builds region k exactly as the AOT engine
+    - Path: repo://hir/p4/bundle.js
+      Note: packs the compiler into one script for QuickJS
+    - Path: repo://hir/p4/compile.js
+      Note: device side; one region from its record to allocated RV32 machine functions (no Node APIs)
+    - Path: repo://hir/p4/device.js
+      Note: the compiler driver on the chip (init, compileOne, background policy)
+    - Path: repo://hir/p4/encode.js
+      Note: device side; the assembler and linker the P4 does not have (byte-identical to GNU as + ld, norvc)
+    - Path: repo://hir/p4/records.js
+      Note: host side; the whole-ROM analysis shipped to the device as region records (no ROM bytes)
     - Path: repo://hir/rv32/index.js
       Note: the book's allocator driver (Stage 1), unchanged
     - Path: repo://runtime/gb_run.c
       Note: the dispatcher; the device engine is one more gb_program, built in RAM
-    - Path: repo://firmware/main/app_main.c
-      Note: engines gcc|ours|oursc; Stage 3 adds engine p4 and the p4 console commands
-    - Path: repo://firmware/sdkconfig.defaults
-      Note: XIP from PSRAM, pre-configured memory protection, IDRAM split (the PMP setup of section 6)
 ExternalSources: []
 Summary: 'Stage 3 of GBRV-004 Track B: our own region compiler running on the ESP32-P4 under QuickJS. How QuickJS gets into our firmware, which part of the compiler runs on the device (per region, from host-made records), memory budgets, executable memory under ESP-IDF 5.4.2''s PMP (an MMU alias of PSRAM), cache maintenance, linking generated code against the runtime, installing regions into the dispatcher, when to compile, how to verify (same frames as the AOT engines), what to measure and the risks.'
 LastUpdated: 2026-12-04T13:00:00-05:00
@@ -159,9 +167,14 @@ The compiler runs in its own FreeRTOS task, `p4c`, pinned to **core 0** at **pri
 LCD (4) and the keyboard (5), so it only takes what they leave. Core 1 belongs to the emulator, which never yields while
 running unpaced (`run`). The task's stack holds the C frames of the JS interpreter: QuickJS recurses in C for every JS
 call, and the compile path is deep. The feasibility survey ran hottest and largest regions with a 56 KB JS stack limit
-(`JS_SetMaxStackSize`), as ds-js-os uses; the task gets 64 KB plus room for the host functions. If internal RAM is too
-short, the stack goes to PSRAM (`xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`), as ds-js-os's painter task
-does.
+(`JS_SetMaxStackSize`), as ds-js-os uses; the task gets 80 KB (64 KB plus room for the host functions). If internal
+RAM is too short, the stack goes to PSRAM (`xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`), as ds-js-os's
+painter task does.
+
+*Corrected after the board (§15):* the task is created on the first `js`/`p4` command, not at boot. Taken at boot,
+its stack left the LCD task without its DMA buffers once internal RAM got tighter (a boot loop). Its stack is internal
+only if 32 KB of internal heap remain after it. The compiler also calls `vTaskDelay(1)` every 500 ms from QuickJS's
+interrupt handler, so core 0's idle task runs (otherwise the task watchdog complains every 5 s).
 
 ### 3.4 JavaScript to C: the `P4` object
 
@@ -310,7 +323,7 @@ free (§5.1). Both numbers are the first things the board must confirm (§11).
 
 | Consumer | Budget | Basis |
 |---|---|---|
-| JS heap | limit 20 MB (`JS_SetMemoryLimit`); GC between regions | host peaks 6.3-25 MB per region; ~6 MB is the loaded compiler. A region over the limit fails with an exception, stays interpreted, and is reported |
+| JS heap | limit 20 MB (`JS_SetMemoryLimit`); GC between regions (*as built:* free PSRAM minus 3 MB, at most 24 MB: 24,033 KB on the board; peaks measured on the chip 5.9-15.9 MB) | host peaks 6.3-25 MB per region; ~6 MB is the loaded compiler. A region over the limit fails with an exception, stays interpreted, and is reported |
 | code cache | 1 MB | SML's 265 regions: 771 KB without RVC (the AOT `ours` engine: 486 KB with RVC) |
 | ROM copy, frame buffers, miss bits | < 0.2 MB | `app_main.c load_game`, `tb` |
 
@@ -360,7 +373,7 @@ and all our code runs in machine mode. Consequences:
 |---|---|---|---|
 | 1 | PSRAM heap | `CONFIG_SPIRAM_PRE_CONFIGURE_MEMORY_PROTECTION=n` (entries 6-10 not set this way; only flash is covered) | all of PSRAM becomes executable, data included: W^X lost everywhere |
 | 2 | internal RAM | `CONFIG_ESP_SYSTEM_PMP_IDRAM_SPLIT=n` and `heap_caps_malloc(MALLOC_CAP_EXEC)` | internal RAM becomes RWX; only ~160 KB, shared with the emulator's state |
-| 3 | **an MMU alias of PSRAM above PMP entry 10** | allocate a 64 KB-aligned block from the PSRAM heap, map the same physical pages a second time with `esp_mmu_map(paddr, size, MMU_TARGET_PSRAM0, MMU_MEM_CAP_EXEC \| READ \| WRITE \| 8BIT \| 32BIT, ESP_MMU_MMAP_FLAG_PADDR_SHARED, &alias)`, write and execute through the alias | no configuration change; W^X kept for everything else |
+| 3 | **an MMU alias of PSRAM above PMP entry 10** | allocate a 64 KB-aligned block from the PSRAM heap, map the same physical pages a second time with `esp_mmu_map(paddr, size, MMU_TARGET_PSRAM0, MMU_MEM_CAP_READ \| WRITE \| 8BIT \| 32BIT, ESP_MMU_MMAP_FLAG_PADDR_SHARED, &alias)`, write and execute through the alias (*corrected:* EXEC together with WRITE or 8BIT is refused, "invalid caps"; the caps only choose a virtual range, the PMP decides about execution) | no configuration change; W^X kept for everything else |
 
 Option 3 rests on two facts: (a) the RISC-V privileged specification says an M-mode access that matches **no** PMP
 entry succeeds; (b) the P4's PSRAM window is `0x48000000-0x4C000000` (64 MB, `soc.h:153-159`) but only 32 MB are
@@ -570,6 +583,115 @@ p4 status                   regions compiled, bytes used, heap
 engine p4                   run with the device's regions (the rest interpreted)
 ```
 
-## 15. Results
+## 15. Results (added after implementation)
 
-Added after implementation (§15 of the uploaded results version).
+Built and measured as planned in §13. The details, with every command and log, are in diary `log/04-diary-p4-compiler.md`;
+the board logs are in `build/p4/` (build outputs, not committed). Commits on branch `worktree-agent-a82d0f832c2bb2eb4`.
+
+### 15.1 Summary
+
+| Step | Result |
+|---|---|
+| host: per-region path | all 265 SML regions compile from records to identical bytes under node and host QuickJS; the encoder equals GNU `as` + `ld` byte for byte on all 265 |
+| (a) executable memory | **works with memory protection on**: an `esp_mmu_map` alias of PSRAM at `0x4a000000` (above PMP entry 10) is writable and executable; hand-written code runs, calls into the firmware, and can be rewritten |
+| (b) QuickJS on the chip | **works**: 0.72 MB engine + 0.7 MB bundle in a 3.6 MB image (57% of the partition free); the bundle evaluates in 2.4 s; JS runs 34-48x slower than on this host |
+| (c) one region compiled on the chip | **works**: region 0 in 53 s, the same bytes node produces at that address, 8,000 frames identical with it |
+| (d) an on-device engine | **works for the hot set**: 20 regions (79% of the training heat) compiled on the chip in 12.3 minutes run 72% of the emulated cycles, 8,000 frames identical; with the rest from `ours` the engine runs 2.8% slower than `ours` (no RVC yet); compiling in the background while playing installs regions between frames, frames still identical. The whole game would take about 65 minutes on the chip: not done (board sessions are 30 minutes) |
+
+### 15.2 Executable memory (step a)
+
+- `p4jit: code cache ESP_OK: 2097152 bytes at 0x4a000000 (heap block 0x48390000, paddr 0x00390000)`. The mapping dump
+  shows the PSRAM region's free head at `0x4a000000`: the boot maps exactly 32 MB, and the alias lands right after it,
+  where no PMP entry applies, as §6.1 predicted.
+- `xmem`: `addi a0,a0,1; ret` returns 42 for 41; a function that loads `xmem_cb`'s address with `lui/addi` and calls it
+  returns 16 for 5; the first function rewritten in place returns 43 (both cores' instruction caches were invalidated);
+  16 KB placed in 218 µs, 8 bytes in 15 µs.
+- `heap_caps_malloc(64, MALLOC_CAP_EXEC)` returns NULL with the IDRAM split (option 2 of §6.2 would need the split off).
+- §6.3's map call needed one correction: `esp_mmu_map` refuses EXEC together with WRITE or 8BIT ("invalid caps"); the
+  alias is mapped as data and executes anyway.
+
+### 15.3 QuickJS on the chip (step b)
+
+| Measure | Chip | Host QuickJS (quiet) | Ratio |
+|---|---:|---:|---:|
+| micro-benchmark `calls` (fib 25) | 305 ms | 7.3 ms | 42x |
+| `typed` (64 KB checksum x2) | 777 ms | 17-25 ms | 31-46x |
+| `objects` (100,000 objects, Map) | 1,755 ms | 51-53 ms | 34x |
+| `strings` (JSON of 2,000 records) | 285 ms | 5.8-6.0 ms | 48x |
+| evaluating the 716 KB bundle | 2,362-2,596 ms | 56-79 ms | 33-42x |
+| compiling region 0 | 52.6-53.4 s | 0.80-1.11 s | 48-66x |
+
+The JS runtime starts in 4.4 ms with a 24 MB heap limit (27 MB of PSRAM free); the loaded compiler holds 5.5 MB.
+Collections are not the cost (2 collections, 0.5 s of region 0's 52.6 s; slack 0, 2 MB and 8 MB give the same
+time). Where the code and the stack live does not matter either: region 0 took 52.6-53.2 s with the interpreter in PSRAM
+(XIP) and the task stack internal (session 1), 52.8 s with the stack in PSRAM (session 3), and 53.4 s with QuickJS's
+36 hottest functions in internal RAM (`-D GBRV_QJS_IRAM=1`, 59 KB) and the stack in PSRAM (session 2). The time goes
+to data: the compiler's objects, maps and sets in PSRAM. On the chip `fold` and `gvn` are 76% of O2.
+
+### 15.4 One region on the chip (step c)
+
+`{"k":0,"blocks":32,"insns":94,"ms":{"build":608.9,"o2":25784.1,"post":11259.2,"alloc":14964.6,"encode":594.8,
+"place":0.9},"totalMs":53243.6,"size":11600,"insts":2868,"heapPeakKB":11430}`. Script 54 compiled the region with node
+at the chip's address and the chip's `gb_read_slow`/`gb_write_slow`: same CRC. The 8,000-frame hash list with region 0
+from the chip and everything else interpreted: 0 frames differ; region 0 alone runs 8.25% of the cycles.
+
+### 15.5 The engine (step d)
+
+Ahead of play, regions 0-19 (session 1): 17 regions in 573 s after 3 in Step 6, 12.3 minutes in all; 194,272 bytes of
+code, 412 blocks; one-block regions 0.3-5 s, 32-block regions 48-71 s; heap peaks 5.9-13.7 MB.
+
+| Bench, SML, CPU only, 3,000 frames (session 1 firmware) | µs/frame | compiled share | final hash |
+|---|---:|---:|---|
+| p4: regions 0-19 from the chip, the rest interpreted | 315.4 | 0.72 | `ba80e5c5` |
+| ours (AOT Stage 1, all regions) | 195.1 | 0.95 | `ba80e5c5` |
+| gcc (AOT) | 188.1 | 0.95 | `ba80e5c5` |
+| interpreter | 624.4 | 0 | `ba80e5c5` |
+
+Like for like (session 3, firmware with main's sound unit, which adds about 95 µs/frame to every engine): regions
+0-9 compiled on the chip ahead of play (8.9 minutes), then `p4 base ours` gives every block the chip has not compiled
+the AOT `ours` entry, so the only difference to `ours` is who compiled regions 0-9 and how:
+
+| Bench, SML, CPU only, 3,000 frames (session 3 firmware) | µs/frame | compiled share | final hash |
+|---|---:|---:|---|
+| p4: regions 0-9 from the chip, the rest interpreted | 484.2 | 0.55 | `ba80e5c5` |
+| p4 + `base ours`: regions 0-9 from the chip, the rest `ours` | 295.9 | 0.95 | `ba80e5c5` |
+| ours | 290.4 | 0.95 | `ba80e5c5` |
+| gcc | 286.5 | 0.95 | `ba80e5c5` |
+| interpreter | 722.6 | 0 | `ba80e5c5` |
+
+| then regions 10-19 compiled on top (4.5 minutes): 0-19 from the chip, the rest `ours` | 298.4 | 0.95 | `ba80e5c5` |
+| ours (alternating with the row above, twice each; both runs equal) | 290.3 | 0.95 | `ba80e5c5` |
+
+Against `ours`, the chip's code costs +1.9% per frame with regions 0-9 (55% of the cycles) and +2.8% with regions
+0-19 (72%). The instruction counts are nearly equal (`#PERF` +0.13% and +0.15%); the instruction-cache misses are
+not (+5.7% and +8.0% L1 misses): the device code has no compressed instructions, so it is about 1.6x larger (771 KB against
+486 KB for the whole game). The 8,000-frame
+hash list was identical with regions 0-9 from the chip and the rest interpreted (share 0.54), and again with the rest
+from `ours` (share 0.94), and again after regions 10-19 replaced `ours` entries live. Regions 0-19 came out as the same 194,272
+bytes as in session 1: the compiler is deterministic on the chip.
+
+In the background while playing (session 2): `p4 bg` compiles what the dispatcher misses first, then in heat order,
+while the emulator runs paced at 59.7 frames/s (load 4.5-5%). Regions arrive between frames. In five back-to-back hash-list
+runs, two had a region installed in the middle of the run; all ended at the reference hash, 0 frames differ. The
+compiler on core 0 costs the emulator 9.5% (interpreter, CPU only: 741.2 -> 811.9 µs/frame). In the title loop the
+miss policy chose regions 8, 22, 12, 46, 19, ... rather than heat order: it follows what runs.
+
+Every region line the chip printed was checked by script 54: 26 distinct regions, 0 differ.
+
+### 15.6 What did not work, and what remains
+
+- **The whole game on the chip.** At 50-70 s per hot region, all 265 regions take about 65 minutes (host QuickJS 61.6 s
+  x 48-66). Options, cheapest first: compile only what is missed (done: background policy); a faster compile (fold and
+  gvn are 76% of O2 on the chip; bit-set liveness for the allocator, task B3.3); keep compiled code across boots (would
+  need flash writes outside the partition table or in the user's `/files`: not without the user).
+- **RVC.** Device code is 32-bit only: 771 KB for all of SML against 486 KB for `ours`; the like-for-like bench puts
+  its cost at 2-3% per frame, all of it instruction fetch (task B3.9).
+- **Metroid II and SML2.** Records and engine are game-independent but only SML ran on the board. On the host:
+  records for Metroid II (2,897 blocks, 521 regions) and SML2 (3,888 blocks, 942 regions); the encoder equals GNU
+  `as` on their first 40 regions each; the bundle under host QuickJS compiles Metroid II's regions 0-3 to the bytes
+  node makes (script 54). The firmware embeds the records of every game it is built with that has them
+  (`GBRV_GAMES`); the board firmware here was built with SML only.
+- **Lost hash lines.** When the compiler prints while a hash list runs, a `#HASH` line can be garbled on the shared
+  UART (2 of 40,000).
+- **Bugs found on the board** (fixed): `esp_mmu_map` caps; the p4c stack taken at boot starved the LCD (boot loop with
+  the IRAM variant); `p4 status` cleared the stop flag and hung the console.

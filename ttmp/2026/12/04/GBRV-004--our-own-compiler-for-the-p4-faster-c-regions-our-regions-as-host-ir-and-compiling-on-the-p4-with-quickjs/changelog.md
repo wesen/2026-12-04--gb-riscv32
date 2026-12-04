@@ -23,3 +23,7 @@
   C path, after four Host IR clean-ups (threading, add folding, known bits, sinking) and split offsets; the masks were a
   small part. Text is +36% to +41% (saves around cold calls). Firmware engines `ours`/`oursc` for SML: built, not
   flashed (B0.5, B1.3 open).
+
+## 2026-12-04
+
+Track B Stage 3 on the board (hir/p4/, firmware/main/p4jit.c, firmware/components/quickjs, scripts 50-59, guide 03 with results): our compiler runs on the ESP32-P4 under QuickJS. Executable memory is an esp_mmu_map alias of PSRAM at 0x4a000000, with memory protection kept. The 716 KB bundle loads in 2.4 s; a 32-block region compiles in 48-71 s (about 50x host QuickJS), to the bytes node makes at the same address. Regions 0-19 (79% of the heat) take 12.3 minutes. Every 8,000-frame hash list was identical: with interpreter fallback, with ours as the base, and with regions installed between frames while compiling in the background. Like for like, device code plus ours is 2.8% slower than ours (no RVC: instruction-cache misses). The whole game (about 65 minutes on the chip) was not compiled.

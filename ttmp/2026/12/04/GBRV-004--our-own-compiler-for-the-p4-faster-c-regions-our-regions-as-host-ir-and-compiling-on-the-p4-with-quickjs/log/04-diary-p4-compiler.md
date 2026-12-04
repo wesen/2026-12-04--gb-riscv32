@@ -12,7 +12,11 @@ Topics:
 DocType: log
 Intent: long-term
 Owners: []
-RelatedFiles: []
+RelatedFiles:
+    - Path: repo://firmware/main/p4jit.c
+      Note: Stage 3 firmware side
+    - Path: repo://hir/p4/device.js
+      Note: compiler driver on the chip
 ExternalSources: []
 Summary: ""
 LastUpdated: 2026-12-04T12:26:11.66437835-05:00
@@ -710,3 +714,115 @@ Like-for-like bench (`p4 base ours`) with the hot regions compiled.
 
 ### Technical details
 N/A
+
+## Step 10: Board session 3: like-for-like with `ours`, the hot set on top of AOT code
+
+Lease 14:18:59-14:34:39. I flashed the non-IRAM firmware with both fixes from Step 9 and compiled regions 0-9 on the
+chip ahead of play. I then compared engine p4 with `ours` on equal terms: `p4 base ours` gives `ours`' entries to
+every block the chip has not compiled. The chip's code costs 1.9% in the regions it covers. Regions 10-19 were then
+compiled on top of the `ours` entries, which replaces those entries live. Every hash list was identical.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Step (d): "show identical frame hashes ... measure compile time and µs per frame".
+**Inferred user intent:** As step 1.
+**Commit (code):** see the commit after this step (docs only; the firmware is `4179f54`)
+
+### What I did
+- `python3 -I tools/gbrv.py flash build/fw-p4/gbrv-p4.bin`; `57 ... board-s3.log --timeout 900 "p4 compile 0-9"
+  "p4 cache"`.
+- GBRV-002 `24-board-hash-list.py sml p4 compiled build/hir/ref/sml-compiled.txt 8000`.
+- `57 ... board-s3b.log "renderer none" "engine p4" "mode compiled" "run 3000 100:start:5 77:500 0" "p4 base ours"
+  "run 3000 ..." "p4 cache" "engine ours" "run 3000 ..." "engine gcc" "run 3000 ..." "mode interp" "run 3000 ..."
+  "mode compiled" "renderer pie"`.
+- `24 ... 8000` again (now device code + `ours`), then `57 ... board-s3c.log "p4 compile 10-19" "p4 cache"`, then
+  `24 ... 8000` and `57 ... board-s3d.log "renderer none" "engine p4" "mode compiled" "run 3000 ..." "engine ours"
+  "run 3000 ..." "engine p4" "run 3000 ..." "engine ours" "run 3000 ..." "renderer pie" "stats"`, and
+  `tools/board-lock.sh release stage3`.
+
+### Why
+Session 1's bench compared device code plus the interpreter against `ours`, which says little about the code itself.
+
+### What worked
+- `{"ev":"task","ok":1,"stack":81920,"where":"psram","internal_free":153991}`: the largest free internal block was
+  below 112 KB, so the stack went to PSRAM on this firmware too. Region 0: 52,788.7 ms, as in session 1 with an
+  internal stack (52.6-53.2 s): neither the stack's place nor QuickJS's code in IRAM (Step 9: 53.4 s) changes the time.
+- Regions 0-9 (k:blocks:ms:bytes:heap peak): 0:32:52,789:11,600:11,443 KB; 1:32:63,436:15,060:13,083 KB;
+  2:14:19,588:5,124:8,049 KB; 3:32:54,979:18,440:12,379 KB; 4:6:8,448:2,488:7,350 KB; 5:32:57,592:14,124:12,735 KB;
+  6:32:57,168:14,116:12,809 KB; 7:32:48,246:11,248:11,619 KB; 8:32:57,196:11,676:13,013 KB; 9:32:52,738:13,724:12,652 KB.
+  `{"ev":"done","compiled":10,"ms":475908,...,"bytes":117600,...}`: 7.9 minutes after a 2,577.7 ms bundle evaluation.
+- Hash list, regions 0-9 from the chip, the rest interpreted: "8000 frames compared ..., 0 differ (21 s)",
+  `"compiled_share":0.5432`.
+- Bench, CPU only, 3,000 frames, all ending at `ba80e5c5`:
+  p4 484.2 µs (share 0.5521); `{"ev":"base","engine":"ours","blocks":1326}`; p4 + base ours 295.9 (0.9543);
+  ours 290.4 (0.9543); gcc 286.5 (0.9543); interpreter 722.6. `#PERF` p4 + base ours: `"cyc":319608948,
+  "ins":223750534,...,"l1i_m":55247384`; ours: `"cyc":313582516,"ins":223458675,...,"l1i_m":52282682`.
+- Hash list, regions 0-9 from the chip, the rest `ours`: "8000 frames compared ..., 0 differ (21 s)",
+  `"compiled_share":0.9413`.
+- Regions 10-19 on top of the `ours` entries (k:blocks:ms:bytes:heap peak): 10:32:68,307:24,544:13,553 KB;
+  11:1:2,769:1,088:6,608 KB; 12:32:70,623:17,896:13,722 KB; 13:1:1,156:512:6,079 KB; 14:1:1,226:612:6,084 KB;
+  15:1:292:60:5,930 KB; 16:32:58,759:15,476:12,843 KB; 17:3:5,053:1,652:6,976 KB; 18:1:1,508:636:6,188 KB;
+  19:32:57,744:14,196:12,953 KB. `{"ev":"done","compiled":10,"ms":270350,"total":20,"failed":[],"bytes":194272,
+  "compileMs":739615}`: the same 194,272 bytes and 412 blocks as session 1's regions 0-19.
+- Hash list, regions 0-19 from the chip, the rest `ours`: "8000 frames compared ..., 0 differ (21 s)".
+- Bench, alternating, CPU only, 3,000 frames, all `ba80e5c5`: p4 298.4, ours 290.3, p4 298.4, ours 290.3 µs/frame
+  (+2.8%). `#PERF` p4: `"cyc":322241258,"ins":223793749,...,"l1i_m":56458478`; ours: `"cyc":313565950,
+  "ins":223458173,...,"l1i_m":52298230`: +0.15% instructions, +8.0% L1 instruction-cache misses.
+- After the bench: `"frames":2985,"kbd":1` (keyboard alive).
+
+### What didn't work
+N/A
+
+### What I learned
+- Against `ours`, the device code costs +1.9% cycles for +0.13% instructions with regions 0-9 from the chip, and
+  +2.8% for +0.15% with 0-19: the difference is instruction fetch (+5.7% and +8.0% L1 instruction-cache misses), as
+  expected from code without compressed instructions (771 KB against 486 KB for the whole game). The compiler on the
+  chip makes the same code as on the host; what it lacks is RVC.
+- All engines are about 95 µs/frame slower than in session 1: main's sound unit is on in this firmware. Compare only
+  within a session.
+
+### What was tricky to build
+N/A
+
+### What warrants a second pair of eyes
+N/A
+
+### What should be done in the future
+RVC in the encoder (task B3.9) should close most of the 1.9%.
+
+### Code review instructions
+`build/p4/board-s3*.log`.
+
+### Technical details
+N/A
+
+## Step 11: Checks across sessions, the other games on the host, results in the guide
+
+Host-only work between and after the board sessions. I checked every region line the chip printed against node at the
+chip's addresses. I ran the per-region path for Metroid II and SML2 on the host, then wrote §15 (results) into
+guide 03, corrected three statements the board disproved (§3.3, §5, §6), and uploaded the guide under a new name.
+
+### Evidence and commits
+- `node scripts/54-check-p4-lines.js build/p4/session1-boot3.log ...`: "20 regions checked against node at the device's
+  addresses (gb_read_slow 48094fda, gb_write_slow 48095248): 0 differ"; session 2's log: "12 regions checked ...
+  (gb_read_slow 48095ada, gb_write_slow 48095d62): 0 differ" (26 distinct regions in all; session 3's 20 are the
+  session-1 bytes: `"bytes":194272`).
+- `node hir/p4/records.js --rom <Metroid II> --name metroid2`: "2897 blocks, 521 regions"; SML2: "3888 blocks, 942
+  regions". `52-encode-vs-gas.js` on regions 0-39 of each: "40 regions, 0 differ" twice. The bundle under host QuickJS,
+  Metroid II regions 0-3 (851.7, 430.1, 858.6, 812.7 ms), then 54: "4 regions checked ...: 0 differ".
+- Lease waits: my wait loop first matched "acquired" inside the lock tool's refusal text and reported a lease I did not
+  have; nothing touched the board on that false signal (the next command was a status check). Fixed by matching
+  `^acquired by stage3`.
+- Tasks B3.2, B3.4-B3.7 checked with their numbers; B3.8 (the whole game on the chip) and B3.9 (RVC, more games) added.
+  Changelog entry added.
+- `remarquee upload bundle .../03-intern-guide-stage-3-our-compiler-on-the-p4-under-quickjs.md --name "GBRV-004 Stage 3
+  P4 compiler under QuickJS with results" --remote-dir /ai/2026/12/04/GBRV-004`: "OK: uploaded GBRV-004 Stage 3 P4
+  compiler under QuickJS with results.pdf -> /ai/2026/12/04/GBRV-004".
+
+### Noteworthy decisions or failures
+- B3.1 (QuickJS guard for all three games) and B3.3 (bit-set liveness, trimmed bundle) stay open: the chip's time
+  profile (fold and gvn 76% of O2; data-bound, not code-bound) says the compile speed-up must come from the passes'
+  data structures, not from QuickJS's placement.
+
+### Remaining requirements and next action
+Hand back to the main agent: branch `worktree-agent-a82d0f832c2bb2eb4`, not merged into main.
