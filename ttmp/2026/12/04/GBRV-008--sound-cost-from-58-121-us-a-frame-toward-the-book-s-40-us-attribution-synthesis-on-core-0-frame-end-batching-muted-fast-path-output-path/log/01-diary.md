@@ -113,3 +113,37 @@ from the output path, and the P4's `#PERF` counters give instructions and misses
 
 ### Technical details
 - Board numbers: various/phase1-board-modes.txt.
+
+## Step 3: Levers 1 and 5 merged — sound costs the emulator core under 1 µs a frame
+
+Short form. The subagent (log/02-diary-sound-core0.md; design doc §10) built the write log on the emulator core, the
+core 0 task that replays it into its own unit and drives the I2S (`firmware/main/snd0.c`), and a lazy muted unit for
+register reads. I merged its branch.
+
+### Evidence and commits
+- Subagent commits eb95f26, f4e35e2, a554811; merged without conflicts. After the merge: `make cpu-test` PASS; main's
+  firmware builds (0x3bb610 bytes, 53% free).
+- Board, gcc, 3,000 frames, µs per frame on the emulator core. Each pair is now / the old path (`sound path 1`) on the
+  same firmware:
+
+  | | no unit | off | synth | on |
+  |---|---|---|---|---|
+  | SML | 189.0 | 190.6 / 205.0 | 191.1 / 259.9 | 191.5 / 280.1 |
+  | Metroid II | 218.0 | 220.2 / 227.6 | 220.5 / 265.0 | 220.8 / 285.3 |
+  | SML2 | 258.4 | 260.9 / 270.3 | 261.5 / 369.8 | 261.9 / 390.1 |
+
+- Core 0 with sound on: 61-125 µs a frame (synthesis 43-106, conversion 14, copy 4), 0.4-0.7% of core 0 in play.
+- Samples identical: on the host, all three games, 8,000 frames; on the board, the `#SND` hashes from core 0 equal the
+  host's. Frames identical: host gate (GBRV-004 script 40) and board lists (GBRV-002 script 24).
+- No underruns in 14 minutes of paced play at 32,768.0 samples/s.
+
+### Noteworthy decisions or failures
+- Both targets met: sound on within 0.6-1.0 µs of off (target 10), muted within 1.6-2.5 µs of no unit (target 3).
+- Levers 3 and 6 not built: at most 18 µs of core 0, and folding the volume into the levels would change the hashed
+  samples.
+
+### Remaining requirements and next action
+- Synthesis per sample is unchanged (SML2 59 instructions a sample), now on core 0.
+- Turbo with sound on drops audio in batches of about 40 frames.
+- The P4JIT build compiles but was not run on the board with this change.
+- The user's listening check of the new path.
