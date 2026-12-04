@@ -144,46 +144,28 @@ EI, a call into HRAM (the OAM DMA routine), about 1-2 per frame each.
 
 ### 3.5 What the model says about Stage 1
 
-⟨model baseline⟩ — table: model vs board for gcc/oursc/ours; breakdown per group and event class.
+A model subagent ran GBRV-003's model on this branch's firmware ELF (`various/stage2-model-baseline.md`, diary
+`log/05`, scripts 35-37). SML, 3,000 frames, µs per frame:
+
+| engine | model | board | instructions/frame | region calls/frame |
+|---|---:|---:|---:|---:|
+| gcc | 185.2 | 188.3 (model -1.7%) | 45,759 | 56.7 |
+| oursc | 185.1 | 190.2 (-2.7%) | 45,321 | 56.7 |
+| ours | 191.8 | 195.2 (-1.7%) | 47,095 | 56.7 |
+
+The model reproduces ours' gap to gcc (+6.6 µs; board +6.9). All of it is in the region code (+7.5 µs): +1,337
+instructions per frame (retire +3.7 µs), of which **1,138 are saves and restores around slow-path calls** (ours
+stores and reloads about 9 registers per slow call, gcc about 1.8; oursc, the same IR through gcc, behaves like gcc,
+so the cause is the book's allocator, not the IR); 37.5% more text (+2.2 µs of instruction fetch); jump tables
+(+0.5 µs, 48 unpredicted `jr` per frame); far calls (+0.4 µs, `ret.miss`). Outside the regions: the dispatcher is
+**21.2 µs** per frame (5,555 instructions for 56.7 calls, about 136 cycles per round trip), the same for all engines.
 
 ## 4. Techniques
 
 Each technique below has: the idea, pseudocode, what it changes in our files, a prediction (from the model; §5 says
 how each was obtained), and acceptance tests (§7 has the common gate).
 
-### 4.1 T1 — slow paths that do not cost the hot path (calling convention, cold placement)
-
-**Idea.** Three independent knobs, each cheap:
-
-1. *Callee-saved for values that cross calls* (`regalloc.js` option `callSaves: false`): every value live across a
-   call takes a callee-saved register (s0-s11), as gcc does with the guest registers; no save/restore around each
-   slow call; the price is spills when more than 12 values cross calls, and prologue saves.
-2. *A preserving slow-path convention.* Call the slow paths through small assembler stubs that save and restore every
-   caller-saved register they touch, and tell the allocator (IPRA's clobber sets, `hir/rv32/index.js`) that a call to
-   `rd_slow`/`wr_slow` clobbers only `a0` and `ra`. Then nothing is saved around the call in the region at all; the
-   cost moves into the stub, which runs only when the slow path runs.
-3. *Cold blocks out of line.* Print the slow-path blocks (and the `X`/`rs` exits) into a second section,
-   `.text.unlikely.<fn>`, so the hot blocks of a region are contiguous and the cold ones do not share their cache lines.
-
-```
-gb_read_slow_pa:                 # a0 = g, a1 = address, a2 = time; returns the byte in a0
-    addi sp, sp, -64
-    sw ra,0(sp); sw t0,4(sp) ... sw a7,60(sp)    # every caller-saved register but a0
-    call gb_read_slow
-    lw ...; addi sp, sp, 64
-    ret
-# hir/rv32/index.js: clobbers.set('rd_slow', new Set([A0, RA]))   (now: all caller-saved)
-```
-
-**Changes.** (1) `--ra '{"callSaves":false}'` (exists). (2) `hir/ours/slowpath.S` (stubs, also linked into the
-interpreter build), the host-function map in `hir/ours/asm.js`, the clobber set in our fork `hir/rv32/index.js`.
-(3) `hir/ours/asm.js`: block placement by a coldness mark that `module.js` sets on slow-path and exit blocks.
-
-**Prediction.** ⟨P1⟩
-
-**Accept.** Region text within ±10% of gcc's; executed region instructions not up by more than 2%; model µs down.
-
-### 4.2 T2 — chaining between regions (static targets)
+### 4.1 T2 — chaining between regions (static targets)
 
 **Idea.** When a region's next PC is the start of a block in *another* region, and nothing would happen in the
 dispatcher first, go there directly. For a successor known when the region is generated (a jump, call, RST or
@@ -221,13 +203,17 @@ and maxcyc); `hir/ours/module.js` `chainExits` (the `exit` block, the per-succes
 the host: gcc makes the calls sibling calls, so Stage 0 gets chaining too and the host lockstep check covers the
 logic).
 
-**Prediction.** ⟨P2⟩
+**Prediction (T2 and T3 together, firmware ELF `--chain`, model before the board).** SML ours **175.3 µs** per
+frame (-16.5 against Stage 1's 191.8; gcc 185.2 in the model): the dispatcher 21.2 -> 4.5 µs (dispatcher-level region
+calls 56.7 -> 5.7 per frame), the region code 102.4 -> 99.9 µs (the `again` path and `out` are shorter than a return
+through the dispatcher), the helpers +2.5 µs (614 instructions). With the model's -1.7% error on this engine the board
+should show about 178 µs, 10 µs under gcc.
 
 **Accept.** Hash lists identical (host and interpreter, 8,000 frames, three games), lockstep clean on the host's Stage
 0 build of the same module (the lockstep hook sees one dispatcher call per chain and compares after it, against the
 interpreter run for as many cycles), the dispatcher's instructions down in the interpreter and its time in the model.
 
-### 4.3 T3 — run-time targets through the dispatcher's own cache
+### 4.2 T3 — run-time targets through the dispatcher's own cache
 
 **Idea.** RET, RETI and JP HL leave a region for a PC known only at run time. The census found a one-entry cache per
 exit site would hit 91-99%. A per-site cache needs a fill path and RAM per site; the dispatcher already keeps a
@@ -250,11 +236,12 @@ region: `again`'s switch default -> exit(_chain_look, npc); a one-block region's
 A hit is exactly `lookup()`'s answer, whatever slot it was found in, because the key is compared. A first version
 inlined the lookup into every region: the same instructions per transition, 25 more per region (text +6%).
 
-**Prediction.** ⟨P3⟩
+**Prediction.** Included in T2's: the model was run on the firmware with both (a lookup costs about 20
+instructions in the helper; `lookups` in the dispatcher 1,871 -> 886, half of them misses that fill the cache).
 
 **Accept.** As T2.
 
-### 4.4 T4a — no callee-saved registers kept for the caller (one entry routine per dispatcher call)
+### 4.3 T4a — no callee-saved registers kept for the caller (one entry routine per dispatcher call)
 
 **Idea.** Once regions chain, a region is almost never returned *to*: it is entered by a jump and left by a jump.
 Yet each one still saves the callee-saved registers it uses in its prologue and restores them before its tail call
@@ -282,11 +269,14 @@ clobbered.
 exactly the prologue stores and epilogue loads `mf.saved` lists at `4*k(sp)`; the frame keeps its size) and the
 wrapper; `hir/ours/chain.js` `chainS` (`ours_chain.S`).
 
-**Prediction.** ⟨P4a⟩
+**Prediction (firmware `--chain --enter --farcall` against `--chain`).** 175.3 -> **173.9 µs**: the region code
+-870 instructions (-2.3 µs), the entry routine and the assembler helpers +337 (+1.2 µs). Of that, `--farcall` alone is
+about +0.5 µs: the model counts `jalr ra, lo(t1)` as an unpredicted indirect jump (+83 `jalr` events, +0.8 µs) and
+saves only 24 `ret.miss` (-0.3 µs). So T4a alone predicts about -1.9 µs and `--farcall` is dropped.
 
 **Accept.** As T2, with the interpreter's call/return checks on.
 
-### 4.5 T1 — the slow paths' cost on the hot path (calling convention, cold placement, far calls)
+### 4.4 T1 — the slow paths' cost on the hot path (calling convention, cold placement, far calls)
 
 Three small knobs, each measured before deciding:
 
@@ -307,9 +297,13 @@ A preserving stub for the slow paths (the allocator told that a slow call clobbe
 built: the slow paths run about 81 times per frame (37 reads, 44 writes; model subagent), and a stub saving the
 caller-saved registers would add about 30 instructions to each, more than the saves it removes.
 
-**Prediction.** (1) +4.2 µs (model, rejected); (2), (3) ⟨P1⟩.
+**Prediction.** (1) +4.2 µs (model, rejected); (2) not modelled (35 instructions per frame); (3) +0.5 µs in the model
+(see T4a), dropped. The saves around slow calls stay the largest item (§3.5, 1,138 instructions); with T4a the
+callee-saved registers cost a region nothing, so the allocator's `shrinkWrap: false` (which stops treating rare calls
+as a reason to keep values in caller-saved registers) should move the values that cross slow calls into s-registers
+without the spills of `callSaves: false`: ⟨P1b⟩.
 
-### 4.6 T4b — guest registers pinned in host registers across regions (not built)
+### 4.5 T4b — guest registers pinned in host registers across regions (not built)
 
 **Idea.** Keep A, the flags, BC, DE, HL, SP and `cyc` in fixed host registers while compiled code runs; a chained
 region inherits them, and the entry loads (13) and exit stores (up to 13, plus the 64-bit block counter) disappear
@@ -329,7 +323,8 @@ entry and exit values to them) and a convention for the C helpers. Passing the r
 the loads and stores it removes (about 26). Its upper bound: SML enters about 57 regions per frame; 13 loads plus 10
 stores plus 7 for the counter is about 30 instructions per transition, about 1,700 per frame.
 
-**Prediction.** ⟨P4b⟩ — the upper bound above, priced by the model.
+**Prediction.** Upper bound about 1,700 instructions per frame; at the model's CPI of about 1.48 and 360 MHz, about
+7 µs per frame on SML. Not built in Stage 2 (§9 of the results says what it would take).
 
 ## 5. How the predictions were made
 

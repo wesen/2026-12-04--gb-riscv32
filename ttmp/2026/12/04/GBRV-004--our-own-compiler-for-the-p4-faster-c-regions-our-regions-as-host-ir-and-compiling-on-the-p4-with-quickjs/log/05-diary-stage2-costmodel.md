@@ -412,3 +412,81 @@ mispredicts them (ret.miss +68 per frame, +0.8 µs).
 
 ### Technical details
 - build/fw-cs/ is a separate ESP-IDF build directory (a full build, about 6 minutes on the shared machine).
+
+## Step 6: Default firmware restored; stack traffic split by place; results file
+
+The plain rebuild restored build/games/sml/ours-fw to the default variant. Its ELF is byte-identical to base.elf.
+Afterwards the main agent asked me to skip that rebuild because it is building variants in this worktree. The rebuild
+had already finished (about 12:58-13:02), before its own ours-fw files (13:06), so I told it so and built nothing
+more. Splitting the region code's stack traffic by place shows where ours' extra instructions are: saves and
+restores around slow-path calls. ours does about 9 of each per call and gcc about 1.8, and that accounts for 1,138 of
+the 1,337 extra instructions per frame. Results are in `various/stage2-model-baseline.md`.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1. A later message from the main agent (verbatim): "Don't rebuild the default
+firmware (your task 3's last step): skip it. I am building firmware variants in this worktree right now
+(build/games/sml/ours-fw, build/fw-chain), and a rebuild would overwrite them. Finish with your results file, your
+diary and your report. Thanks."
+**Assistant interpretation:** Finish tasks 3-4; no more builds.
+**Inferred user intent:** see Step 1; the main agent's message keeps its own builds safe.
+**Commit (code):** N/A (the main agent commits)
+
+### What I did
+- `bash .../scripts/28-ours-firmware-prep.sh sml --build > build/costmodel-stage2/build-fw-default.log 2>&1` ->
+  exit 0, `gbrv_sml_ours 265 region functions, 486336 bytes of text`, `gbrv-p4.bin` 4,870,160 bytes, 90 `jr a1` and no
+  `jr t0` in ours00*.S. Then `cmp build/fw/gbrv-p4.elf build/costmodel-stage2/base.elf` printed `identical`.
+- After the main agent's message: `ls -la` showed build/games/sml/ours-fw rewritten at 13:06:19-25 (its variant),
+  and no build/fw-chain yet. I answered with SendMessage and started no build.
+- scripts/35 mix: stack stores and loads classified as entry/exit/call/other on straight-line runs. Re-ran mix only,
+  one at a time, for base:gcc, base:oursc, base:ours, cs:ours. All four repeated their earlier lines exactly (185.2 /
+  185.1 / 191.8 / 196.0 µs, same instruction counts).
+- `node .../scripts/37-stage2-model-report.js base:gcc base:oursc base:ours cs:ours --diff base:gcc/base:ours --diff
+  base:ours/cs:ours --diff base:gcc/base:oursc > build/costmodel-stage2/report.md`. The tables went into
+  `various/stage2-model-baseline.md`, with the method, the placement table (objdump), Stage 2 implications and caveats.
+- Noticed while the runs went on: someone else (the main agent) added an "ours chain" group to costmodel/gbrun.js
+  (`gbrv_GAME_(ours|oursc)_(chain_*|enter)`). Left as is. No such functions exist in base.elf or cs.elf.
+
+### Why
+- "Saves around calls" and "spills in the body" call for different Stage 2 techniques (slow-path calling
+  convention against register pressure), so the mix had to separate them.
+
+### What worked
+- Per frame (region code), stores/loads through sp:
+
+  | | entry/exit | around calls | other |
+  |---|---|---|---|
+  | gcc | 623 / 625 | 137 / 137 | 10 / 9 |
+  | oursc | 644 / 650 | 155 / 155 | 19 / 12 |
+  | ours | 519 / 514 | 706 / 706 | 0 / 6 |
+  | ours callSaves:false | 856 / 846 | 7 / 1 | 849 / 1,080 |
+
+### What didn't work
+- N/A
+
+### What I learned
+- The extra saves come from the book's allocator, not from the Host IR: oursc (the same IR through gcc) is within 18
+  saves per frame of gcc's C.
+- callSaves:false trades cold-path saves for prologue saves and hot-path spills, which is worse on SML.
+
+### What was tricky to build
+- Classifying stack traffic without labels. The runs are cut at control transfers and at instructions that never ran.
+  A store belongs to "call" if its run ends in a call. A load belongs to "call" if its run starts at a call's return
+  point, which in address order is the call's fall-through.
+
+### What warrants a second pair of eyes
+- The categories are heuristics. A run entered by a jump in its middle is still classified as a whole.
+- The task 3 rebuild ran before the main agent's "skip it" message arrived. It wrote build/fw/ (identical ELF) and
+  build/games/sml/{gen,ours-fw,oursc-fw} with default contents. The timestamps say the main agent's ours-fw came
+  after, but it should confirm its variant inputs.
+
+### What should be done in the future
+- Stage 2: measure on the board whatever the model predicts, especially the far-call/placement fix (link order),
+  which needs no backend change.
+
+### Code review instructions
+- `various/stage2-model-baseline.md`; scripts 35-37; `git diff costmodel/gbrun.js`.
+
+### Technical details
+- Files: costmodel/gbrun.js (modified); scripts/35-model-attrib.js, 36-stage2-model-runs.sh,
+  37-stage2-model-report.js; various/stage2-model-baseline.md; this diary. Build outputs (not committed):
+  build/costmodel-stage2/{base,cs}.elf, model-*, attrib-*, mix-*, mixrun-*, report.md, build logs; build/fw-cs/.

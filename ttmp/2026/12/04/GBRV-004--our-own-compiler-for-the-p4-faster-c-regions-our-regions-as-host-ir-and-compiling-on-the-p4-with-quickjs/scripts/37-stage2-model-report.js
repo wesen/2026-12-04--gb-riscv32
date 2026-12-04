@@ -131,8 +131,9 @@ for (const [ia, ib] of diffs) {
     p("");
     if (A.mix && B.mix) {
         p(`Region code, executed instruction mix (per frame; "store sp entry" = stack stores in the prologue (the entry's ` +
-            `straight-line run), "load sp exit" = stack loads in a straight-line run that ends in ret, "other" = the rest ` +
-            `(spills, saves around calls); "call jalr" = auipc + jalr ra, a far call; "move" = register copy):`);
+            `straight-line run), "load sp exit" = stack loads in a straight-line run that ends in ret, "sp call" = stores in ` +
+            `a run that ends in a call and loads in the run after it (saves/restores around a call), "other" = the rest ` +
+            `(spills in the body); "call jalr" = auipc + jalr ra, a far call; "move" = register copy):`);
         p("");
         p(`| kind | ${ia} | ${ib} | Δ |`);
         p("|---|---|---|---|");

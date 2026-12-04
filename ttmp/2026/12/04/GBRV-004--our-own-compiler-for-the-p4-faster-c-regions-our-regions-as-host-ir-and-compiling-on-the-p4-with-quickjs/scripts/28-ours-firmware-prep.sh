@@ -13,6 +13,8 @@
 # Environment: OURS_ARGS — extra hir/ours/build.js options for the Stage 1 variant (e.g. --ra '{"callSaves":false}');
 # FW_DIR — the firmware build directory (default build/fw), so that variants do not overwrite each other's ELF;
 # OURSC=0 — no Stage 0 program for GAME (its oursc-fw is emptied: the firmware then has no `oursc` for it);
+# OURSC_ARGS — instead of Stage 0, a second Stage 1 variant in the `oursc` slot (book backend with these options), so
+# that one firmware holds two variants to compare on the board (GBRV-004 Stage 2);
 # OURS_GAMES, HIR_GAMES — with --build: -D GBRV_OURS_GAMES=..., -D GBRV_HIR_GAMES=... (lists separated by ';'), for
 # the CMake cache of FW_DIR (it keeps them for later builds).
 set -euo pipefail
@@ -31,6 +33,9 @@ node recomp/gbrv-recomp.js --rom "$R" --name $g --out build/games/$g/gen --regio
 eval "extra=(${OURS_ARGS:-})"
 node hir/ours/build.js --rom "$R" --name $g --backend book --tag ${g}_ours --defines "$defs" --out build/games/$g/ours-fw "${extra[@]}" 2>&1 | tail -1 | cut -c1-160
 if [ "${OURSC:-1}" = 0 ]; then rm -rf build/games/$g/oursc-fw
+elif [ -n "${OURSC_ARGS:-}" ]; then
+  eval "extrac=(${OURSC_ARGS})"
+  node hir/ours/build.js --rom "$R" --name $g --backend book --tag ${g}_oursc --defines "$defs" --out build/games/$g/oursc-fw "${extrac[@]}" 2>&1 | tail -1 | cut -c1-160
 else node hir/ours/build.js --rom "$R" --name $g --opt none --target rv32 --tag ${g}_oursc --defines "$defs" --out build/games/$g/oursc-fw 2>&1 | tail -1 | cut -c1-160; fi
 rm -f build/games/$g/ours-fw/registry.c build/games/$g/oursc-fw/registry.c # the firmware lists its games itself
 [ $build = 1 ] || exit 0
