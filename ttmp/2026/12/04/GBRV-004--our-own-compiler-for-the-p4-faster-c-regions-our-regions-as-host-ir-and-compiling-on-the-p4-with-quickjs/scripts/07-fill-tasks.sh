@@ -1,0 +1,33 @@
+#!/bin/bash
+# 07-fill-tasks.sh — GBRV-004's task list (design doc §9) into tasks.md through docmgr, in order. Run once.
+set -euo pipefail
+cd "$(dirname "$0")/../../../../../.."
+add() { docmgr task add --ticket GBRV-004 --text "$1" > /dev/null; }
+add "Track A / A0: measure why compiled mode interprets, per cause, all three games (scripts 01-04)"
+add "Track A / A1: GB_RESYNC_ALL / GB_RESYNC_ROMX: a bank switch does not stop bank-0 code (runtime, emitter); gate + scripts 03/04"
+add "Track A / A2: writes that set GB_RESYNC_ALL clamp the horizon; the L-check becomes one load and compare; gate + cachegrind"
+add "Track A / A3: the HRAM OAM DMA routine as one dispatcher step; gate"
+add "Track A / A4: compact regions: one-block regions without switches; zero-heat blocks out of hot regions into a cold section; script 06"
+add "Track A / A5: a leader after the instruction following EI; R lines and secondary entries at hot interrupt returns; gate"
+add "Track A / A6 BOARD: hot regions in internal RAM (linker fragment, heat per byte, <= 96 KB), GBRV-003 model and cache counters"
+add "Track A / A7: cross-region flag liveness: verified not worth doing (script 05)"
+add "Track A / A8 backlog: the hybrid loop with the firmware's miss bits"
+add "Track A / A9 BOARD: bench all three games after A1-A5 (CPU only and pie); board-vs-host hashes; update the guide"
+add "Track B / B0.1: gb_t prefix of fixed-width fields, rpage/wpage, gb_set_page; layout asserts from hir/ours/gbt.js; gate"
+add "Track B / B0.2: host build for 32-bit modules: non-PIE, static ROM buffer, address assert (make host-ours)"
+add "Track B / B0.3: hir/ours/sem.js (lowering fork) and hir/ours/module.js (generator); unit test against emit.js on sample blocks"
+add "Track B / B0.4: hir/ours/print.js (toC + linkage) and tables; whole games: hash lists, lockstep, cachegrind +-5%, text +-10%"
+add "Track B / B0.5 BOARD: engine oursc: 8,000-frame hash list, bench (about 207 us for SML)"
+add "Track B / B1.1: hir/asm.js and hir/rv32 for our module: host-function map, global region symbols, jump tables only"
+add "Track B / B1.2: host check: runtime + Stage 1 code (rv32imf, no RVC) in the book's RV32 interpreter, 300 frames identical"
+add "Track B / B1.3 BOARD: engine ours: hash list, bench, text size"
+add "Track B / B2.1: Stage 2a in C: global register variables, sibling-call chaining, an inline cache for RET; host and BOARD"
+add "Track B / B2.2: if 2a pays: pinned registers, cross-region jtail and inline caches in our backend fork; GBRV-003 model; BOARD"
+add "Track B / B3.1: QuickJS guard (scripts/14-node-vs-qjs.sh) for all three games"
+add "Track B / B3.2: per-region records from the host; compile one region from its record under host QuickJS within a heap and time budget"
+add "Track B / B3.3: bit-set liveness in the allocator; a trimmed bundle"
+add "Track B / B3.4: a machine-code encoder checked byte for byte against GNU as"
+add "Track B / B3.5: firmware with QuickJS linked (build only): size, heap after boot"
+add "Track B / B3.6 BOARD: executable memory test (ret in PSRAM with protection off, a .text slot with an MMU alias, internal RAM)"
+add "Track B / B3.7 BOARD: calibrate, compile a region on the chip, compile while playing, swap it in, hash list identical"
+docmgr task list --ticket GBRV-004

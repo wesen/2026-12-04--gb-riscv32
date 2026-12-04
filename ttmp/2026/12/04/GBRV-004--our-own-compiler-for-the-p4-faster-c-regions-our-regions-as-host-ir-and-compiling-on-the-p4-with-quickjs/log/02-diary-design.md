@@ -259,3 +259,123 @@ compiler — it does not (no byte loads or stores, no indirect calls), but its m
 
 ### Technical details
 - `build/regsize/GAME/sizes.txt`: function name and size, one line each.
+
+## Step 4: The Stage 3 survey came back; its central claims re-checked against ESP-IDF and our sdkconfig
+
+I had delegated the Stage 3 evidence (the ds-js-os precedent, our compile path under a host QuickJS, firmware
+options) to a subagent working in this worktree with its own diary (`log/03-diary-quickjs-feasibility.md`, scripts
+10-14). Its findings: ds-js-os compiles RV32 on the P4 with its own `compiler/typed` and loads the code into a PSRAM
+heap block; our compile path runs under host QuickJS after six shims and prints byte-identical `.S`; one region costs
+0.3-4.6 s on the host QuickJS, about 40-48 times that on the P4; our XIP-from-PSRAM firmware's PMP forbids executing
+heap memory. I checked the claims the design rests on, and corrected one.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Stage 3 of the guide must cover QuickJS portability, per-region compiling, executable
+memory, one firmware for both, and a test plan.
+**Inferred user intent:** A P4 compiler whose feasibility is known, not guessed.
+**Commit (code):** see the commit after Step 5 (the subagent's diary and scripts 10-14 are committed with mine; it
+committed nothing itself, as asked)
+
+### What I did
+- Read the subagent's report and its diary's step list and key numbers (`log/03`, Steps 1-6).
+- Read ESP-IDF 5.4.2 `components/esp_hw_support/port/esp32p4/cpu_region_protect.c:150-244`.
+- `grep` of our `build/fw/sdkconfig` (main tree, read only) and ds-js-os's `firmware/port/esp32p4/sdkconfig` for
+  `XIP_FROM_PSRAM`, `PRE_CONFIGURE_MEMORY_PROTECTION`, `PMP_IDRAM_SPLIT`.
+- Checked the cache and heap APIs I cite: `esp_mm/include/esp_cache.h` (`ESP_CACHE_MSYNC_FLAG_DIR_C2M`,
+  `_INVALIDATE`, `_TYPE_INST`), the ROM's `Cache_WriteBack_Addr`/`Cache_Invalidate_Addr` (`esp_rom/esp32p4/include/
+  esp32p4/rom/cache.h:566, 630`), `heap/port/esp32p4/memory_layout.c:43` (`MALLOC_CAP_EXEC` on L2MEM).
+
+### Why
+- The executable-memory question decides whether Stage 3 can run at all in our firmware; the subagent marked its
+  reading as untested.
+
+### What worked
+- Confirmed: ours has `CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y`, `CONFIG_SPIRAM_XIP_FROM_PSRAM=y`,
+  `CONFIG_SPIRAM_PRE_CONFIGURE_MEMORY_PROTECTION=y`, `CONFIG_ESP_SYSTEM_PMP_IDRAM_SPLIT=y` (sdkconfig lines 1303,
+  1305, 1309, 1365); ds-js-os has XIP off and the other two on. In `cpu_region_protect.c` with these settings: entry 7
+  RX over our PSRAM code, entry 9 R over rodata, entry 10 RW over the PSRAM heap (lines 202-217); with the IDRAM split,
+  entry 4 RX over IRAM text and entry 5 RW over DRAM (183-185). So neither heap executes as configured.
+
+### What didn't work
+- N/A
+
+### What I learned
+- The heap already tags internal RAM `MALLOC_CAP_EXEC`; the PMP split is what forbids execution.
+- **Correction to the survey's option A** (recorded here, not in its diary): it estimated "8.0-8.2 MB against the 8 MB
+  partition", comparing decimal megabytes with an 8 MiB partition. GBRV-002 log/03 Step 8 recorded the firmware with
+  all engines at 7,085,776 bytes, "0x13e130 bytes (16%) free" = 1,302,832 bytes; QuickJS (721,696 B) plus 0.25-0.4 MB
+  of bytecode fits in that, and dropping the book's two engines (about 1.8 MB each, Steps 7-8) frees about 3.6 MB.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- The P4 compile times (1-4 minutes per region) are host QuickJS times multiplied by a factor calibrated on one
+  ds-js-os compile (52 ms host, 2.50 s device); the subagent's own repeats varied ±30% on the shared host.
+
+### What should be done in the future
+- The executable-memory micro-test (a `ret` in each candidate memory) is the first BOARD step of Stage 3.
+
+### Code review instructions
+- `cpu_region_protect.c:174-225` next to the guide's §7.4.2 table.
+
+### Technical details
+- N/A
+
+## Step 5: The guide written, related, uploaded; tasks filled
+
+I wrote the intern guide (`design-doc/01-intern-guide-faster-c-regions-our-regions-as-host-ir-and-a-compiler-on-the-p4.md`,
+1,366 lines): the system today (§2), the book's Host IR and backend (§3), Phase B and its structure costs (§4), the
+measurements of Steps 2-4 (§5), Track A in eight items (§6), Track B in four stages plus the workbench verdict (§7),
+expectations (§8), the task list (§9), risks, references and a glossary. Uploaded to reMarkable; tasks.md, index.md,
+changelog and the doc's related files filled in through docmgr.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Deliver the document, upload it, fill in the tasks, relate files, commit, report.
+**Inferred user intent:** The main agent can start Track A from the guide and the task list.
+**Commit (code):** see the commit that follows this entry
+
+### What I did
+- `docmgr doc add --ticket GBRV-004 --doc-type design-doc --title "Intern guide: faster C regions, our regions as Host
+  IR, and a compiler on the P4"`; wrote it in parts.
+- `scripts/07-fill-tasks.sh` (docmgr task add, 27 tasks + the design-doc task); `docmgr task check` for the design doc,
+  A0 and A7.
+- `scripts/08-relate-files.sh` (docmgr doc relate, 20 files with notes).
+- `remarquee upload bundle ... --name "GBRV-004 Intern Guide Faster C Regions and Our Own Compiler" --remote-dir
+  "/ai/2026/12/04/GBRV-004" --toc-depth 2 --non-interactive`: "OK: uploaded GBRV-004 Intern Guide Faster C Regions and
+  Our Own Compiler.pdf -> /ai/2026/12/04/GBRV-004".
+
+### Why
+- The task list mirrors §9 so the main agent can check items off as it implements them.
+
+### What worked
+- Upload on the first try.
+
+### What didn't work
+- Appending the guide's sections with a shell heredoc was refused by the worktree guard ("this command is too complex
+  to verify that it stays inside the worktree"); I appended with the file-edit tool instead.
+
+### What I learned
+- The design's main decisions: A1 (split `resync` into `ALL` and `ROMX`) first, as the largest measured gain; Stage 0
+  keeps our dispatcher and tables and changes only how region bodies are produced; Stage 2 is tested first in C (GCC
+  global register variables, sibling calls) before any backend work; Stage 3 targets option A (QuickJS in our
+  firmware), with host-only compiling (D) the default until the compiler is 20-50x cheaper.
+
+### What was tricky to build
+- Keeping A1 correct with a cheaper L-check: the argument that direct jumps need not test `GB_RESYNC_ROMX` rests on
+  two properties of today's code (stack writes never resync; bank-0 blocks have no banked known successors), now
+  listed as a risk in §10.
+
+### What warrants a second pair of eyes
+- §6.1-6.2 (A1/A2) and §7.1 D4 (the specializer's folding of banked ROM reads from bank-0 code).
+
+### What should be done in the future
+- Implementation: Track A by the main agent; Track B Stage 0 next. Board steps after GBRV-003.
+
+### Code review instructions
+- Read §5 and §6 against `log/02` Steps 2-3; §7.4 against `log/03`.
+
+### Technical details
+- N/A
