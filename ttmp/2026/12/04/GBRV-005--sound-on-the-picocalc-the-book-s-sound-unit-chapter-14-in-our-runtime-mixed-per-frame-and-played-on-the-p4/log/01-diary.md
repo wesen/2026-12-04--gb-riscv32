@@ -145,3 +145,20 @@ power-cycled the board. The listening test waits for the Stage 3 agent's board l
 
 ### Technical details
 - N/A
+
+## Step 3: The user confirmed by ear that sound works
+
+Short form. After the listening test (Step 2: main's firmware with sound flashed, a 440 Hz tone played, Metroid II
+running with sound on, the board held under the lease `main-listen`), the user reported the result.
+
+### Evidence and commits
+- **User prompt (verbatim):** "sound works. ours default. yes write chip-compiled code to sd-card actually. write up a
+  detailed doc for the smaller leftovers."
+- The driver's counters during the session: `"played_hz":32768.0 "underruns":13 "secs":1233.6`. The 13 underruns all
+  happened at boot; none in 20 minutes of play.
+
+### Noteworthy decisions or failures
+- Recorded here because the vault report (GBRV-004 log/06) cites the confirmation and no ticket held it.
+
+### Remaining requirements and next action
+- The cost of sound: GBRV-008. "ours default" and "chip-compiled code on the SD card": GBRV-007 item 1, GBRV-006.
