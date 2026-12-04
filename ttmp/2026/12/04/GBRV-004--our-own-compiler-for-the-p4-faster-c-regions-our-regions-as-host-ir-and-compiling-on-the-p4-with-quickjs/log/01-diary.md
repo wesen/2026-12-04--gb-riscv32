@@ -215,3 +215,61 @@ instructions per frame fall a further 1.9-2.6%, more than the design doc's estim
 
 ### Technical details
 - N/A
+
+## Step 4: A3 — the OAM DMA routine in HRAM as one step
+
+Every game copies a short routine into HRAM and calls it once per frame to start the OAM DMA and wait for it; the
+dispatcher made four round trips through it, each with an interpreter run. The design doc's sketch matched the routine
+without its first instruction, and the first implementation never fired; the games' routine starts with `LD A,page`.
+Matching that form, the routine runs as one step with the interpreter's accesses at the interpreter's times. All checks
+pass; host instructions per frame fall 0.8-1.6%.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Track A item A3.
+**Inferred user intent:** Faster compiled mode where it is cheap and safe.
+**Commit (code):** see the commit after this entry ("A3: the OAM DMA routine in HRAM as one step")
+
+### What I did
+- `runtime/gb_interp.c gb_interp_run`: before the existing wait-loop shortcut, at a PC in HRAM, match
+  `[LD A,page] / LDH [$46],A / LD A,n / DEC A / JR NZ,-3 / RET`; if it ends by the horizon, write 0xFF46 at
+  `p+8`, pop the return address at `p+16P+20` and `p+16P+24`, set A=0, Z=1, N=1, H=0 (C unchanged), advance
+  `p+16P+32` T-cycles (p = 8 with the `LD A,page` prefix, P = n or 256). Timings from `recomp/sm83.js` and `POP16`
+  in `runtime/gb_cpu.h`. Not taken when the profiler's `on_insn` hook is set.
+- Diagnosis with a temporary counter and a one-time dump of the routine's bytes at its entry (both removed, not
+  committed; the bytes are not reproduced here).
+
+### Why
+- With nothing able to happen before the horizon, the dispatcher's stops after each JR and RET changed nothing.
+
+### What worked
+- Gate: `cpu-test: PASS`; equivalence IDENTICAL; lockstep 0 failures (163,501 / 182,407 / 238,583 blocks); all six
+  reference hash lists identical.
+- Host instructions per frame: SML 43,213 -> 42,542; Metroid II 59,232 -> 58,512; SML2 85,877 -> 85,190.
+  Cumulative against the baseline: -6.8%, -9.5%, -12.0% (various/track-a-a3.txt).
+
+### What didn't work
+- First version (the design doc's pattern, `LDH [$46],A` at the entry PC): all checks passed but host instructions
+  rose slightly (SML 43,213 -> 43,305). A temporary counter showed `A3DBG calls 11897 match 0 fits 0` for SML (entry
+  PCs ffb6, ffbc, ffbf, ...), `calls 11892 match 0` for Metroid II and `calls 11456 match 0` for SML2 (entries ffa0,
+  ffa6, ffa9): the routines begin with `LD A,page` (2 bytes) before the `LDH`.
+
+### What I learned
+- A fast path that never fires passes every correctness gate; count that it fires.
+
+### What was tricky to build
+- The access times (the write is not at the routine's first cycle, the pops are inside RET).
+
+### What warrants a second pair of eyes
+- The step counts the routine's instructions in `interp_insns`/`interp_cycles` as the interpreter did, so
+  `compiled_share` is unchanged by A3 although the time drops.
+
+### What should be done in the future
+- A4 (compact regions) and A5 (block entries after `EI`).
+
+### Code review instructions
+- `runtime/gb_interp.c` (the A3 block at the top of `gb_interp_run`).
+
+### Technical details
+- Interpreter runs entering HRAM per 3000 frames: SML 11,897, Metroid II 11,892, SML2 11,456 (about four per frame
+  before A3: entry, the wait loop, its last pass, RET).
