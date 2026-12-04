@@ -187,9 +187,10 @@ int lcd_draw_gb(const uint8_t *shades, const uint16_t palette[4]) {
   int sent = 0;
   for (int y = 0; y < 144;) {
     if (last_valid && !memcmp(shades + y * 160, last + y * 160, 160)) { y++; continue; }
-    /* a run of changed lines; gaps of up to 3 unchanged lines are sent too (a new window costs more) */
+    /* a run of changed lines; a single unchanged line inside it is sent too: a new window costs about 0.15 ms
+     * (esp32-s3-m5 0099, see GBRV-001 reference/03), one doubled line 0.13 ms at 80 MHz */
     int end = y + 1, gap = 0;
-    for (int k = end; k < 144 && gap <= 3; k++) {
+    for (int k = end; k < 144 && gap <= 1; k++) {
       if (!last_valid || memcmp(shades + k * 160, last + k * 160, 160)) { end = k + 1; gap = 0; }
       else gap++;
     }

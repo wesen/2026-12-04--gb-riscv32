@@ -12,7 +12,7 @@
  *   stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear]
  *   run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY]   reset, then run unpaced with scripted input,
  *                                                    printing "#HASH frame hash" every EVERY frames
- *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | hold | reboot
+ *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | hold | reboot
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -44,8 +44,13 @@ static uint32_t miss_bits_n;
 static QueueHandle_t cmdq;
 
 /* the display hand-off: emu copies a finished frame here when the lcd task is idle */
-static uint8_t disp_fb[PPU_W * PPU_H];
-static volatile int disp_busy, lcd_enabled = 1;
+/* Frame hand-off, a triple buffer: emu writes tb[tb_back] and swaps it with tb_mid; the lcd task swaps tb_mid with
+ * tb_front when a newer frame is there and draws tb_front. The lcd task always draws the newest finished frame, and
+ * neither side waits for the other. ("lcd sync skip" restores the old rule: offer a frame only when the lcd is idle.) */
+static uint8_t tb[3][PPU_W * PPU_H];
+static int tb_back = 0, tb_mid = 1, tb_front = 2;
+static volatile int tb_fresh, disp_busy, lcd_enabled = 1, lcd_skip;
+static portMUX_TYPE tb_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t disp_frames, disp_lines, disp_us, lcd_req_hz;
 static volatile int lcd_full; /* lcd full on: redraw every line of every picture (to measure the panel) */
 static TaskHandle_t lcd_h;
@@ -116,7 +121,7 @@ static int load_game(int i) {
 
 /* ------------------------------------------------------------------ display */
 static void lcd_task(void *arg) {
-  lcd_init(40000000);
+  lcd_init(60000000); /* 80 MHz is faster but once showed ghosting on this board (GBRV-001 reference/03 §ghosting) */
   lcd_fill(0x0000);
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -127,7 +132,12 @@ static void lcd_task(void *arg) {
     }
     if (lcd_full) lcd_invalidate();
     int64_t t0 = esp_timer_get_time();
-    disp_lines += (uint32_t)lcd_draw_gb(disp_fb, palette);
+    taskENTER_CRITICAL(&tb_mux);
+    int fresh = tb_fresh;
+    if (fresh) { int t = tb_front; tb_front = tb_mid; tb_mid = t; tb_fresh = 0; }
+    taskEXIT_CRITICAL(&tb_mux);
+    if (!fresh) { disp_busy = 0; continue; }
+    disp_lines += (uint32_t)lcd_draw_gb(tb[tb_front], palette);
     disp_us += (uint32_t)(esp_timer_get_time() - t0);
     disp_frames++;
     disp_busy = 0;
@@ -135,9 +145,13 @@ static void lcd_task(void *arg) {
 }
 
 static void offer_frame(void) {
-  if (!lcd_enabled || disp_busy) return;
-  if (G.lcd_on) memcpy(disp_fb, G.ppu.fb, sizeof disp_fb);
-  else memset(disp_fb, 0, sizeof disp_fb);
+  if (!lcd_enabled || (lcd_skip && disp_busy)) return;
+  uint8_t *dst = tb[tb_back]; /* only emu touches tb_back */
+  if (G.lcd_on) memcpy(dst, G.ppu.fb, sizeof tb[0]);
+  else memset(dst, 0, sizeof tb[0]);
+  taskENTER_CRITICAL(&tb_mux);
+  int t = tb_back; tb_back = tb_mid; tb_mid = t; tb_fresh = 1;
+  taskEXIT_CRITICAL(&tb_mux);
   disp_busy = 1;
   xTaskNotifyGive(lcd_h);
 }
@@ -235,7 +249,7 @@ static void command(char *line) {
   if (!strcmp(c, "help")) {
     puts("help | games | game N|NAME | reset | mode compiled|interp | keys SPEC|none | press SPEC FRAMES");
     puts("stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear]");
-    puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | hold | reboot");
+    puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | hold | reboot");
     puts("keys: arrows=D-pad X/K/L=A Z/J=B Enter=START Space=SELECT; F1-F3 game, F5 mode, F6 renderer, Esc reset");
   } else if (!strcmp(c, "games")) {
     for (int i = 0; i < gbrv_ngames; i++)
@@ -278,6 +292,8 @@ static void command(char *line) {
     run_script(frames, argc > 2 && strcmp(argv[2], "-") ? argv[2] : "", seed, start, every);
   } else if (!strcmp(c, "turbo") && argc > 1) {
     turbo = !strcmp(argv[1], "on");
+  } else if (!strcmp(c, "lcd") && argc > 2 && !strcmp(argv[1], "sync")) {
+    lcd_skip = !strcmp(argv[2], "skip");
   } else if (!strcmp(c, "lcd") && argc > 2 && !strcmp(argv[1], "full")) {
     lcd_full = !strcmp(argv[2], "on");
   } else if (!strcmp(c, "lcd") && argc > 2 && !strcmp(argv[1], "mhz")) {

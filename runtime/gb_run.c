@@ -48,11 +48,15 @@ static const gb_block_ent *lookup(gb_t *g, uint16_t pc) {
 int gb_run_frame(gb_t *g) {
   uint32_t limit = g->cyc + GB_CYCLES_PER_FRAME;
   g->frame_done = 0;
-  while (!g->frame_done && BEFORE(g->cyc, limit)) {
+  for (;;) {
+    /* Events due now come before the time limit: when the CPU halts until VBlank, the previous frame ended exactly at
+     * VBlank, so this frame's VBlank falls exactly on the limit. Checking the limit first ended the frame one event
+     * early, and the next call returned at once with only the VBlank: two calls per Game Boy frame, half speed. */
     if (!BEFORE(g->cyc, g->next_event)) {
       gb_service_events(g);
       if (g->frame_done) break;
     }
+    if (!BEFORE(g->cyc, limit)) break;
     if (g->stopped) { /* STOP waits for a key; an illegal opcode locks the CPU */
       uint32_t t = BEFORE(g->next_event, limit) ? g->next_event : limit;
       g->cyc = t;
