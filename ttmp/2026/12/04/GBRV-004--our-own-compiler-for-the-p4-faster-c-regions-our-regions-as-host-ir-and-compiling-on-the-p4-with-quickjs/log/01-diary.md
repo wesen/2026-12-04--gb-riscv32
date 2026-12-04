@@ -437,3 +437,54 @@ test is now emitted after the last instruction too.
 
 ### Technical details
 - N/A
+
+## Step 9: The A3 routine out of line — the interpreter had become 5% dearer
+
+The Stage 0 subagent reported that interpreter-only mode cost about 5% more host instructions per frame on track-a
+than on main. Most of it was A3: the inline fast path (with `gb_read8`/`gb_write8` expanded) sat at the top of
+`gb_interp_run`, which the dispatcher calls for every interpreted run. It is now a separate `noinline` function, called
+only for a PC in HRAM.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Follow up the subagent's observation.
+**Inferred user intent:** No regression hidden behind the compiled-mode gains.
+**Commit (code):** see the commit after this entry ("A3 out of line ...")
+
+### What I did
+- `runtime/gb_interp.c`: `dma_routine_step(g, horizon, pc0)`, `__attribute__((noinline))`, returns 1 if it ran.
+- Measured interpreter-only cost (GBRV-002 `scripts/03-instr-count.sh sml 3000 --no-blocks --renderer none`) on
+  track-a before and after, and on main's commit 0252ac3 in a temporary worktree
+  (`/tmp/claude-1000/s/143966256292/scratchpad/base-0252ac3`, removed afterwards).
+
+### Why
+- Compiled mode also enters the interpreter for every run it cannot compile; its entry should stay small.
+
+### What worked
+- SML interpreter only, per frame: main 126,125; track-a with A3 inline 132,204; with A3 out of line 127,444.
+  Compiled: 42,054 -> 42,052 (the base commit: 45,627, matching the baseline).
+- Gate (`scripts/40-track-a-gate.sh a3out`): cpu-test PASS, equivalence IDENTICAL, six reference lists identical;
+  lockstep 0 failures (163,512 / 182,408 / 238,730 blocks). Final host instructions per frame (CPU only): SML 42,052,
+  Metroid II 58,300, SML2 84,839 (various/track-a-final.txt): -7.8%, -9.8%, -12.4% against the baseline.
+
+### What didn't work
+- N/A
+
+### What I learned
+- An inline fast path in a hot entry function costs every caller, even when it never fires for them.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- About 1% of interpreter-only cost remains above main (127,444 vs 126,125), plausibly the HRAM test at every entry
+  and code layout; not investigated further, as interpreter-only mode is not the shipping path.
+
+### What should be done in the future
+- Board measurements (A9), then A4 part 2 and A6.
+
+### Code review instructions
+- `runtime/gb_interp.c` (`dma_routine_step`).
+
+### Technical details
+- N/A
