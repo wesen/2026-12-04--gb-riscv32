@@ -849,3 +849,443 @@ run.
   build/hir/ref/sml-compiled.txt 8000`; `tools/gbrv.py bench` keeps the engine set on the console. If that firmware
   is built with GBRV_DEFS (GBRV-003 uses GB_HRAM_ALIGN=4), run 28 with the same GBRV_DEFS: `layout_check.c` fails the
   build otherwise.
+
+## Step 13: Stage 2 begins — merge, two subagents, the guide's skeleton, a first allocator experiment
+
+The main agent merged Stages 0-1 into main (220b0dc) and assigned Stage 2: a new intern guide (numbered 02) with
+predictions from GBRV-003's cycle model, then implementation, aiming to beat gcc's 188.3 µs on SML with `ours`,
+with Metroid II and SML2 on `ours` on the board too. I merged main, ran one allocator experiment, and delegated two
+measurements to subagents: the model's baseline, and a census of region-to-region transitions. Meanwhile I wrote the
+guide's skeleton, with prediction slots.
+
+### Prompt Context
+**User prompt (verbatim):** "Do the other stages, use subagents when appropriate. diary, docmgr, design doc, as
+usual." (relayed by the main agent with the assignment: "Design doc first. A new intern guide for Stage 2 in
+GBRV-004 [...] for each technique, a prediction from GBRV-003's model before you build it, and the acceptance tests.
+Upload the guide to reMarkable at /ai/2026/12/04/GBRV-004, then implement. [...] The goal is to beat gcc's 188.3 µs on
+SML, or to show with evidence why not. Bring Metroid II and SML2 to `ours` on the board too, within the 8 MB
+partition [...] Before any serial or flash use: `tools/board-lock.sh acquire stage2` [...] scripts 30-39")
+**Assistant interpretation:** Measure first (model, census), write the guide with predictions, upload, then build
+and measure the techniques in order of predicted gain.
+**Inferred user intent:** A self-hosted compiler path that is not slower than gcc, decided by evidence.
+**Commit (code):** pending
+
+### What I did
+- `git merge main` (1b10167): Track A, Stages 0-1, HRAM aligned by default, the book's v4 workspace, GBRV-005 docs.
+- Rebuilt the firmware (`28-ours-firmware-prep.sh sml --build`): 42% free; SML region text gcc 353,678, oursc
+  388,458, ours 486,336 bytes.
+- `hir/ours/asm.js`/`build.js`: `--ra JSON` passes options to the book's allocator. Script 28: `OURS_ARGS`, `FW_DIR`.
+- Subagent 1 (cost model): add engines ours/oursc to `costmodel/gbrun.js`, the baseline (SML gcc/oursc/ours) and the
+  `callSaves:false` variant; scripts 35-37, its own diary. Subagent 2 (census): instrumented host dispatcher, region
+  transitions per frame (chainable, static/inside/dynamic targets, one-entry cache hit rate); scripts 38-39.
+- `docmgr doc add` gave `design-doc/02-stage-2-intern-guide-...md` (the number 02 as required); skeleton written.
+
+### Why
+- The guide's predictions need the model's attribution; the chaining design needs the transition census.
+
+### What worked
+- `--ra '{"callSaves":false}'`, SML in the interpreter, 8,000 frames identical: text (whole program, rv32im)
+  775,552 -> 609,084 bytes; regions 16,837 -> 17,360 instructions/frame (+3.1%; lw 1,772 -> 2,316, sw 1,070 -> 1,451).
+
+### What didn't work
+- N/A
+
+### What I learned
+- The book's allocator has no pinning; its options are holes, coalesce, callSaves, remat, frequencies, shrinkWrap,
+  floor, share, calleeSteal.
+- The coordinator's board firmware dropped the book images (`GBRV_HIR_GAMES=none`) to fit SML's ours and oursc.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- N/A
+
+### What should be done in the future
+- Fill the guide's predictions from the subagents' results.
+
+### Code review instructions
+- N/A
+
+### Technical details
+- Script numbers: 30-34 mine, 35-37 the model subagent, 38-39 the census subagent.
+
+## Step 14: Chaining between regions (T2, T3) — dispatcher instructions on SML 4,530 -> 870 per frame
+
+The transition census (subagent, `log/04`, `various/stage2-transitions.md`) came back: 57-94 region calls per frame,
+90-97.5% of returns followed at once by the next region call, 72-83% of those to a successor known at generation
+time, and a one-entry cache per exit site hits 91-99% of the rest. I built chaining behind `--chain`: a known
+successor in another region is entered by a tail call after the same horizon test as a jump inside a region; a PC
+known only at run time goes, through a tail call, to a small C helper that reads the dispatcher's own lookup cache.
+SML in the RV32 interpreter: identical on 8,000 frames, dispatcher 4,530 -> 870 instructions per frame, regions plus
+dispatcher plus helpers 21,367 -> 17,855 (gcc's C path: 20,335).
+
+### Prompt Context
+**User prompt (verbatim):** see Step 13
+**Assistant interpretation:** Build the Stage 2 technique with the largest predicted share first and gate it.
+**Inferred user intent:** Beat gcc on the board with our own backend.
+**Commit (code):** pending
+
+### What I did
+- `--cold` (asm.js): cold blocks (slow paths, exits) printed after the hot ones. `scripts/30-mir-block-ends.js`
+  showed every allocated block ends in an explicit `j`/`jr`/`jalr` (6,816 blocks), so the order is free. SML:
+  identical, regions 16,837 -> 16,802 instructions per frame, text unchanged. Kept as an option, effect small.
+- `hir/ours/module.js` `chainExits`: one exit block per chained region, `exit(fn, x)`: the stores of `out`, then
+  `%r = calli fn(g, x); ret %r`. `out` itself becomes `exit(gbrv_<tag>_chain_ret, npc)`. Known successors in other
+  regions (`exitTo`): horizon test with the target block's maxcyc, `g->resync = 0`, `exit(<region>, entry)`. A
+  region's `again` switch default: `exit(_chain_look, npc)`; a one-block region's other exits (not HALT/STOP/EI):
+  `exit(_chain_dyn, npc)` (the dispatcher's checks are in the helper).
+- `hir/ours/chain.js`: the helpers as C, one copy per program (`ours_chain.c` in the output directory; the firmware's
+  `ours*.c` glob and script 26 compile it). `_look` reads `g->lcache` as `lookup()` does and tail-calls `e->fn`.
+- `hir/ours/asm.js` `tailCalls()`: after allocation, a block `... pcopy; callr rX; [lw ra|s*, k(sp)]*; [addi sp];
+  jalr zero, 0(ra)` becomes `... mv t1, rX; [restores]; jr t1` (`tail sym` for a direct call); anything else
+  between the call and the return throws.
+- `hir/ours/print.js`: the stand-ins `tail_<sym>` removed and renamed for the C printer, so the host's Stage 0 build
+  of the same module runs the lockstep check (gcc makes the calls sibling calls).
+- `hir/ours/gbt.js`: lcache, rom0_bank and the lookup constants (first used by an inline version of the lookup,
+  replaced by the helper; kept, checked by layout_check.c).
+- Scripts: 15 `--chain` (suffix -chain), 26 compiles `ours*.c`, 27 a `chain` part, 28 `OURSC=0`, `OURS_GAMES`,
+  `HIR_GAMES`, 31 the gate (host 15+16, interpreter 26+27, game by game).
+
+### Why
+- Every chained transition skips the dispatcher's loop (about 90 RV32 instructions per round trip by the
+  interpreter's per-part counts: 2,543 instructions for 28 fewer returns per frame with static chaining alone).
+
+### What worked
+- SML, interpreter, 8,000 frames identical in all three versions:
+
+  | SML, RV32 instructions per frame | regions | dispatcher | helpers | total | text |
+  |---|---:|---:|---:|---:|---:|
+  | Stage 1 (`--cold`) | 16,802 | 4,530 | — | 377,723 | 776,012 |
+  | static chaining | 16,407 | 1,987 | — | 374,785 | 817,820 |
+  | + run-time lookup inline in each region | 17,012 | 870 | — | 374,273 | 864,808 |
+  | + run-time lookup in C helpers (kept) | 16,469 | 870 | 516 | 374,246 | 806,592 |
+  | gcc C path | 15,805 | 4,530 | — | 376,727 | 569,516 |
+
+- Host, Stage 0 with `--chain`: SML compiled and interpreted lists identical, lockstep 21,865 region calls, 0 fail
+  (about 5.5 dispatcher-level calls per frame left).
+
+### What didn't work
+- `node .../build.js ... --chain`: `SyntaxError: Identifier 'chain' has already been declared` (the `again` helper
+  in regionFunction had the same name); renamed `check`.
+- `Error: hir/ours/asm: no runtime function for host function tail_gbrv_sml_ours_r24`: the tail_ test came after the
+  HOST lookup in fsym; reordered.
+- print.js: `expected exactly one declaration of tail_gbrv_sml_ours_r100`: renaming `tail_gbrv_sml_ours_r10` by
+  split/join had also renamed the prefix of `..._r100`; now a word-boundary regex.
+- The worktree guard refuses heredocs into `node -e`/files with `${...}`; multi-line edits went through Python
+  scripts in the scratchpad.
+
+### What I learned
+- Only 46 region returns per frame on SML in the interpreter's run (ret count), 6 after chaining: the dispatcher
+  round trip is expensive (about 90 instructions) but rare.
+- The inline lookup made every region about 25 instructions longer for about 15 dynamic transitions per frame; the
+  shared C helper costs the same per transition and nothing per region.
+
+### What was tricky to build
+- The tail call: the book's IR and allocator have none. The allocator's own shape after a call that is returned
+  at once is regular enough to rewrite after allocation; the check refuses anything it does not recognise.
+- One exit block per region: storing at each exit separately doubled the store sequences.
+
+### What warrants a second pair of eyes
+- The equivalence argument: a chained static exit skips the dispatcher's checks for the same reason a jump inside a
+  region does (recomp/regions.js CHAIN kinds; an event cannot be due since cyc + maxcyc <= horizon <= next_event).
+- `_chain_look` reads `g->lcache` without filling it; a hit is lookup()'s own answer.
+
+### What should be done in the future
+- The model's prediction for chaining, then the board.
+
+### Code review instructions
+- `hir/ours/module.js` chainExits; `hir/ours/asm.js` tailCalls; `hir/ours/chain.js`.
+- `bash scripts/31-stage2-gate.sh sml -- --chain`.
+
+### Technical details
+- The chained exits per region: one `exit` block; per known external successor a 4-instruction horizon test.
+
+## Step 15: Chaining passes the gate on all three games; a threading bug; T4a (no callee-saved saves in regions)
+
+The gate (`scripts/31-stage2-gate.sh`, host Stage 0 with lockstep plus the RV32 interpreter) passes with `--chain` on
+SML, Metroid II and SML2, after a fix in the edge-threading clean-up that chaining exposed. Then T4a: a region keeps
+no callee-saved register for its caller; one entry routine per dispatcher call saves them. It passes the
+interpreter's calling-convention checks on SML (8,000 frames identical) and saves 437 instructions per frame there.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 13
+**Assistant interpretation:** Gate every technique on all three games; add what the census and the model point to.
+**Inferred user intent:** see Step 13
+**Commit (code):** pending
+
+### What I did
+- `scripts/31-stage2-gate.sh "metroid2 sml2" -- --chain`: SML2 passed; Metroid II failed in hir/ours/build.js:
+  `Error: Host IR: 22 error(s)  gbrv_metroid2_ours_r15/join126: br uses %3182 before its definition`.
+  Bisected with `--post fold,bits,sink` (passes) and `--post thread` (fails); a debug script
+  (scratchpad `stage2-thread-debug.js`, with an `onThread` hook added to `threadEdges`) found the first bad step:
+  `P else125 J join126 T C106`. After that edge went to C106, join126 had no predecessor left; an unreachable block
+  that uses values of other blocks fails IR.verify (no dominator), and with chaining the joins pass the registers on.
+  Fix: `threadEdges` removes unreachable blocks after each round (the book's cfg pass did it later before).
+- Gate again, `"metroid2 sml" -- --chain`: PASS (and SML2 from the first run).
+- T4a (`--enter`, with `--chain`, book backend): `hir/ours/asm.js stripSaves` deletes the allocator's prologue
+  stores and epilogue loads of s0-s11 (exactly the pairs `mf.saved` lists at 4*k(sp)); each region becomes a 12-byte
+  wrapper (`auipc t1, 0`; far jump to `gbrv_<tag>_enter`) and a body `gbrv_<tag>_r<i>_body`, where chained exits
+  jump. `hir/ours/chain.js chainS`: the entry routine (saves ra and s0-s11 once, jumps to t1 + 12), `_chain_ret`
+  (restores them and returns), `_chain_look`/`_chain_dyn` in assembler that end in `_chain_ret` on a miss, so the
+  only return through ra is the entry routine's own.
+- `--farcall`: slow-path calls as `auipc t1; jalr ra, lo(t1)` (the model subagent found ours' regions lie more than
+  1 MiB from gb_read_slow, so `call` stays `auipc ra; jalr ra, N(ra)`, which the P4 treats as a return plus a call).
+
+### Why
+- After chaining, the remaining cost per transition is the frame: about 8-9 saves and as many restores of s-registers
+  per region entered (`savesStripped`: 406 instructions in the first 24 regions of SML), entry loads and exit stores.
+
+### What worked
+- `26-ours-rv32-elf.sh sml ours --chain --enter --farcall`, `27 ... 8000 mix`: `8000 frames identical to the
+  reference; 373809/frame` with the interpreter's call/return checks on (s0-s11, sp, ra at every call and return).
+  Regions 16,469 -> 15,729; the assembler helpers (no symbol sizes yet: "instructions outside function symbols")
+  818 against the C helpers' 515; net -437 per frame. Text 806,592 -> 798,920.
+
+### What didn't work
+- The threading failure above (now fixed).
+
+### What I learned
+- The book's interpreter checks every call/return pair, so a custom convention inside compiled code must still look
+  like one call and one return to the C side. Jumps (no link) are free of checks; that shaped the entry routine.
+
+### What was tricky to build
+- Making the end of a chain return through the entry routine only: the C helpers' `return npc` would have returned
+  through ra to the dispatcher with the s-registers clobbered, hence the helpers in assembler.
+
+### What warrants a second pair of eyes
+- `stripSaves` relies on the save area holding only the prologue's saves (offsets 0..4*saved.length); spill slots
+  are above it (regalloc.js slotOff).
+
+### What should be done in the future
+- The model on firmware ELFs for `--chain` and `--chain --enter --farcall`, then the board.
+
+### Code review instructions
+- `hir/ours/asm.js` stripSaves and the wrapper; `hir/ours/chain.js` chainS; `hir/ours/bits.js` threadEdges' last
+  loop.
+
+### Technical details
+- Wrapper: `.option push; norvc; norelax; auipc t1, 0; 1: auipc t2, %pcrel_hi(enter); jalr zero, %pcrel_lo(1b)(t2)`
+  — 12 bytes whatever the file's RVC setting, so `_chain_look` finds the body at `e->fn + 12`.
+
+## Step 16: Predictions from the model (before the board); sound merged; shrinkWrap:false under T4a
+
+The model (GBRV-003, p4-v1) on the firmware ELFs: SML ours 191.8 µs per frame (Stage 1) -> 175.3 with chaining
+-> 173.9 with chaining, T4a and far calls through t1, against gcc's 185.2. Written into the guide (§3.5, §4.1-4.5)
+before any board run. The far calls cost more than they save in the model and are dropped. The model subagent's
+report put half of Stage 1's gap on saves around slow calls (1,138 instructions per frame); with T4a the
+callee-saved registers are free for a region, and the allocator's `shrinkWrap: false` then moves the values that
+cross slow calls into them: SML's regions 15,729 -> 15,251 instructions per frame, now under gcc's 15,805.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 13
+**Assistant interpretation:** Predict before measuring; then measure.
+**Inferred user intent:** see Step 13
+**Commit (code):** 8ca7dd0 — "GBRV-004 Stage 2: region chaining (T2/T3), entry routine (T4a), far calls through t1"
+
+### What I did
+- Firmware builds with `scripts/28` (`OURS_ARGS`, `FW_DIR`): build/fw-chain (`--chain`), build/fw-enter
+  (`--chain --enter --farcall`); both 42% free. Model runs (`scripts/36`, labels chain, enter) and reports (`37`).
+- Committed 8ca7dd0, then merged main (6fcf07c: GBRV-005 sound; `gb_apu snd` is now gb_t's last field; scripts 15
+  and 26 already list runtime/gb_apu.c on main). Everything generated after the merge is regenerated by the scripts.
+- Script 28: `OURSC_ARGS` puts a second Stage 1 variant into the `oursc` slot, so one firmware holds two variants
+  for the board. build/fw-ab: ours `--chain --enter`, oursc the same plus `callSaves:false`; model running.
+- Interpreter (post-merge, sound on): `--chain --enter --ra '{"callSaves":false}'` regions 16,087 (text 634,688);
+  `--chain --enter --ra '{"shrinkWrap":false}'` regions 15,251 (lw 1,298, sw 461; text 683,936), 8,000 frames
+  identical, interpreter checks on.
+- build/fw-s2 (building): ours `--chain --enter --ra '{"shrinkWrap":false}'`, oursc `--chain` — the board firmware.
+- Gate of that variant on Metroid II and SML2 started (`scripts/31 ... -- --chain --enter --ra ...`).
+
+### Why
+- `regalloc.js`: a value whose calls are "rare" (cheaper to save around them than to save a callee-saved register
+  at every entry) is put in a caller-saved register first. Under T4a a callee-saved register costs nothing at entry,
+  so that reasoning no longer holds; `shrinkWrap: false` turns it off (and the shrink-wrapped call frame, which
+  needs a function without callee-saved registers anyway). `callSaves: false` goes further (no caller-saved register
+  across a call at all) and spills.
+
+### What worked
+- Model, SML (µs/frame, instructions/frame): Stage 1 191.8 / 47,095; `--chain` 175.3 / 42,574 (dispatcher 21.2 ->
+  4.5 µs, dispatcher-level region calls 56.7 -> 5.7 per frame); `--chain --enter --farcall` 173.9 / 42,041. All
+  3,000 guest clocks equal to the host's.
+
+### What didn't work
+- `OURS_ARGS='... --ra {"callSaves":false}'`: script 28's `eval` strips the inner double quotes and build.js's
+  JSON.parse fails (only "Node.js v24.18.0" reached the log through `tail -1`); the arguments need
+  `"--ra '{\"callSaves\":false}'"` (the model subagent noted the same).
+- `--farcall`: +83 `jalr` events per frame (+0.8 µs) against -24 `ret.miss` (-0.3 µs) in the model. Dropped.
+- The worktree guard refused this diary entry as a heredoc (quotes inside); written through a scratch file.
+
+### What I learned
+- Sound (GBRV-005) adds about 19,000 RV32 instructions per frame to "other" and 370 to the slow paths in the
+  interpreter's run; the region and dispatcher counts are unaffected, so those stay comparable across the merge.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- The model's treatment of `jalr ra, lo(t1)` (an unpredicted indirect jump) versus `jalr ra, N(ra)` (a return then a
+  call) decides `--farcall`; neither was measured on the chip by GBRV-003 (its subagent's caveat).
+
+### What should be done in the future
+- Board: fw-s2 (gcc, ours = final variant, oursc = chaining alone), hash lists and benches.
+
+### Code review instructions
+- `build/costmodel-stage2/model-{chain,enter}-sml-ours.txt`; `scripts/37-stage2-model-report.js chain:ours
+  enter:ours --diff chain:ours/enter:ours`.
+
+### Technical details
+- Interpreter, SML, region instructions per frame: Stage 1 16,837; `--chain` 16,469; `--chain --enter --farcall`
+  15,729; `+ callSaves:false` 16,087; `--chain --enter --ra shrinkWrap:false` 15,251; gcc 15,805.
+
+## Step 17: The final variant passes the gate on all three games; predictions for the board firmware; guide uploaded
+
+The Stage 2 options `--chain --enter --ra '{"shrinkWrap":false}'` pass the gate on SML, Metroid II and SML2, with
+cpu-test and the opcode differential test. The model on the board firmware (sound included) predicts SML at 241.5 µs
+per frame for ours against 256.1 for gcc. The guide, with every prediction, went to the reMarkable before any board
+run.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 13
+**Assistant interpretation:** Gate, predict, upload, then the board.
+**Inferred user intent:** see Step 13
+**Commit (code):** bc3e17c — "GBRV-004 Stage 2: model predictions, shrinkWrap:false under T4a, three-game firmware script"
+
+### What I did
+- `scripts/31-stage2-gate.sh "metroid2 sml2" -- --chain --enter --ra '{"shrinkWrap":false}'`: PASS (SML's run in
+  Step 16). `make cpu-test`: PASS. `scripts/20-ours-optest.sh`: `optest: 1151 variants x 200 states: 0 variants
+  differ`.
+- build/fw-s2 (SML: gcc; ours = final; oursc slot = `--chain` alone): 40% free. Model (`scripts/36 s2`).
+- `scripts/33-fw-three-games.sh` -> build/fw-3g: ours for all three games, oursc (chaining alone) for SML, no Stage
+  0 for Metroid II and SML2, no book image: 0x6cc2b0 bytes, 15% free.
+- `scripts/34-model-game.sh` (36 for any game): Metroid II and SML2, gcc and ours, on fw-3g (running).
+- Guide predictions (§4.4) written; `remarquee upload bundle ... --name "GBRV-004 Stage 2 intern guide"
+  --remote-dir /ai/2026/12/04/GBRV-004`: `OK: uploaded GBRV-004 Stage 2 intern guide.pdf -> /ai/2026/12/04/GBRV-004`.
+- Board lease: `tools/board-lock.sh acquire stage2 8` -> `held by stage3 ... not acquired`; waiting again.
+
+### Why
+- Predictions first, then the board, as the assignment asks.
+
+### What worked
+- Interpreter, region RV32 instructions per frame, final variant against gcc: SML 15,251 / 15,805; Metroid II 17,943
+  / 18,255; SML2 27,706 / 29,151; plus the helpers (803-855) and the dispatcher (339-879) against gcc's dispatcher
+  (about 4,500 on SML).
+- Model, fw-s2, SML, 3,000 frames, guest clocks equal: gcc 256.1 µs (67,421 instructions), oursc slot (chaining
+  alone) 247.8, ours (final) 241.5 (63,016; region code 94.6 µs, dispatcher 4.6, entry routine and helpers 3.8).
+
+### What didn't work
+- The A/B firmware (ours `--chain --enter`, oursc `+ callSaves:false`) was built but its model run was stopped after
+  `shrinkWrap:false` replaced both; fw-ab is not used.
+
+### What I learned
+- After the merge, sound synthesis is about 69.6 µs of the model's SML frame ("other"): every engine pays it, so the
+  board's absolute numbers are no longer comparable with Step 10's 188.3; gcc is measured again in the same firmware.
+- In the three-game firmware gcc's SML regions are 364,742 bytes against 353,678 in the SML-only one: with more text
+  between them and the slow paths, the linker can relax fewer calls to `jal`.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- N/A
+
+### What should be done in the future
+- Board session: fw-s2, then fw-3g.
+
+### Code review instructions
+- `build/costmodel-stage2/model-s2-sml-{gcc,ours,oursc}.txt`.
+
+### Technical details
+- N/A
+
+## Step 18: On the chip — ours beats gcc on all three games (4.6-7.7%), every hash list equal
+
+One board session (lease stage2, 14:06-14:17). On the SML-only firmware with sound off, SML runs at 187.9 µs per
+frame on ours against 202.6 on gcc in the same firmware (and under the pre-sound 188.3 of the assignment). On the
+three-game firmware ours is 4.6-7.7% faster than gcc on SML, Metroid II and SML2, sound on or off. All 8,000-frame
+hash lists equal the host's. The model's predicted differences held within 1.2 µs on SML and Metroid II.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 13
+**Assistant interpretation:** Measure on the board under the lease, after the predictions.
+**Inferred user intent:** see Step 13
+**Commit (code):** pending (results)
+
+### What I did
+- `tools/board-lock.sh acquire stage2 30` -> `acquired by stage2` (14:06; stage3 and main-listen held it before).
+- `python3 -I tools/gbrv.py flash build/fw-s2/gbrv-p4.bin` (`Hash of data verified`); `cmd games`: SML ours=yes
+  oursc=yes.
+- `scripts/32-board-bench.py sml ours,oursc 3000 2 --hashes 8000`, then `sml gcc ...` (various/stage2-board-bench.txt).
+- Flashed build/fw-3g; `32 ... metroid2,sml2 ours,gcc 3000 2 --hashes 8000`, `32 ... sml ours,oursc,gcc ...`
+  (various/stage2-board-bench-3g.txt); `cmd "sound off"`, `32 ... sml,metroid2,sml2 gcc,ours 3000 2`, `cmd "sound
+  on"` (stage2-board-bench-3g-soundoff.txt).
+- Flashed fw-s2 again; sound off; `32 ... sml gcc,ours,oursc 3000 2` (stage2-board-bench-s2-soundoff.txt); sound on.
+- `tools/board-lock.sh release stage2` -> `released by stage2`.
+- Results section §9 in the guide.
+
+### Why
+- One firmware per question: fw-s2 has SML's three variants with SML's code near the slow paths; fw-3g is the
+  three-game firmware the assignment asks for.
+
+### What worked
+- Hash lists, 8,000 frames, "0 differ": SML gcc, ours, oursc (both firmwares); Metroid II gcc, ours; SML2 gcc, ours.
+- µs per frame (gcc / ours / chaining alone):
+
+  | | sound on | sound off |
+  |---|---|---|
+  | fw-s2 SML | 280.2 / 265.1 / 273.1 | 202.6 / 187.9 / 195.8 |
+  | fw-3g SML | 281.4 / 266.6 / 278.2 | 203.6 / 189.3 / — |
+  | fw-3g Metroid II | 286.1 / 268.1 | 227.8 / 210.2 |
+  | fw-3g SML2 | 390.0 / 371.9 | 270.6 / 252.1 |
+
+- Model differences against the board: SML chaining -8.3 / -7.1, SML Stage 2 -14.6 / -15.1, Metroid II -17.9 /
+  -18.0, SML2 -23.1 / -18.1 µs.
+
+### What didn't work
+- The first run of script 32 printed the hash-list script's last line (the run summary), not its verdict; fixed to
+  print the "... differ" line and the exit status, and run again.
+
+### What I learned
+- gcc on SML is 202.6 µs with sound off in today's firmware against 188.3 in Step 10's: the sound unit runs (muted)
+  in every engine. The comparison that counts is within one firmware.
+- The model is 8-9% under the board now that sound is in the frame (it was -1.7%), but its differences between
+  engines held.
+- Chaining alone gains less in the three-game firmware (278.2 against gcc's 281.4) than in the SML-only one (273.1
+  against 280.2): its text is larger (513,230 bytes) and lies farther away.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- SML2: the model said -23.1 µs and the board -18.1; that run used heap addresses from GBRV-003's V0 firmware.
+
+### What should be done in the future
+- T4b, near calls to the slow paths, direct entries instead of the entry jump table (guide §9.5).
+
+### Code review instructions
+- `various/stage2-board-bench*.txt`; guide §9.
+
+### Technical details
+- The bench's `hash=ba80e5c5` is the same for every game with renderer none (no picture is drawn); the hash lists
+  are run with the renderer the firmware had.
+
+## Step 19: Results uploaded; the default Stage 1 options re-gated after the threading fix
+
+The guide with its results section went to the reMarkable under a new name, and the default options (Stage 1, no
+chaining) pass the gate again after Step 15's change to the edge threading, on the merged main with sound.
+
+### Evidence and commits
+- `remarquee upload bundle .../design-doc/02-...md --name "GBRV-004 Stage 2 intern guide with results"
+  --remote-dir /ai/2026/12/04/GBRV-004`: `OK: uploaded GBRV-004 Stage 2 intern guide with results.pdf ->
+  /ai/2026/12/04/GBRV-004`.
+- `scripts/31-stage2-gate.sh "sml metroid2 sml2"` (default options): host Stage 0 lists identical and lockstep 0
+  failures (163,512 / 182,408 / 238,730 region calls), interpreter 8,000 frames identical; `gate: PASS`.
+- docmgr: tasks 2aan (B2.1, rewritten to what was built) and l2et (B2.3, three games in 8 MB) checked; sxif (B2.2)
+  now lists what is left (T4b, near calls, direct entries); changelog entry; files related to the guide.
+- Commits: 8ca7dd0, bc3e17c, f279ece; this step's in the next one.
+
+### Noteworthy decisions or failures
+- hir/ours/build.js's defaults stay Stage 1's (no chaining); Stage 2 is `--chain --enter --ra
+  '{"shrinkWrap":false}'`, so the Stage 3 agent working in parallel sees no change in its defaults.
+
+### Remaining requirements and next action
+- Report to the main agent.

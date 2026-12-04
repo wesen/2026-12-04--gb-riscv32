@@ -23,3 +23,13 @@
   C path, after four Host IR clean-ups (threading, add folding, known bits, sinking) and split offsets; the masks were a
   small part. Text is +36% to +41% (saves around cold calls). Firmware engines `ours`/`oursc` for SML: built, not
   flashed (B0.5, B1.3 open).
+
+## 2026-12-04
+
+Stage 2: chaining (T2/T3), entry routine (T4a), shrinkWrap:false; ours beats gcc on the board by 4.6-7.7% on SML, Metroid II and SML2 (hash lists equal); three-game firmware 7.1 MB; guide design-doc/02 with predictions and results
+
+### Related Files
+
+- hir/ours/asm.js — tailCalls, stripSaves
+- hir/ours/chain.js — helpers and entry routine
+- hir/ours/module.js — chainExits

@@ -10,12 +10,14 @@
 #      compare like with like
 # Flags as the Makefile's host builds (-O2); the generated C with -w (toC's labels and temporaries warn).
 # --opt: the book's pass list (hir/ours/build.js); other than O2, the files and the binary get a suffix (-O1, -none).
+# --chain: regions chained by tail calls (GBRV-004 Stage 2, hir/ours/build.js --chain); suffix -chain.
 set -euo pipefail
 cd "$(dirname "$0")/../../../../../.."
 g=$1; shift || true
-gen=1 genc=1 opt=O2
-while [ $# -gt 0 ]; do case $1 in --no-gen) gen=0 genc=0;; --keep-c) genc=0;; --opt) opt=$2; shift;; esac; shift; done
+gen=1 genc=1 opt=O2 chain=()
+while [ $# -gt 0 ]; do case $1 in --no-gen) gen=0 genc=0;; --keep-c) genc=0;; --opt) opt=$2; shift;; --chain) chain=(--chain);; esac; shift; done
 sfx=""; [ $opt != O2 ] && sfx=-$opt
+[ ${#chain[@]} -gt 0 ] && sfx=$sfx-chain
 case $g in
   sml) R="roms/Super Mario Land (World) (Rev 1).gb";;
   metroid2) R="roms/Metroid II - Return of Samus (World).gb";;
@@ -27,7 +29,7 @@ RT="runtime/gb_core.c runtime/gb_ppu.c runtime/gb_interp.c runtime/gb_run.c runt
 o=build/ours-obj/$g$sfx; mkdir -p "$o" build/host
 profs=(); for f in build/games/$g/prof/*.txt; do profs+=(--profile "$f"); done
 [ $genc = 1 ] && node recomp/gbrv-recomp.js --rom "$R" --name $g --out build/games/$g/gen --region-cap 32 "${profs[@]}" > /dev/null
-[ $gen = 1 ] && node hir/ours/build.js --rom "$R" --name "$g" --opt $opt --out build/games/$g/ours$sfx
+[ $gen = 1 ] && node hir/ours/build.js --rom "$R" --name "$g" --opt $opt --out build/games/$g/ours$sfx "${chain[@]}"
 for f in $RT; do cc $CF -Wall -Wextra -Wno-unused-parameter -c "$f" -o "$o/rt-$(basename "$f" .c).o"; done
 cc $CF -Wall -Wextra -Wno-unused-parameter -Dmalloc=gbrv_lo_malloc -Dcalloc=gbrv_lo_calloc -Dfree=gbrv_lo_free \
    -c host/main.c -o "$o/main.o"

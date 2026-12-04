@@ -31,7 +31,7 @@ case $v in
     src=build/games/$g/ours-book-norvc
     node hir/ours/build.js --rom "$R" --name $g --backend book --norvc --out $src "$@" 2>&1 | tail -1 | cut -c1-200
     ls $src/ours*.S | xargs -P 4 -I{} sh -c "$TC/riscv32-esp-elf-gcc $ARCH -c {} -o $o/obj/s-\$(basename {} .S).o"
-    ls $src/bank*.c $src/program.c $src/registry.c $src/layout_check.c | xargs -P 4 -I{} sh -c "$CC -c {} -o $o/obj/t-\$(basename {} .c).o";;
+    ls $src/bank*.c $src/program.c $src/registry.c $src/layout_check.c $(ls $src/ours*.c 2>/dev/null) | xargs -P 4 -I{} sh -c "$CC -c {} -o $o/obj/t-\$(basename {} .c).o";;
   c)
     printf '#include "gb.h"\nextern const gb_program gbrv_program_%s;\nconst gb_program *const gbrv_programs[] = {&gbrv_program_%s, 0};\n' $g $g > "$o/registry.c"
     ls build/games/$g/gen/*.c "$o/registry.c" | xargs -P 4 -I{} sh -c "$CC -c {} -o $o/obj/c-\$(basename {} .c).o";;

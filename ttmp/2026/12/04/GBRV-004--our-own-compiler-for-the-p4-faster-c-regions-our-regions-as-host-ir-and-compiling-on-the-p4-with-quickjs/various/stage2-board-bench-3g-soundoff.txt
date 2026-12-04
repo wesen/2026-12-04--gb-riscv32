@@ -1,0 +1,18 @@
+gcc    sml       run 1:    203.6 us/frame  compiled_share=0.954 hash=ba80e5c5
+gcc    sml       run 2:    203.6 us/frame  compiled_share=0.954 hash=ba80e5c5
+gcc    sml       mean    203.6 us/frame  (engine gcc, mode compiled)
+ours   sml       run 1:    189.3 us/frame  compiled_share=0.954 hash=ba80e5c5
+ours   sml       run 2:    189.3 us/frame  compiled_share=0.954 hash=ba80e5c5
+ours   sml       mean    189.3 us/frame  (engine ours, mode ours)
+gcc    metroid2  run 1:    227.8 us/frame  compiled_share=0.971 hash=ba80e5c5
+gcc    metroid2  run 2:    227.7 us/frame  compiled_share=0.971 hash=ba80e5c5
+gcc    metroid2  mean    227.8 us/frame  (engine gcc, mode compiled)
+ours   metroid2  run 1:    210.2 us/frame  compiled_share=0.971 hash=ba80e5c5
+ours   metroid2  run 2:    210.3 us/frame  compiled_share=0.971 hash=ba80e5c5
+ours   metroid2  mean    210.2 us/frame  (engine ours, mode ours)
+gcc    sml2      run 1:    270.6 us/frame  compiled_share=0.978 hash=ba80e5c5
+gcc    sml2      run 2:    270.6 us/frame  compiled_share=0.978 hash=ba80e5c5
+gcc    sml2      mean    270.6 us/frame  (engine gcc, mode compiled)
+ours   sml2      run 1:    252.1 us/frame  compiled_share=0.978 hash=ba80e5c5
+ours   sml2      run 2:    252.2 us/frame  compiled_share=0.978 hash=ba80e5c5
+ours   sml2      mean    252.1 us/frame  (engine ours, mode ours)

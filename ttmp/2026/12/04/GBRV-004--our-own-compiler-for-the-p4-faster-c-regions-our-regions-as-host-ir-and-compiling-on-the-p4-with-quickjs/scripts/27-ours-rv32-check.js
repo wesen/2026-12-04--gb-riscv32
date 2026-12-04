@@ -90,6 +90,7 @@ for (let f = 1; f <= frames; f++) {
 // executed instructions by part of the program
 const part = (n) =>
   /^gbrv_\w+_r\d+$/.test(n) ? 'regions'
+  : /^gbrv_\w+_(chain_\w+|enter)$/.test(n) ? 'chain'
   : /^gb_(read|write)_slow$/.test(n) ? 'slow'
   : n === 'gb_frame_hash' ? 'hash'
   : /^mem(cpy|set|move|cmp)$/.test(n) ? 'libc'

@@ -24,8 +24,19 @@ const FIELDS = {
   cyc: 'cyc', horizon: 'horizon', resync: 'resync', if_: 'if_',
   hram: 'hram', wram: 'wram', rom_bank: 'rom_bank', rmap: 'rmap', wmap: 'wmap',
   region_blocks: 'stats.region_blocks',
+  lcache: 'lcache', rom0_bank: 'rom0_bank',
 };
 const NAMES = Object.keys(FIELDS);
+// further constants the module uses (GBRV-004 Stage 2: chained lookups in the dispatcher's lcache, runtime/gb_run.c)
+const EXTRA = {
+  lcache_n: 'GB_LOOKUP_CACHE',
+  lcache_size: 'sizeof(((gb_t *)0)->lcache[0])',
+  lcache_e: 'offsetof(gb_t, lcache[0].e) - offsetof(gb_t, lcache[0].key)',
+  ent_maxcyc: 'offsetof(gb_block_ent, maxcyc)',
+  ent_entry: 'offsetof(gb_block_ent, entry)',
+  ent_fn: 'offsetof(gb_block_ent, fn)',
+};
+const XNAMES = Object.keys(EXTRA);
 
 function source() {
   return `/* written by hir/ours/gbt.js: offsets of gb_t fields for the Stage 0 module */
@@ -37,6 +48,7 @@ ${NAMES.map((n) => `  (unsigned)offsetof(gb_t, ${FIELDS[n]}), /* ${n} */`).join(
   (unsigned)sizeof(void *), /* ptr */
   (unsigned)GB_RESYNC_ALL, /* resync_all: the resync bit every engine stops for (GBRV-004 A1) */
   (unsigned)sizeof(((gb_t *)0)->hram), (unsigned)sizeof(((gb_t *)0)->wram), /* sizes, checked below */
+${XNAMES.map((n) => `  (unsigned)(${EXTRA[n]}), /* ${n} */`).join('\n')}
 };
 #ifdef GBT_MAIN
 int main(void) {
@@ -55,6 +67,8 @@ function parse(values) {
   if (values[NAMES.length + 2] !== 0x80 || values[NAMES.length + 3] !== 0x2000)
     throw new Error(`gbt: hram/wram sizes changed (${values.slice(NAMES.length + 2)})`);
   if (L.ptr !== 4 && L.ptr !== 8) throw new Error(`gbt: pointer size ${L.ptr}`);
+  XNAMES.forEach((n, i) => (L[n] = values[NAMES.length + 4 + i]));
+  if (L.lcache_n & (L.lcache_n - 1)) throw new Error(`gbt: GB_LOOKUP_CACHE ${L.lcache_n} is not a power of 2`);
   return L;
 }
 
@@ -87,6 +101,7 @@ function layoutCheck(L, { defines = [], what = 'a Stage 0/1 module' } = {}) {
   const lines = NAMES.map((n) => `_Static_assert(offsetof(gb_t, ${FIELDS[n]}) == ${L[n]}u, "gb_t.${FIELDS[n]} moved: regenerate ${what}");`);
   lines.push(`_Static_assert(sizeof(void *) == ${L.ptr}u, "pointer size: regenerate ${what} for this target");`);
   lines.push(`_Static_assert(GB_RESYNC_ALL == ${L.resync_all}u, "GB_RESYNC_ALL changed: regenerate ${what}");`);
+  for (const n of XNAMES) lines.push(`_Static_assert(${EXTRA[n]} == ${L[n]}u, "${n} changed: regenerate ${what}");`);
   return `/* written by hir/ours/gbt.js: the gb_t layout ${what} was generated for${defines.length ? ` (with ${defines.join(' ')})` : ''} */
 #include <stddef.h>
 #include "gb.h"

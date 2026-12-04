@@ -8,6 +8,10 @@
 //     `uint32_t f(uint32_t, uint32_t)`: the same calling convention on RV32, and on x86-64 as long as the gb_t
 //     pointer fits in 32 bits (the host build guarantees it: hir/ours/lowmem.c, non-PIE).
 //
+//   - the stand-ins tail_<sym> of chained regions (GBRV-004 Stage 2, hir/ours/module.js chainExits) are removed and
+//     every use of the name becomes <sym>, declared `uint32_t <sym>(uint32_t, uint32_t)` (a region of this or another
+//     file, or a helper of hir/ours/chain.js, which returns uint16_t: the region returns the value to the dispatcher,
+//     which reads 16 bits). gcc compiles `return ((f)p)(g, x);` as a sibling call;
 //   - with `narrow` (a map local name -> C type, for a module printed without the SSA pass, whose locals toC
 //     declares `uint32_t l_<name> = 0`): those locals get the narrower type. Our lowering masks every value to its
 //     width before it is stored in a local, so this changes no value; it tells gcc the range, which it cannot prove
@@ -47,7 +51,16 @@ function printC(m, { header = '', narrow = null } = {}) {
     }
   }
   for (const f of m.funcs) {
-    if (f.host) {
+    const tail = f.host && /^tail_(gbrv_\w+)$/.exec(f.name);
+    if (tail) {
+      const sig = `uint32_t ${f.name}(uint32_t p0, uint32_t p1)`;
+      c = replaceOnce(c, `\nstatic __attribute__((noinline)) ${sig};\n`, `\nuint32_t ${tail[1]}(uint32_t p0, uint32_t p1);\n`, `declaration of ${f.name}`);
+      const head = `\nstatic ${sig} {\n`;
+      const at = c.indexOf(head), end = c.indexOf('\n}\n', at);
+      if (at < 0 || end < 0 || c.indexOf(head, at + 1) >= 0) throw new Error(`hir/ours/print: no single definition of ${f.name}`);
+      c = c.slice(0, at) + c.slice(end + 2);
+      c = c.replace(new RegExp(`\\b${f.name}\\b`, 'g'), tail[1]);
+    } else if (f.host) {
       const fw = FORWARD[f.name];
       if (!fw) throw new Error(`hir/ours/print: no forwarder for host function ${f.name}`);
       c = replaceOnce(c, `\nstatic __attribute__((noinline)) ${fw.sig};\n`, `\nstatic inline ${fw.sig};\n`, `declaration of ${f.name}`);

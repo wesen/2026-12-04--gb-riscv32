@@ -1,0 +1,28 @@
+ours   metroid2  hash list 8000 (exit 0): metroid2 engine=ours mode=compiled: 8000 frames compared (8000 from the board, 8000 in build/hir/ref/metroid2-compiled.txt), 0 differ (22 s)
+ours   metroid2  run 1:    268.0 us/frame  compiled_share=0.971 hash=ba80e5c5
+ours   metroid2  run 2:    268.2 us/frame  compiled_share=0.971 hash=ba80e5c5
+ours   metroid2  mean    268.1 us/frame  (engine ours, mode ours)
+gcc    metroid2  hash list 8000 (exit 0): metroid2 engine=gcc mode=compiled: 8000 frames compared (8000 from the board, 8000 in build/hir/ref/metroid2-compiled.txt), 0 differ (22 s)
+gcc    metroid2  run 1:    285.9 us/frame  compiled_share=0.971 hash=ba80e5c5
+gcc    metroid2  run 2:    286.3 us/frame  compiled_share=0.971 hash=ba80e5c5
+gcc    metroid2  mean    286.1 us/frame  (engine gcc, mode compiled)
+ours   sml2      hash list 8000 (exit 0): sml2 engine=ours mode=compiled: 8000 frames compared (8000 from the board, 8000 in build/hir/ref/sml2-compiled.txt), 0 differ (22 s)
+ours   sml2      run 1:    372.0 us/frame  compiled_share=0.978 hash=ba80e5c5
+ours   sml2      run 2:    371.8 us/frame  compiled_share=0.978 hash=ba80e5c5
+ours   sml2      mean    371.9 us/frame  (engine ours, mode ours)
+gcc    sml2      hash list 8000 (exit 0): sml2 engine=gcc mode=compiled: 8000 frames compared (8000 from the board, 8000 in build/hir/ref/sml2-compiled.txt), 0 differ (22 s)
+gcc    sml2      run 1:    389.7 us/frame  compiled_share=0.978 hash=ba80e5c5
+gcc    sml2      run 2:    390.3 us/frame  compiled_share=0.978 hash=ba80e5c5
+gcc    sml2      mean    390.0 us/frame  (engine gcc, mode compiled)
+ours   sml       hash list 8000 (exit 0): sml engine=ours mode=compiled: 8000 frames compared (8000 from the board, 8000 in build/hir/ref/sml-compiled.txt), 0 differ (21 s)
+ours   sml       run 1:    266.6 us/frame  compiled_share=0.954 hash=ba80e5c5
+ours   sml       run 2:    266.6 us/frame  compiled_share=0.954 hash=ba80e5c5
+ours   sml       mean    266.6 us/frame  (engine ours, mode ours)
+oursc  sml       hash list 8000 (exit 0): sml engine=oursc mode=compiled: 8000 frames compared (8000 from the board, 8000 in build/hir/ref/sml-compiled.txt), 0 differ (21 s)
+oursc  sml       run 1:    278.3 us/frame  compiled_share=0.954 hash=ba80e5c5
+oursc  sml       run 2:    278.2 us/frame  compiled_share=0.954 hash=ba80e5c5
+oursc  sml       mean    278.2 us/frame  (engine oursc, mode oursc)
+gcc    sml       hash list 8000 (exit 0): sml engine=gcc mode=compiled: 8000 frames compared (8000 from the board, 8000 in build/hir/ref/sml-compiled.txt), 0 differ (21 s)
+gcc    sml       run 1:    281.4 us/frame  compiled_share=0.954 hash=ba80e5c5
+gcc    sml       run 2:    281.4 us/frame  compiled_share=0.954 hash=ba80e5c5
+gcc    sml       mean    281.4 us/frame  (engine gcc, mode compiled)

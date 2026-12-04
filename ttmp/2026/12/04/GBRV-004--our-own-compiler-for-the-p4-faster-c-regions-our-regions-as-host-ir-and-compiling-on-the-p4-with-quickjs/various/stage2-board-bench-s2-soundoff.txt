@@ -1,0 +1,9 @@
+gcc    sml       run 1:    202.7 us/frame  compiled_share=0.954 hash=ba80e5c5
+gcc    sml       run 2:    202.6 us/frame  compiled_share=0.954 hash=ba80e5c5
+gcc    sml       mean    202.6 us/frame  (engine gcc, mode compiled)
+ours   sml       run 1:    187.9 us/frame  compiled_share=0.954 hash=ba80e5c5
+ours   sml       run 2:    187.9 us/frame  compiled_share=0.954 hash=ba80e5c5
+ours   sml       mean    187.9 us/frame  (engine ours, mode ours)
+oursc  sml       run 1:    195.7 us/frame  compiled_share=0.954 hash=ba80e5c5
+oursc  sml       run 2:    195.8 us/frame  compiled_share=0.954 hash=ba80e5c5
+oursc  sml       mean    195.8 us/frame  (engine oursc, mode oursc)
