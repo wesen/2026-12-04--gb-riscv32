@@ -87,7 +87,10 @@ function emitBlock(b) {
     out.push(`  /* ${d.pc.toString(16).padStart(4, '0')}  ${S.mnemonic(d)} */`);
     if (isLast) out.push(`  npc = ${hex(d.next, 4)};`);
     out.push(`  ${code}`);
-    if (!isLast && needsResyncCheck(d)) out.push(`  if (${resyncTest(b)}) { npc = ${hex(d.next, 4)}; goto out; }`);
+    // also after the last instruction: a block can end on a write (the next instruction is a leader) and fall through
+    // to a block of the same region, whose direct-jump test reads only the horizon, which a GB_RESYNC_ROMX write does
+    // not clamp (GBRV-004 A1/A2; found by Stage 0's script 24). npc is already set after a last instruction.
+    if (needsResyncCheck(d)) out.push(isLast ? `  if (${resyncTest(b)}) goto out;` : `  if (${resyncTest(b)}) { npc = ${hex(d.next, 4)}; goto out; }`);
   });
   if (selfLoop) out.push(`  if (npc == ${hex(b.pc, 4)} && !${resyncTest(b)} && !BEFORE(g->horizon, cyc + ${b.maxcyc})) goto top;`);
   out.push('  goto out;');
@@ -122,7 +125,10 @@ function blockLines(b, out) {
     out.push(`  /* ${d.pc.toString(16).padStart(4, '0')}  ${S.mnemonic(d)} */`);
     if (isLast) out.push(`  npc = ${hex(d.next, 4)};`);
     out.push(`  ${specialize(S.constSnippet(d))}`);
-    if (!isLast && needsResyncCheck(d)) out.push(`  if (${resyncTest(b)}) { npc = ${hex(d.next, 4)}; goto out; }`);
+    // also after the last instruction: a block can end on a write (the next instruction is a leader) and fall through
+    // to a block of the same region, whose direct-jump test reads only the horizon, which a GB_RESYNC_ROMX write does
+    // not clamp (GBRV-004 A1/A2; found by Stage 0's script 24). npc is already set after a last instruction.
+    if (needsResyncCheck(d)) out.push(isLast ? `  if (${resyncTest(b)}) goto out;` : `  if (${resyncTest(b)}) { npc = ${hex(d.next, 4)}; goto out; }`);
   });
 }
 

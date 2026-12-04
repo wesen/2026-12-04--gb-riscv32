@@ -40,6 +40,36 @@ static inline void interp(gb_t *g, uint32_t horizon, uint32_t max) {
   g->stats.interp_cycles += cyc - c0;
 }
 
+/* GBRV-004 A3 (see gb_interp_run): kept out of line so that the interpreter's entry stays small; called only for a PC in
+ * HRAM. Returns 1 if it ran the routine. */
+__attribute__((noinline)) static int dma_routine_step(gb_t *g, uint32_t horizon, uint16_t pc0) {
+  const uint8_t *r = &g->hram[pc0 - 0xff80];
+  uint32_t pre = 0;
+  uint8_t page = g->a;
+  if (r[0] == 0x3e && r[2] == 0xe0) { page = r[1]; pre = 8; r += 2; } /* LD A,page first */
+  if (r[0] == 0xe0 && r[1] == 0x46 && r[2] == 0x3e && r[4] == 0x3d && r[5] == 0x20 && r[6] == 0xfd && r[7] == 0xc9) {
+    uint32_t passes = r[3] ? r[3] : 256u, total = pre + 16 * passes + 32, t0 = g->cyc;
+    if (!BEFORE(horizon, t0 + total)) {
+      gb_write8(g, 0xff46, page, t0 + pre + 8);
+      uint16_t sp = g->sp;
+      uint32_t tr = t0 + pre + 16 * passes + 16; /* RET's first cycle */
+      uint8_t lo = gb_read8(g, sp, tr + 4);
+      uint8_t hi = gb_read8(g, (uint16_t)(sp + 1), tr + 8);
+      g->sp = (uint16_t)(sp + 2);
+      g->pc = (uint16_t)((hi << 8) | lo);
+      g->a = 0; /* the last DEC A: Z, N, no half-borrow (A was 1); C unchanged */
+      g->fz = 1;
+      g->fn = 1;
+      g->fh = 0;
+      g->cyc = t0 + total;
+      g->stats.interp_insns += (pre ? 4 : 3) + 2 * passes;
+      g->stats.interp_cycles += total;
+      return 1;
+    }
+  }
+  return 0;
+}
+
 void gb_interp_run(gb_t *g, uint32_t horizon) {
   /* GBRV-004 A3: the OAM DMA routine nearly every game copies into HRAM (the CPU may only run from HRAM during the
    * DMA; Pan Docs, "OAM DMA"), [LD A,page] / LDH [$46],A / LD A,n / DEC A / JR NZ,-3 / RET, as one step when it ends
@@ -53,32 +83,8 @@ void gb_interp_run(gb_t *g, uint32_t horizon) {
 #ifdef GB_PROFILE
       && !g->on_insn
 #endif
-  ) {
-    const uint8_t *r = &g->hram[pc0 - 0xff80];
-    uint32_t pre = 0;
-    uint8_t page = g->a;
-    if (r[0] == 0x3e && r[2] == 0xe0) { page = r[1]; pre = 8; r += 2; } /* LD A,page first */
-    if (r[0] == 0xe0 && r[1] == 0x46 && r[2] == 0x3e && r[4] == 0x3d && r[5] == 0x20 && r[6] == 0xfd && r[7] == 0xc9) {
-      uint32_t passes = r[3] ? r[3] : 256u, total = pre + 16 * passes + 32, t0 = g->cyc;
-      if (!BEFORE(horizon, t0 + total)) {
-        gb_write8(g, 0xff46, page, t0 + pre + 8);
-        uint16_t sp = g->sp;
-        uint32_t tr = t0 + pre + 16 * passes + 16; /* RET's first cycle */
-        uint8_t lo = gb_read8(g, sp, tr + 4);
-        uint8_t hi = gb_read8(g, (uint16_t)(sp + 1), tr + 8);
-        g->sp = (uint16_t)(sp + 2);
-        g->pc = (uint16_t)((hi << 8) | lo);
-        g->a = 0; /* the last DEC A: Z, N, no half-borrow (A was 1); C unchanged */
-        g->fz = 1;
-        g->fn = 1;
-        g->fh = 0;
-        g->cyc = t0 + total;
-        g->stats.interp_insns += (pre ? 4 : 3) + 2 * passes;
-        g->stats.interp_cycles += total;
-        return;
-      }
-    }
-  }
+      && dma_routine_step(g, horizon, pc0))
+    return;
   /* OAM DMA's wait loop, DEC A / JR NZ,-3, run from RAM by nearly every game (the book's §13.4 "hypersimulation"):
    * the dispatcher would call us once per pass, 16 T-cycles each, with nothing else able to happen before the
    * horizon. Do the taken passes whose DEC ends before the horizon at once; the last pass (A = 1) and any pass
