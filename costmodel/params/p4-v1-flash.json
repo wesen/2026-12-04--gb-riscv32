@@ -1,0 +1,392 @@
+{
+  "_about": "p4-v1 plus the flash cost classes (i.flash, d.flash), fitted alone (fit.js --only) on the kernels of a flash-XIP build (various/cal-flashxip.jsonl: code and dstride rodata sweeps); every other value is p4-v1's. Used to predict the flash-XIP runs.",
+  "clockMHz": {
+    "value": 360,
+    "source": "build/fw/sdkconfig CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360; cal info cpu_hz 360000000"
+  },
+  "geometry": {
+    "l1i": {
+      "size": 16384,
+      "ways": 4,
+      "line": 64,
+      "policy": "lru",
+      "_source": "ROM cache.h MAX_L1_ICACHE_SIZE/WAY, TRM 9.3.3.2"
+    },
+    "l1d": {
+      "size": 65536,
+      "ways": 2,
+      "line": 64,
+      "policy": "lru",
+      "_source": "ROM cache.h MAX_L1_DCACHE_SIZE/WAY, TRM 9.3.3.2"
+    },
+    "l2": {
+      "size": 262144,
+      "ways": 8,
+      "line": 64,
+      "policy": "lru",
+      "_source": "sdkconfig CACHE_L2_CACHE_256KB, LINE_64B; TRM 8-way"
+    }
+  },
+  "cpu": {
+    "loadUse": {
+      "value": 1,
+      "source": "cal lw_chain: 65.03 cycles / 34 instructions per iteration (31 stalls / 32 loads); lw_use2: none at distance 2"
+    },
+    "mulUse": {
+      "value": 1,
+      "source": "cal mul_dep 65.02 / 34; mul_use1 none at distance 2"
+    },
+    "divUse": {
+      "value": 0,
+      "source": "cal div_x/divu_x/rem_x/remu_x: 50.11 cycles / 50.03 instructions with a dependent use, 7 operand pairs"
+    },
+    "divToMd": {
+      "value": 1,
+      "source": "cal divu_chain: 65.11 cycles / 34 instructions (31 stalls for 32 dependent divides); div_x: none when an ALU instruction consumes the result"
+    },
+    "storeDataLate": {
+      "value": 1,
+      "source": "cal ld_st: 34.03 / 34 (a load's value stored by the next instruction: no stall)"
+    },
+    "storeLoadSame": {
+      "value": 2,
+      "source": "cal st_ld_same: 66.02 / 34 (2 per store-load pair to the same word); st_ld_diff 34.02: none"
+    }
+  },
+  "predictor": {
+    "bht": {
+      "index": "ghr",
+      "histBits": 12,
+      "indexBits": 12,
+      "init": 1,
+      "_source": "TRM 2.12.1.3: BHT 512 x 16 bit, global history; index function to be chosen by calibration"
+    },
+    "btb": {
+      "entries": 16,
+      "policy": "lru",
+      "_source": "TRM 2.12.1.3: 16 entries"
+    },
+    "ras": {
+      "entries": 4,
+      "_source": "TRM 2.12.2.2: four levels"
+    }
+  },
+  "cost": {
+    "retire": 1,
+    "hz.load": 0,
+    "hz.mul": 0,
+    "hz.div": 0,
+    "hz.other": 0,
+    "br.hit0": {
+      "value": 0.532,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "br.hit1": {
+      "value": 0.929,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "br.hit2": {
+      "value": 0.005,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "br.nobtb": {
+      "value": 2,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "br.mis": {
+      "value": 3.657,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "ret.hit": {
+      "value": 0.547,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "ret.miss": {
+      "value": 4.14,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "jalr": {
+      "value": 3.453,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "i.l2": {
+      "value": 12.214,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "i.psram": {
+      "value": 164.171,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "i.flash": {
+      "value": 1397.031,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 103 calibration kernels (various/cal-flashxip.jsonl)"
+    },
+    "i.sram": {
+      "value": 8,
+      "source": "guess; not measured"
+    },
+    "d.l2": {
+      "value": 8.215,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "d.psram": {
+      "value": 154.401,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "d.flash": {
+      "value": 1389.652,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 103 calibration kernels (various/cal-flashxip.jsonl)"
+    },
+    "d.sram": {
+      "value": 8.99,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "s.l2": {
+      "value": 5.757,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "s.psram": {
+      "value": 163.531,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "s.flash": {
+      "value": 0
+    },
+    "s.sram": {
+      "value": 6,
+      "source": "guess; not measured"
+    },
+    "wb": {
+      "value": 0,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "stub": 0,
+    "fetch.straddle": 0,
+    "d.xl2": {
+      "value": 9.04,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    },
+    "d.xpsram": {
+      "value": 154.831,
+      "unit": "cycles per event",
+      "source": "NNLS fit over 196 calibration kernels (ttmp/2026/12/04/GBRV-003--p4-cycle-cost-model-a-calibrated-cache-aware-cost-function-for-the-book-s-rv32-interpreter/various/cal-v0-cal3.jsonl)"
+    }
+  },
+  "stubs": {
+    "memcpy": [
+      [
+        16,
+        49.3
+      ],
+      [
+        32,
+        65.6
+      ],
+      [
+        64,
+        93.6
+      ],
+      [
+        127,
+        136.8
+      ],
+      [
+        128,
+        122.7
+      ],
+      [
+        160,
+        144.1
+      ],
+      [
+        256,
+        200.3
+      ],
+      [
+        1024,
+        698.6
+      ],
+      [
+        4096,
+        2662.2
+      ],
+      [
+        8192,
+        5275.4
+      ],
+      [
+        23040,
+        14754
+      ]
+    ],
+    "memset": [
+      [
+        16,
+        31.6
+      ],
+      [
+        64,
+        48.8
+      ],
+      [
+        128,
+        71.2
+      ],
+      [
+        1024,
+        410.1
+      ],
+      [
+        8192,
+        3098.3
+      ]
+    ],
+    "memcpyIns": [
+      [
+        16,
+        40.4
+      ],
+      [
+        32,
+        57
+      ],
+      [
+        64,
+        78.4
+      ],
+      [
+        127,
+        121.4
+      ],
+      [
+        128,
+        111
+      ],
+      [
+        160,
+        132.4
+      ],
+      [
+        256,
+        186.4
+      ],
+      [
+        1024,
+        684.4
+      ],
+      [
+        4096,
+        2651
+      ],
+      [
+        8192,
+        5263
+      ],
+      [
+        23040,
+        14737
+      ]
+    ],
+    "memsetIns": [
+      [
+        16,
+        23.9
+      ],
+      [
+        64,
+        41.9
+      ],
+      [
+        128,
+        65.9
+      ],
+      [
+        1024,
+        401.9
+      ],
+      [
+        8192,
+        3089.9
+      ]
+    ],
+    "memcpyMis": [
+      [
+        16,
+        98.1
+      ],
+      [
+        64,
+        335.6
+      ],
+      [
+        127,
+        650.3
+      ],
+      [
+        160,
+        818.1
+      ],
+      [
+        256,
+        1296.6
+      ],
+      [
+        1024,
+        5134.4
+      ]
+    ],
+    "memcpyMisIns": [
+      [
+        16,
+        88
+      ],
+      [
+        64,
+        328
+      ],
+      [
+        127,
+        643
+      ],
+      [
+        160,
+        808
+      ],
+      [
+        256,
+        1288
+      ],
+      [
+        1024,
+        5128
+      ]
+    ],
+    "ctzsi2": 15.3,
+    "ctzsi2Ins": 16,
+    "_source": "base cycles per call of the ROM routines, from the memcpy/memset kernels (various/cal-flashxip.jsonl), mean over buffer placements"
+  },
+  "measurementOverhead": {
+    "value": 214.6,
+    "unit": "cycles per measured kernel run",
+    "source": "fitted intercept: the counter reads around each kernel (calibrate.c measure)"
+  }
+}

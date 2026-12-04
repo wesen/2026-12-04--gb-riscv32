@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""02-board-cal.py OUT.jsonl [--quick] (firmware rev. 3 for memcpy offsets and ctz) — run the calibration kernels on the board (console command `cal`) and save every
+"""02-board-cal.py OUT.jsonl [--quick | --flash] (firmware rev. 3 for memcpy offsets and ctz; --flash: the subset for a flash-XIP build) — run the calibration kernels on the board (console command `cal`) and save every
 #CALINFO and #CAL line as JSON, one per line. Run from the repository root with `python3 -I`.
 
 The set: `cal info`; `cal pipe` (every kernel that needs no footprint); the divide kernels with small and large
@@ -35,17 +35,26 @@ def main(argv):
             for n in [16, 64, 127, 160, 256, 1024]:
                 cmds.append(f'cal run memcpy - {n} {off} sram')
     cmds.append('cal run ctz')
-    n = 0
+    if '--flash' in argv:
+        # a flash-XIP build: the heap addresses of each game, then the kernels whose code or data is in the image
+        # (now in flash), for the flash cost classes; the rest of the model is calibrated already
+        cmds = ['game metroid2', 'cal info', 'game sml2', 'cal info', 'game sml', 'cal info', 'cal sweep code -',
+                'cal sweep dstride rodata', 'cal sweep chase psram', 'cal pipe']
+    n, game = 0, None
     with open(out, 'w') as f:
         for c in cmds:
             t0 = time.time()
             lines = gbrv.command(s, c, timeout=600, echo=False)
+            if c.startswith('game '):
+                game = c.split()[1]
             for l in lines:
                 if l.startswith('#CAL'):
                     tag, js = l.split(' ', 1)
                     rec = json.loads(js)
                     rec['_tag'] = tag
                     rec['_cmd'] = c
+                    if tag == '#CALINFO' and game:
+                        rec['game'] = game
                     f.write(json.dumps(rec) + '\n')
                     n += 1
                 elif l.strip():

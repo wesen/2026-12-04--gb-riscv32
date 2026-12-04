@@ -43,6 +43,8 @@ def main(argv):
             bad.append((a['key'], b['key'], a['board'], b['board'], a['model'], b['model']))
     print(f"{nr} pairs, {ties} ties (< 2 % apart on the board); of the other {nr - ties}, {nr - ties - len(bad)} in the "
           f"same order on both sides; worst ratio error {100 * worst:.1f}% ({wpair[0]} / {wpair[1]})" if wpair else "no pairs")
+    over = [1 for a, b in itertools.combinations(rows, 2) if abs((a['model'] / b['model']) / (a['board'] / b['board']) - 1) > 0.15]
+    print(f"pairs with ratio error above 15 %: {len(over)} of {nr}")
     for a, b, ba, bb, ma, mb in bad:
         print(f"  order differs: {a} vs {b}: board {ba:.1f} / {bb:.1f}, model {ma:.1f} / {mb:.1f}")
 
