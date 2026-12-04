@@ -12,8 +12,9 @@
  *   stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear]
  *   run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY]   reset, then run unpaced with scripted input,
  *                                                    printing "#HASH frame hash" every EVERY frames
- *   engine gcc|book|bookc (GBRV-002: compiled mode runs our gcc regions, the book's RV32 image, or the same
- *                          Host IR as C through gcc)
+ *   engine gcc|book|bookc|ours|oursc (GBRV-002: compiled mode runs our gcc regions, the book's RV32 image, or the
+ *                          same Host IR as C through gcc; GBRV-004: ours runs our own regions through the book's
+ *                          RV32 backend (Stage 1), oursc the same regions printed as C for gcc (Stage 0))
  *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot
  *   pie test [N] [SEED] | pie bench [FRAMES]        (GBRV_PIE builds) the PIE renderer checked against words,
  *                                                    and the renderers and PIE operations timed alone
@@ -49,8 +50,11 @@ static const char *TAG = "gbrv";
 #define FRAME_US 16742.706 /* 70224 T-cycles at 4,194,304 Hz */
 
 static gb_t G; /* internal SRAM: the machine is hot */
-static int engine_book; /* compiled-code engine: 0 gcc, 1 book (RV32 image), 2 bookc (see apply_mode) */
-static const char *const engine_names[] = {"gcc", "book", "bookc"};
+static int engine_book; /* compiled-code engine: 0 gcc, 1 book (RV32 image), 2 bookc, 3 ours, 4 oursc (apply_mode) */
+static const char *const engine_names[] = {"gcc", "book", "bookc", "ours", "oursc"};
+static uint32_t cur_crc; /* the running ROM's CRC-32, which a program must match */
+/* the status line's name for compiled mode under the program engines (0 gcc, 3 ours, 4 oursc) */
+static const char *compiled_label(void) { return engine_book == 3 ? "OURS" : engine_book == 4 ? "OURS C" : "COMPILED"; }
 static int cur_game = -1;
 static uint8_t *rom_copy;    /* the ROM in PSRAM */
 static uint8_t *miss_bits;   /* (bank, pc) where the dispatcher found no block, for hybrid recompilation */
@@ -102,7 +106,7 @@ static int two_sided(char *out, const char *left, const char *right) {
 static void draw_help(void) {
   char l[4][64];
   snprintf(l[0], 64, "GAME  %s", short_name());
-  snprintf(l[1], 64, "MODE  %s %u%%", G.slice ? (engine_book == 2 ? "BOOK C" : "BOOK RV32") : G.use_blocks ? "COMPILED" : "INTERP", (unsigned)bar_share);
+  snprintf(l[1], 64, "MODE  %s %u%%", G.slice ? (engine_book == 2 ? "BOOK C" : "BOOK RV32") : G.use_blocks ? compiled_label() : "INTERP", (unsigned)bar_share);
   snprintf(l[2], 64, "DRAW  %s  SPI %uMHZ", renderer_name, (unsigned)(lcd_actual_khz() / 1000));
   snprintf(l[3], 64, "CPU   %u.%u%% OF CORE 1", (unsigned)(bar_load_x10 / 10), (unsigned)(bar_load_x10 % 10));
   const char *page[20] = {
@@ -128,7 +132,7 @@ static void draw_bars(void) {
   }
   int compiled = G.use_blocks;
   /* top: GAME .... MODE RENDERER, the mode green (compiled) or orange (interpreted), the renderer light blue */
-  const char *mode = G.slice ? (engine_book == 2 ? "BOOK C" : "BOOK") : compiled ? "COMPILED" : "INTERP";
+  const char *mode = G.slice ? (engine_book == 2 ? "BOOK C" : "BOOK") : compiled ? compiled_label() : "INTERP";
   compiled = compiled || G.slice != NULL;
   char mr[32];
   snprintf(mr, sizeof mr, "%s  %s", mode, renderer_name);
@@ -195,7 +199,21 @@ static void set_renderer(const char *name) {
  * image; what an image cannot run falls back to the interpreter, so each engine is measured alone. */
 
 static const char *mode_name(void) {
-  return G.slice ? engine_names[engine_book] : G.use_blocks ? "compiled" : "interp";
+  return G.slice || (G.use_blocks && engine_book >= 3) ? engine_names[engine_book] : G.use_blocks ? "compiled" : "interp";
+}
+
+/* GBRV-004: engines 3 (ours) and 4 (oursc) are programs of the same shape as gcc's (gb_program: the bank tables of the
+ * same regions, other region functions), run by the same dispatcher; switching programs empties the dispatcher's
+ * lookup cache, whose entries point into the old program's tables (as gb_init leaves it). */
+static const gb_program *engine_program(const gbrv_game *gm) {
+  if (!gm) return NULL;
+  const gb_program *p = engine_book == 3 ? gm->ours : engine_book == 4 ? gm->oursc : gm->prog;
+  return p && p->rom_crc32 == cur_crc ? p : NULL;
+}
+static void use_program(const gb_program *p) {
+  if (G.prog == p) return;
+  G.prog = p;
+  for (int i = 0; i < GB_LOOKUP_CACHE; i++) { G.lcache[i].key = 0; G.lcache[i].e = NULL; }
 }
 
 /* compiled: the selected engine; otherwise the interpreter alone */
@@ -213,6 +231,7 @@ static void apply_mode(int compiled) {
   gbx_use(&G, NULL);
 #endif
   G.slice = NULL;
+  use_program(engine_program(cur_game >= 0 ? &gbrv_games[cur_game] : NULL));
   G.use_blocks = G.prog && compiled;
   status_dirty = 1;
 }
@@ -232,6 +251,7 @@ static int load_game(int i) {
   int use_blocks = cur_game == i ? (G.use_blocks || G.slice != NULL) : 1; /* compiled (either engine) or not */
   int rc = gb_init(&G, rom_copy, n, gm->prog);
   if (rc) { printf("gb_init failed: %d\n", rc); return rc; }
+  cur_crc = gb_crc32(rom_copy, n);
   if (gm->prog && gm->prog->rom_crc32 != gb_crc32(rom_copy, n)) {
     printf("program %s does not match its ROM; interpreting\n", gm->name);
     G.prog = NULL;
@@ -409,9 +429,9 @@ static void command(char *line) {
     puts("      F6 renderer, F7 SPI clock, F8 palette, F9 help+pause, Esc reset");
   } else if (!strcmp(c, "games")) {
     for (int i = 0; i < gbrv_ngames; i++)
-      printf("%d %s \"%s\" rom=%u compiled=%s%s\n", i, gbrv_games[i].name, gbrv_games[i].title,
+      printf("%d %s \"%s\" rom=%u compiled=%s ours=%s oursc=%s%s\n", i, gbrv_games[i].name, gbrv_games[i].title,
              (unsigned)(gbrv_games[i].rom_end - gbrv_games[i].rom_start), gbrv_games[i].prog ? "yes" : "no",
-             i == cur_game ? " (running)" : "");
+             gbrv_games[i].ours ? "yes" : "no", gbrv_games[i].oursc ? "yes" : "no", i == cur_game ? " (running)" : "");
   } else if (!strcmp(c, "game") && argc > 1) {
     load_game(game_index(argv[1]));
   } else if (!strcmp(c, "reset")) {
@@ -420,7 +440,8 @@ static void command(char *line) {
     apply_mode(!strcmp(argv[1], "compiled") || !strcmp(argv[1], "book"));
     printf("mode %s\n", mode_name());
   } else if (!strcmp(c, "engine") && argc > 1) {
-    engine_book = !strcmp(argv[1], "book") ? 1 : !strcmp(argv[1], "bookc") ? 2 : 0;
+    engine_book = !strcmp(argv[1], "book") ? 1 : !strcmp(argv[1], "bookc") ? 2 : !strcmp(argv[1], "ours") ? 3
+                : !strcmp(argv[1], "oursc") ? 4 : 0;
     apply_mode(G.use_blocks || G.slice != NULL);
     printf("engine %s, mode %s\n", engine_names[engine_book], mode_name());
   } else if (!strcmp(c, "keys") && argc > 1) {
