@@ -571,6 +571,24 @@ cal_code_block:
 cal_code_block_end:
     ret
 
+#ifdef GBRV_CAL_IRAM
+/* GBRV-007 item 3: the same straight-line code in internal RAM (.iram1.* goes to .iram0.text), 32 KB = twice the L1
+ * I-cache, for `cal run code ITERS SIZE - iram`: the cost of an L1 I-miss served by HP SRAM (the cost model's i.sram,
+ * a guess until now), which decides what hot code in internal RAM (GBRV-004 A6) can gain per miss. Only in variant
+ * builds (-D GBRV_DEFS=GBRV_CAL_IRAM): it takes 32 KB of internal RAM. */
+    .pushsection .iram1.gbrv_cal_iram, "ax"
+    .balign 64
+    .global cal_code_iram
+cal_code_iram:
+    .rept 8192
+    addi t0, t0, 1
+    .endr
+    .global cal_code_iram_end
+cal_code_iram_end:
+    ret
+    .popsection
+#endif
+
 /* ------------------------------------------------------------------ added in the second revision (diary Step 6) */
 kernel divu_chain           /* 32 dependent divides: divu a2, a2, a3 with a3 = 1 (arg: {x, 1}) */
     lw a2, 0(a1)

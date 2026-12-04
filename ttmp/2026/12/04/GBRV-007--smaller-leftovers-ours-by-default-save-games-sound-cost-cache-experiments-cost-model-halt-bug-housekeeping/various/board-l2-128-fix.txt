@@ -1,0 +1,12 @@
+l2-128fx sml2      gcc   iso   #0   365.6 us  cyc  131,601 ins   68,820  I: l1i_m  51,941 lines  1,275 l2i_m 18,882 -> stall  40.4% (L2 27.5%)  D: l1d_m  2,514 l2d_m  1,236  hash ba80e5c5
+l2-128fx sml2      gcc   iso   #1   365.5 us  cyc  131,584 ins   68,820  I: l1i_m  51,915 lines  1,276 l2i_m 18,874 -> stall  40.4% (L2 27.5%)  D: l1d_m  2,540 l2d_m  1,250  hash ba80e5c5
+l2-128fx sml2      gcc   real  #0   759.7 us  cyc  273,494 ins  187,867  I: l1i_m  63,889 lines  1,343 l2i_m 24,254 -> stall  23.9% (L2 17.0%)  D: l1d_m  4,623 l2d_m  1,800  hash 4b8fb0ed
+l2-128fx sml2      gcc   real  #1   759.8 us  cyc  273,545 ins  187,866  I: l1i_m  63,935 lines  1,344 l2i_m 24,259 -> stall  23.9% (L2 17.0%)  D: l1d_m  4,629 l2d_m  1,806  hash 4b8fb0ed
+l2-128fx sml2      gcc   m1off #0   378.3 us  cyc  136,172 ins   71,198  I: l1i_m  53,574 lines  1,312 l2i_m 19,551 -> stall  40.3% (L2 27.6%)  D: l1d_m  2,529 l2d_m  1,233  hash ba80e5c5
+l2-128fx sml2      gcc   m1off #1   378.4 us  cyc  136,210 ins   71,199  I: l1i_m  53,624 lines  1,312 l2i_m 19,580 -> stall  40.3% (L2 27.6%)  D: l1d_m  2,517 l2d_m  1,231  hash ba80e5c5
+l2-128fx sml2      ours  iso   #0   392.4 us  cyc  141,248 ins   60,487  I: l1i_m  71,233 lines  1,261 l2i_m 28,902 -> stall  51.3% (L2 39.3%)  D: l1d_m  2,513 l2d_m  1,249  hash ba80e5c5
+l2-128fx sml2      ours  iso   #1   393.0 us  cyc  141,495 ins   60,488  I: l1i_m  71,480 lines  1,261 l2i_m 29,024 -> stall  51.4% (L2 39.4%)  D: l1d_m  2,508 l2d_m  1,246  hash ba80e5c5
+l2-128fx sml2      ours  real  #0   772.1 us  cyc  277,964 ins  179,522  I: l1i_m  79,651 lines  1,326 l2i_m 32,410 -> stall  29.1% (L2 22.4%)  D: l1d_m  4,359 l2d_m  1,788  hash 4b8fb0ed
+l2-128fx sml2      ours  real  #1   772.1 us  cyc  277,973 ins  179,525  I: l1i_m  79,646 lines  1,325 l2i_m 32,403 -> stall  29.1% (L2 22.4%)  D: l1d_m  4,366 l2d_m  1,790  hash 4b8fb0ed
+l2-128fx sml2      ours  m1off #0   407.9 us  cyc  146,849 ins   62,867  I: l1i_m  73,927 lines  1,296 l2i_m 30,129 -> stall  51.2% (L2 39.4%)  D: l1d_m  2,495 l2d_m  1,239  hash ba80e5c5
+l2-128fx sml2      ours  m1off #1   407.9 us  cyc  146,827 ins   62,867  I: l1i_m  73,907 lines  1,296 l2i_m 30,122 -> stall  51.2% (L2 39.4%)  D: l1d_m  2,499 l2d_m  1,234  hash ba80e5c5
