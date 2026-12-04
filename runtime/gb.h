@@ -140,6 +140,9 @@ struct gb {
   /* host builds with -DGB_PROFILE: called before each interpreted instruction */
   void (*on_insn)(gb_t *g, uint16_t pc);
   void (*on_irq)(gb_t *g, uint16_t ret_pc); /* an interrupt is dispatched; ret_pc is where its RETI will return */
+  /* GBRV-002 Phase B: another engine for compiled code (hir/gbx.c, the book's Host IR compiled to RV32). The
+   * dispatcher calls it at the point where it would look up a block; it returns 1 if it ran anything. NULL: none. */
+  int (*slice)(gb_t *g);
   /* host test hook: called around each compiled block (lockstep checking) */
   void (*on_block)(gb_t *g, const gb_block_ent *b, int after);
   void *user;

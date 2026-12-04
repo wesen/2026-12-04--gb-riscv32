@@ -12,6 +12,7 @@
  *   stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear]
  *   run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY]   reset, then run unpaced with scripted input,
  *                                                    printing "#HASH frame hash" every EVERY frames
+ *   engine book|gcc (GBRV-002: the book's RV32 image or our gcc regions for compiled mode)
  *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot
  *   pie test [N] [SEED] | pie bench [FRAMES]        (GBRV_PIE builds) the PIE renderer checked against words,
  *                                                    and the renderers and PIE operations timed alone
@@ -32,6 +33,9 @@
 #include "gb.h"
 #include "gb_script.h"
 #include "gbrv_games.h"
+#ifdef GBRV_HIR
+#include "gbx.h"
+#endif
 #include "kbd.h"
 #include "lcd.h"
 
@@ -48,7 +52,7 @@ static QueueHandle_t cmdq;
 /* Frame hand-off, a triple buffer: emu writes tb[tb_back] and swaps it with tb_mid; the lcd task swaps tb_mid with
  * tb_front when a newer frame is there and draws tb_front. The lcd task always draws the newest finished frame, and
  * neither side waits for the other. ("lcd sync skip" restores the old rule: offer a frame only when the lcd is idle.) */
-static uint8_t tb[3][PPU_W * PPU_H];
+static uint8_t (*tb)[PPU_W * PPU_H]; /* 3 x 23,040 bytes in PSRAM (allocated in app_main): internal RAM is scarce */
 static int tb_back = 0, tb_mid = 1, tb_front = 2;
 static volatile int tb_fresh, disp_busy, lcd_enabled = 1, lcd_skip;
 static portMUX_TYPE tb_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -90,7 +94,7 @@ static int two_sided(char *out, const char *left, const char *right) {
 static void draw_help(void) {
   char l[4][64];
   snprintf(l[0], 64, "GAME  %s", short_name());
-  snprintf(l[1], 64, "MODE  %s %u%%", G.use_blocks ? "COMPILED" : "INTERP", (unsigned)bar_share);
+  snprintf(l[1], 64, "MODE  %s %u%%", G.slice ? "BOOK RV32" : G.use_blocks ? "COMPILED" : "INTERP", (unsigned)bar_share);
   snprintf(l[2], 64, "DRAW  %s  SPI %uMHZ", renderer_name, (unsigned)(lcd_actual_khz() / 1000));
   snprintf(l[3], 64, "CPU   %u.%u%% OF CORE 1", (unsigned)(bar_load_x10 / 10), (unsigned)(bar_load_x10 % 10));
   const char *page[20] = {
@@ -116,7 +120,8 @@ static void draw_bars(void) {
   }
   int compiled = G.use_blocks;
   /* top: GAME .... MODE RENDERER, the mode green (compiled) or orange (interpreted), the renderer light blue */
-  const char *mode = compiled ? "COMPILED" : "INTERP";
+  const char *mode = G.slice ? "BOOK" : compiled ? "COMPILED" : "INTERP";
+  compiled = compiled || G.slice != NULL;
   char mr[32];
   snprintf(mr, sizeof mr, "%s  %s", mode, renderer_name);
   int split = two_sided(top, short_name(), mr);
@@ -176,6 +181,31 @@ static void set_renderer(const char *name) {
   else { G.span = ppu_span_words; renderer_name = "words"; }
 }
 
+/* GBRV-002 Phase B: which engine runs compiled code. 0: our gcc-compiled regions (gb_run.c's blocks); 1: the book's
+ * Host IR regions compiled to RV32 by the book's own backend (hir/gbx.c), for games that link an image; what the
+ * image cannot run falls back to the interpreter, so the two engines can be compared alone. */
+static int engine_book;
+
+static const char *mode_name(void) { return G.slice ? "book" : G.use_blocks ? "compiled" : "interp"; }
+
+/* compiled: the selected engine; otherwise the interpreter alone */
+static void apply_mode(int compiled) {
+#ifdef GBRV_HIR
+  const gbrv_game *gm = cur_game >= 0 ? &gbrv_games[cur_game] : NULL;
+  if (compiled && engine_book && gm && gm->hir) {
+    gbx_use(&G, (const gbx_program *)gm->hir);
+    G.slice = gbx_slice;
+    G.use_blocks = 0;
+    status_dirty = 1;
+    return;
+  }
+  gbx_use(&G, NULL);
+#endif
+  G.slice = NULL;
+  G.use_blocks = G.prog && compiled;
+  status_dirty = 1;
+}
+
 static int load_game(int i) {
   if (i < 0 || i >= gbrv_ngames) return -1;
   const gbrv_game *gm = &gbrv_games[i];
@@ -188,7 +218,7 @@ static int load_game(int i) {
     miss_bits_n = n / 8 + 1;
     miss_bits = heap_caps_calloc(miss_bits_n, 1, MALLOC_CAP_SPIRAM);
   }
-  int use_blocks = cur_game == i ? G.use_blocks : 1;
+  int use_blocks = cur_game == i ? (G.use_blocks || G.slice != NULL) : 1; /* compiled (either engine) or not */
   int rc = gb_init(&G, rom_copy, n, gm->prog);
   if (rc) { printf("gb_init failed: %d\n", rc); return rc; }
   if (gm->prog && gm->prog->rom_crc32 != gb_crc32(rom_copy, n)) {
@@ -199,10 +229,11 @@ static int load_game(int i) {
   G.on_miss = on_miss;
   set_renderer(renderer_name);
   cur_game = i;
+  apply_mode(use_blocks);
   memset(&win, 0, sizeof win);
   win.t0 = esp_timer_get_time();
   printf("#GBRV {\"ev\":\"game\",\"name\":\"%s\",\"title\":\"%s\",\"rom\":%" PRIu32 ",\"crc32\":\"%08" PRIx32
-         "\",\"compiled\":%d}\n", gm->name, gm->title, n, gb_crc32(rom_copy, n), G.use_blocks);
+         "\",\"compiled\":%d}\n", gm->name, gm->title, n, gb_crc32(rom_copy, n), G.use_blocks || G.slice != NULL);
   return 0;
 }
 
@@ -256,8 +287,8 @@ static void lcd_task(void *arg) {
 static void offer_frame(void) {
   if (!lcd_enabled || (lcd_skip && disp_busy)) return;
   uint8_t *dst = tb[tb_back]; /* only emu touches tb_back */
-  if (G.lcd_on) memcpy(dst, G.ppu.fb, sizeof tb[0]);
-  else memset(dst, 0, sizeof tb[0]);
+  if (G.lcd_on) memcpy(dst, G.ppu.fb, PPU_W * PPU_H);
+  else memset(dst, 0, PPU_W * PPU_H);
   taskENTER_CRITICAL(&tb_mux);
   int t = tb_back; tb_back = tb_mid; tb_mid = t; tb_fresh = 1;
   taskEXIT_CRITICAL(&tb_mux);
@@ -275,7 +306,7 @@ static void print_stats(const char *ev) {
          "\"emu_us_max\":%" PRIu32 ",\"load\":%.3f,\"compiled_share\":%.4f,\"lcd_fps\":%.1f,\"lcd_lines\":%.0f,"
          "\"lcd_khz\":%" PRIu32 ",\"lcd_us\":%.0f,\"frames\":%" PRIu32
          ",\"kbd\":%d,\"heap_int\":%u,\"heap_psram\":%u}\n",
-         ev, cur_game >= 0 ? gbrv_games[cur_game].name : "-", G.use_blocks ? "compiled" : "interp", renderer_name,
+         ev, cur_game >= 0 ? gbrv_games[cur_game].name : "-", mode_name(), renderer_name,
          secs > 0 ? win.frames / secs : 0, win.frames ? (double)win.emu_us / win.frames : 0, win.emu_us_max,
          win.frames ? (double)win.emu_us / win.frames / FRAME_US : 0, bc + ic > 0 ? bc / (bc + ic) : 0,
          secs > 0 ? disp_frames / secs : 0, disp_frames ? (double)disp_lines / disp_frames : 0, lcd_actual_khz(),
@@ -344,7 +375,7 @@ static void run_script(uint32_t frames, const char *keys, uint32_t seed, uint32_
          ",\"us\":%" PRIu64 ",\"fps\":%.1f,\"us_per_frame\":%.1f,\"realtime_x\":%.2f,\"hash\":\"%08" PRIx32
          "\",\"cyc\":%" PRIu32 ",\"blocks_run\":%" PRIu64 ",\"compiled_share\":%.4f,\"interp_insns\":%" PRIu64
          ",\"lookups\":%" PRIu64 ",\"lookup_misses\":%" PRIu64 ",\"irqs\":%" PRIu64 "}\n",
-         gbrv_games[cur_game].name, G.use_blocks ? "compiled" : "interp", renderer_name, frames, us,
+         gbrv_games[cur_game].name, mode_name(), renderer_name, frames, us,
          frames * 1e6 / (double)us, us / (double)frames, FRAME_US * frames / (double)us, gb_frame_hash(&G), G.cyc,
          s->blocks_run, run > 0 ? s->block_cycles / run : 0, s->interp_insns, s->lookups, s->lookup_misses, s->irqs);
 }
@@ -371,8 +402,12 @@ static void command(char *line) {
   } else if (!strcmp(c, "reset")) {
     load_game(cur_game);
   } else if (!strcmp(c, "mode") && argc > 1) {
-    G.use_blocks = G.prog && !strcmp(argv[1], "compiled");
-    printf("mode %s\n", G.use_blocks ? "compiled" : "interp");
+    apply_mode(!strcmp(argv[1], "compiled") || !strcmp(argv[1], "book"));
+    printf("mode %s\n", mode_name());
+  } else if (!strcmp(c, "engine") && argc > 1) {
+    engine_book = !strcmp(argv[1], "book");
+    apply_mode(G.use_blocks || G.slice != NULL);
+    printf("engine %s, mode %s\n", engine_book ? "book" : "gcc", mode_name());
   } else if (!strcmp(c, "keys") && argc > 1) {
     con_keys = strcmp(argv[1], "none") ? gb_key_bits(argv[1]) : 0;
   } else if (!strcmp(c, "press") && argc > 2) {
@@ -457,7 +492,7 @@ static void emu_task(void *arg) {
     case KBD_CMD_GAME1: load_game(0); break;
     case KBD_CMD_GAME2: load_game(1); break;
     case KBD_CMD_GAME3: load_game(2); break;
-    case KBD_CMD_MODE: G.use_blocks = G.prog && !G.use_blocks; status_dirty = 1; print_stats("mode"); break;
+    case KBD_CMD_MODE: apply_mode(!(G.use_blocks || G.slice)); print_stats("mode"); break;
     case KBD_CMD_RENDERER: {
 #ifdef GBRV_PIE
       static const char *R[] = {"words", "packed", "span", "ref", "pie"};
@@ -530,6 +565,8 @@ void app_main(void) {
   cmdq = xQueueCreate(8, 256);
   console_start(on_line);
   ESP_LOGI(TAG, "gbrv-p4: %d games, gb_t %u bytes", gbrv_ngames, (unsigned)sizeof(gb_t));
+  tb = heap_caps_calloc(3, PPU_W * PPU_H, MALLOC_CAP_SPIRAM);
+  assert(tb);
   kbd_start();
   xTaskCreatePinnedToCore(lcd_task, "lcd", 4096, NULL, 4, &lcd_h, 0);
   xTaskCreatePinnedToCore(emu_task, "emu", 16384, NULL, 5, NULL, 1);

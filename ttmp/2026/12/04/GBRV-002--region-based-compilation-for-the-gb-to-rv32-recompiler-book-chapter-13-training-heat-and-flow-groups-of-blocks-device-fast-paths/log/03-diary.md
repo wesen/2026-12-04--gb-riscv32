@@ -330,3 +330,124 @@ small unifdef (`scripts/20-unifdef-fp.py`) and measured it on the board: the CPU
 
 ### Technical details
 - Whole frame with PIE: 3.3-4.2% of one core (696 / 558 / 672 µs of 16,742).
+
+## Step 6: Resumed after a crash — Phase B step 3 had landed, steps 1-2 were in flight
+
+The session crashed while the Phase B subagent (diary log/02) was working. On resuming I found its Step 10 committed
+(1678dbc: the book's Host IR regions run inside our runtime through C glue and are identical to our runtime on every
+one of 8,000 frames for all three games on x86), and the RV32 output stage (steps 1-2) uncommitted and unrecorded:
+`hir/asm.js`, `hir/rv32/{index,select}.js`, a one-line change to `hir/build.js`, ticket scripts 22 and 23. I resumed
+the subagent with the instruction to establish what state those files are in, record it, and finish steps 1-2.
+
+### Prompt Context
+**User prompt (verbatim):** "sorry we crashed, resume"
+**Assistant interpretation:** Find out what survived and continue where the work stopped.
+**Inferred user intent:** No lost work, no duplicated work.
+**Commit (code):** N/A (state check)
+
+### What I did
+- `git log`, `git status`: last commit 1678dbc; untracked `hir/asm.js`, `hir/rv32/`, scripts 22-23; modified
+  `hir/build.js`.
+- Read log/02 Step 10 (results above; 26-43% of the image's slices ran nothing — a cost on the P4).
+- SendMessage to the Phase B subagent: check, record (its Step 11), finish steps 1-2, commit, report what step 4 needs.
+- Board check: `/dev/serial/by-id/` holds only `usb-1a86_USB_Serial-if00-port0 -> ../../ttyUSB0` (the unrelated CH340);
+  the PicoCalc's CH343 (`usb-1a86_USB_Single_Serial_5B61091051-if00`) is not enumerated.
+
+### Why
+- Resuming the same subagent keeps its context of the book's backend; a fresh agent would have to rebuild it.
+
+### What worked
+- Nothing was lost: every completed step was committed.
+
+### What didn't work
+- The board is not reachable over USB at the moment (above).
+
+### What I learned
+- Committing at each validated boundary made the crash cheap.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- N/A
+
+### What should be done in the future
+- Board work (Phase B step 4) needs the PicoCalc connected and powered.
+
+### Code review instructions
+- N/A
+
+### Technical details
+- N/A
+
+## Step 7: Phase B step 4 — the book's RV32 runs Super Mario Land on the chip, frame for frame; twice gcc's time
+
+The Phase B subagent finished steps 1-2 (commit 6056d5e: selection fork with symbolic data addresses, `.S` printer,
+all three games assembled by riscv32-esp-elf-gcc and identical to the book's FullMachine for 300 frames in the book's
+RV32 interpreter). I linked Super Mario Land's image into the firmware behind a dispatcher hook and an `engine
+book|gcc` console switch. The first flash boot-looped (internal RAM); after freeing internal RAM the book's RV32
+matched the host on all 8,000 frames, and ran 414.5 µs per frame without drawing against 206.6 µs for our gcc regions.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1; during the step the user pasted the subagent's report and asked "is what the
+agent says? what's needed?", and asked "how do we fix it?" / "what does it mean for a slice to come enmpty?" about the
+empty slices.
+**Assistant interpretation:** Do step 4 (link, verify, measure on the chip); explain the empty slices and their fix.
+**Inferred user intent:** See the book's own compiler output running on the PicoCalc, and know how it compares.
+**Commit (code):** see the commit after this entry — "Phase B step 4: the book's RV32 image for SML linked into the
+firmware ..."
+
+### What I did
+- `node hir/build.js --rom ".../Super Mario Land (World) (Rev 1).gb" --name sml --asm`: 21.86 s, max RSS 1,241,436 KB.
+- `runtime/gb.h`: `int (*slice)(gb_t *g)`; `runtime/gb_run.c`: after the horizon, `if (g->slice && g->slice(g))
+  { g->resync = 0; continue; }`.
+- `firmware/main/CMakeLists.txt`: `GBRV_HIR_GAMES` (default `sml`); for each such game whose
+  `build/games/GAME/hir/GAME.S` exists: the `.S`, `GAME.prog.rv32.c`, `hir/gbx.c`, include `hir/`, `-DGBRV_HIR`;
+  `gbrv_game.hir` in the generated registry.
+- `firmware/main/app_main.c`: `engine book|gcc`; `apply_mode()` (book: `gbx_use` + `G.slice = gbx_slice`,
+  `use_blocks = 0`, so what the image cannot run is interpreted); mode `book` in stats/run JSON and BOOK in the status
+  bar; reloads keep the mode.
+- `scripts/24-board-hash-list.py GAME ENGINE MODE REF [FRAMES]`: hash after every frame on the board, compared with a
+  host list.
+
+### Why
+- The hook replaces the subagent's copy of the frame loop, so there is one dispatcher; `G.slice = NULL` is the gcc
+  engine, so both engines are compared on the same firmware.
+
+### What worked
+- Image 5,277,856 bytes (3,467,424 before), fits the 8 MB partition.
+- `24-board-hash-list.py sml book compiled build/hir/ref/sml-compiled.txt 8000`: "8000 frames compared ... 0 differ".
+- `bench sml 3000 none,pie` (µs per frame, compiled / interp): book 414.5 / 612.3 (none), 784.6 / 970.7 (pie); gcc
+  206.6 / 612.2 (none), 561.4 / 970.8 (pie). Hashes equal across engines.
+- Host per-frame hash lists still identical after the hook (`19-hash-lists.sh check`).
+
+### What didn't work
+- First flash: boot loop, "assert failed: lcd_init lcd.c:97 (bounce[i])" about a second after each boot: the two 32 KB
+  DMA bounce buffers no longer fitted in internal RAM (the image's 32 KB state in `.bss`, the 256 KB L2 cache, the
+  69 KB triple buffer, `gb_t`). Commands sent in the window before the crash were answered, which first looked like the
+  book engine crashing. Fix: bounce buffers 20,480 bytes (the largest transfer), triple buffer in PSRAM. Internal heap
+  afterwards 164 KB.
+
+### What I learned
+- The book's code is correct on the chip (bit-identical over 8,000 frames) but takes twice gcc's time for the CPU
+  part. Candidates, not yet separated: code size (1.07 MB of text with RVC against 392 KB for gcc's regions of the same
+  game: instruction fetch dominated on this chip in Step 3), the book's code generation, per-slice copying (registers,
+  127 bytes of HRAM each way), and empty slices (43% of slices on x86).
+
+### What was tricky to build
+- Telling a boot loop from an engine crash: the console showed answers to commands between reboots.
+
+### What warrants a second pair of eyes
+- `apply_mode` and `load_game` together: every path that changes game or mode must leave `G.slice` consistent with
+  `engine_book`.
+
+### What should be done in the future
+- Separate the causes: compile the same module's flat C (`toC`) with riscv32 gcc (plan step 5); a C-side entry table
+  to skip empty slices; HRAM shared instead of copied; smaller region tables.
+
+### Code review instructions
+- `firmware/main/app_main.c` `apply_mode`, `engine`; `runtime/gb_run.c` hook; `scripts/24-board-hash-list.py`.
+
+### Technical details
+- Board run summary (book, hash every frame, serial-bound): `"blocks_run":90763,"compiled_share":0.9395,
+  "interp_insns":753251` over 8000 frames.

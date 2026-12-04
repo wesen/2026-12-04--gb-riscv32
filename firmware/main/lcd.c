@@ -22,8 +22,11 @@
 #define PIN_CS 7
 #define PIN_DC 24
 #define PIN_RST 25
-#define CHUNK 32768
-#define GB_ROWS_PER_CHUNK 16 /* 16 Game Boy lines = 32 panel rows of 320 pixels = 20480 bytes */
+/* A bounce buffer holds one transaction: 16 Game Boy lines = 32 panel rows of 320 pixels = 20480 bytes (a multiple of
+ * the 64-byte cache line). It was 32 KB; internal DMA-capable RAM is scarce once the L2 cache is 256 KB and an RV32
+ * image keeps its state in internal RAM (GBRV-002: "assert failed: lcd_init lcd.c:97 (bounce[i])" boot loop). */
+#define CHUNK 20480
+#define GB_ROWS_PER_CHUNK 16
 
 static const char *TAG = "lcd";
 static spi_device_handle_t dev;
