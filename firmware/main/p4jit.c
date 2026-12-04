@@ -175,7 +175,7 @@ static gb_bank_blocks p4_bb[P4_MAXBANKS];
 static gb_block_ent *p4_ents[P4_MAXBANKS];
 static uint32_t p4_cap[P4_MAXBANKS];
 static volatile int p4_ready;
-static uint32_t p4_installed, p4_installed_blocks;
+static uint32_t p4_installed, p4_installed_blocks, p4_device_blocks;
 
 typedef struct { uint16_t k, n; uint32_t fn; int32_t *ents; } p4_pending_t;
 #define NPEND 512
@@ -192,7 +192,10 @@ static uint32_t nregions;
 
 const gb_program *p4_program(uint32_t crc) { return p4_ready && p4_prog.rom_crc32 == crc ? &p4_prog : NULL; }
 
-static void insert(uint32_t bank, uint16_t pc, uint16_t maxcyc, uint16_t entry, gb_block_fn fn) {
+static volatile int p4_flush; /* the tables changed outside p4_drain ("p4 base"): the next drain clears the cache */
+static uint32_t p4_base_blocks;
+/* keep: an entry already there (a region compiled on the chip) is not replaced */
+static void insert_ex(uint32_t bank, uint16_t pc, uint16_t maxcyc, uint16_t entry, gb_block_fn fn, int keep) {
   if (bank >= p4_prog.nbanks) return;
   gb_block_ent *e = p4_ents[bank];
   uint32_t n = p4_bb[bank].n, lo = 0, hi = n;
@@ -201,7 +204,10 @@ static void insert(uint32_t bank, uint16_t pc, uint16_t maxcyc, uint16_t entry, 
     if (e[mid].pc < pc) lo = mid + 1;
     else hi = mid;
   }
-  if (lo < n && e[lo].pc == pc) { e[lo].maxcyc = maxcyc; e[lo].entry = entry; e[lo].fn = fn; return; }
+  if (lo < n && e[lo].pc == pc) {
+    if (!keep) { e[lo].maxcyc = maxcyc; e[lo].entry = entry; e[lo].fn = fn; }
+    return;
+  }
   if (n >= p4_cap[bank]) return;
   memmove(&e[lo + 1], &e[lo], (n - lo) * sizeof *e);
   e[lo].pc = pc;
@@ -212,8 +218,13 @@ static void insert(uint32_t bank, uint16_t pc, uint16_t maxcyc, uint16_t entry, 
   p4_installed_blocks++;
 }
 
+static void insert(uint32_t bank, uint16_t pc, uint16_t maxcyc, uint16_t entry, gb_block_fn fn) {
+  insert_ex(bank, pc, maxcyc, entry, fn, 0);
+}
+
 int p4_drain(gb_t *g) {
-  if (pend_r == pend_w) return 0;
+  if (pend_r == pend_w && !p4_flush) return 0;
+  p4_flush = 0;
   int n = 0;
   for (;;) {
     taskENTER_CRITICAL(&pend_mux);
@@ -226,6 +237,7 @@ int p4_drain(gb_t *g) {
       insert((uint32_t)x[0], (uint16_t)x[1], (uint16_t)x[2], (uint16_t)x[3], (gb_block_fn)p.fn);
     }
     if (p.k < nregions) compiled[p.k] = 1;
+    p4_device_blocks += p.n;
     heap_caps_free(p.ents);
     p4_installed++;
     n++;
@@ -257,8 +269,10 @@ void p4_on_miss(uint32_t bank, uint16_t pc) {
 /* ------------------------------------------------------------------ the game */
 static const char *game_name;
 static const uint8_t *game_rom;
+static const gb_program *game_ours;
 static uint32_t game_rom_size, game_crc;
-void p4_set_game(const char *name, const uint8_t *rom, uint32_t rom_size, uint32_t crc) {
+void p4_set_game(const char *name, const uint8_t *rom, uint32_t rom_size, uint32_t crc, const gb_program *ours) {
+  game_ours = ours;
   game_name = name;
   game_rom = rom;
   game_rom_size = rom_size;
@@ -460,7 +474,7 @@ JSFN(js_program) {
   }
   miss_count = heap_caps_calloc(nregions + 1, sizeof *miss_count, MALLOC_CAP_SPIRAM);
   compiled = heap_caps_calloc(nregions + 1, 1, MALLOC_CAP_SPIRAM);
-  p4_installed = p4_installed_blocks = 0;
+  p4_installed = p4_installed_blocks = p4_device_blocks = p4_base_blocks = 0;
   __sync_synchronize();
   p4_ready = 1;
   return JS_TRUE;
@@ -630,10 +644,30 @@ void p4_command(int argc, char **argv) {
     printf("p4: stop requested (the compiler stops after its current region)\n");
     return;
   }
+  if (!strcmp(argv[0], "p4") && argc > 2 && !strcmp(argv[1], "base") && !strcmp(argv[2], "ours")) {
+    /* For a like-for-like bench: every block not compiled on the chip gets the AOT Stage 1 engine's entry (the same
+     * regions and entries: the records come from the same discovery and grouping); regions compiled later replace
+     * theirs. Runs on the emu task between frames; the caller's p4_drain clears the lookup cache. */
+    if (!p4_ready || !game_ours || game_ours->rom_crc32 != p4_prog.rom_crc32 || game_ours->nbanks != p4_prog.nbanks) {
+      printf("p4 base ours: needs \"p4 load\" first and the ours engine for this game\n");
+      return;
+    }
+    uint32_t before = p4_installed_blocks;
+    for (uint32_t b = 0; b < game_ours->nbanks; b++)
+      for (uint32_t i = 0; i < game_ours->banks[b].n; i++) {
+        const gb_block_ent *x = &game_ours->banks[b].ents[i];
+        insert_ex(b, x->pc, x->maxcyc, x->entry, x->fn, 1);
+      }
+    p4_base_blocks += p4_installed_blocks - before;
+    p4_flush = 1;
+    printf("#P4 {\"ev\":\"base\",\"engine\":\"ours\",\"blocks\":%u}\n", (unsigned)(p4_installed_blocks - before));
+    return;
+  }
   if (!strcmp(argv[0], "p4") && argc > 1 && !strcmp(argv[1], "cache")) {
-    printf("#P4 {\"ev\":\"cache\",\"base\":\"%p\",\"used\":%u,\"size\":%u,\"installed\":%u,\"blocks\":%u,\"pending\":%u}\n",
-           cc_base, (unsigned)cc_used, (unsigned)CC_BYTES, (unsigned)p4_installed, (unsigned)p4_installed_blocks,
-           (unsigned)(pend_w - pend_r));
+    printf("#P4 {\"ev\":\"cache\",\"base\":\"%p\",\"used\":%u,\"size\":%u,\"installed\":%u,\"blocks\":%u,\"aot_blocks\":%u,"
+           "\"pending\":%u}\n",
+           cc_base, (unsigned)cc_used, (unsigned)CC_BYTES, (unsigned)p4_installed,
+           (unsigned)p4_device_blocks, (unsigned)p4_base_blocks, (unsigned)(pend_w - pend_r));
     return;
   }
   job_t j = {{0}, 1};

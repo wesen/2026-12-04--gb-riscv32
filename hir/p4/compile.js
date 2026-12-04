@@ -66,7 +66,9 @@ function compileRegion(rom, rec, k, { L, tag, verify = true, clock = Date.now, p
   if (verify) IR.verify(m);
   const stats = { blocks: group.length, insns: group.reduce((s, b) => s + b.insns.length, 0), hirBefore: count(m) };
   lap('build');
-  let o = P.optimize(m, P.O2).m;
+  const o2 = P.optimize(m, P.O2);
+  let o = o2.m;
+  stats.passMs = o2.ms; // milliseconds per pass name (summed over repeats), by the book's optimize()
   if (verify) IR.verify(o);
   lap('o2');
   const want = new Set(post.split(','));

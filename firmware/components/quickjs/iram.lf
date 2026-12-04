@@ -1,0 +1,45 @@
+# GBRV-004 Stage 3: QuickJS's hottest functions in internal RAM (built with -D GBRV_QJS_IRAM=1). The list is the top
+# of a host profile of the compiler bundle compiling SML region 0 (callgrind, ticket scripts/59-qjs-hot-functions.js):
+# 36 functions, about 56 KB of RV32 code, about 85% of the interpreter's instructions in that workload (JS_CallInternal
+# alone, 35.5 KB, is 37%). Static functions that GCC renamed (.isra, .constprop) are left out. With XIP from PSRAM the
+# firmware's code is fetched through the L2 cache from PSRAM, where it competes with the compiler's 10 MB heap; code
+# in internal RAM is not.
+[mapping:quickjs_iram]
+archive: libquickjs.a
+entries:
+    quickjs:JS_CallInternal (noflash)
+    quickjs:JS_GetPropertyInternal (noflash)
+    quickjs:__js_malloc (noflash)
+    quickjs:js_call_c_function (noflash)
+    quickjs:__js_free (noflash)
+    quickjs:JS_DefineProperty (noflash)
+    quickjs:js_array_iterator_next (noflash)
+    quickjs:JS_CreateProperty (noflash)
+    quickjs:free_gc_object (noflash)
+    quickjs:JS_NewObjectFromShape (noflash)
+    quickjs:JS_GetPropertyValue (noflash)
+    quickjs:map_hash_key (noflash)
+    quickjs:get_line_col_cached (noflash)
+    quickjs:JS_IteratorNext2 (noflash)
+    quickjs:JS_IteratorNext (noflash)
+    quickjs:js_array_every (noflash)
+    quickjs:__JS_AtomToValue (noflash)
+    quickjs:hash_string (noflash)
+    quickjs:js_map_get (noflash)
+    quickjs:__JS_FreeValueRT (noflash)
+    quickjs:add_property (noflash)
+    quickjs:JS_GetOpaque2 (noflash)
+    quickjs:JS_ToInt32Free (noflash)
+    quickjs:js_free_shape (noflash)
+    quickjs:JS_NewObjectProtoClass (noflash)
+    quickjs:js_binary_logic_slow (noflash)
+    quickjs:JS_GetIterator (noflash)
+    quickjs:JS_HasProperty (noflash)
+    quickjs:JS_DefinePropertyValue (noflash)
+    quickjs:JS_ToNumberHintFree (noflash)
+    quickjs:__js_realloc (noflash)
+    quickjs:JS_TryGetPropertyInt64 (noflash)
+    quickjs:JS_DefinePropertyValueValue (noflash)
+    quickjs:add_shape_property (noflash)
+    quickjs:JS_GetOwnPropertyInternal (noflash)
+    quickjs:JS_FreeValue (noflash)

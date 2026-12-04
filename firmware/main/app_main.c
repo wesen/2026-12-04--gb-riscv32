@@ -289,7 +289,7 @@ static int load_game(int i) {
   if (rc) { printf("gb_init failed: %d\n", rc); return rc; }
   cur_crc = gb_crc32(rom_copy, n);
 #ifdef GBRV_P4JIT
-  p4_set_game(gm->name, gm->rom_start, n, cur_crc);
+  p4_set_game(gm->name, gm->rom_start, n, cur_crc, gm->ours);
 #endif
   if (gm->prog && gm->prog->rom_crc32 != gb_crc32(rom_copy, n)) {
     printf("program %s does not match its ROM; interpreting\n", gm->name);

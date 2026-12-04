@@ -53,7 +53,7 @@ function init() {
   return S;
 }
 
-function compileOne(k) {
+function compileOne(k, src = 'list') {
   const s = init();
   if (s.done.has(k) || s.failed.has(k)) return null;
   if (!(k >= 0 && k < s.rec.regions.length)) throw new Error(`p4: no region ${k}`);
@@ -96,7 +96,7 @@ function compileOne(k) {
   ms.place = r1(t3 - t2);
   const h = P4.heap();
   const gc = h.gcs !== undefined ? { gcs: h.gcs - h0.gcs, gcMs: r1(h.gc_ms - h0.gc_ms) } : {};
-  emit({ ev: 'region', k, blocks: r.stats.blocks, insns: r.stats.insns, ms, totalMs: r1(t3 - t0), addr: hex(base), size: e.size, insts: e.insts, crc: hex(crc32(e.bytes)), heapPeakKB: Math.round(h.peak / 1024), ...gc });
+  emit({ ev: 'region', k, src, blocks: r.stats.blocks, insns: r.stats.insns, ms, passMs: r.stats.passMs, totalMs: r1(t3 - t0), addr: hex(base), size: e.size, insts: e.insts, crc: hex(crc32(e.bytes)), heapPeakKB: Math.round(h.peak / 1024), ...gc });
   return e;
 }
 
@@ -119,12 +119,14 @@ function run(list, background) {
   for (;;) {
     if (P4.stopped()) break;
     let k = background ? P4.wanted() : -1;
+    let src = 'miss';
     if (k < 0 || s.done.has(k) || s.failed.has(k)) {
+      src = background ? 'heat' : 'list';
       while (todo.length && (s.done.has(todo[0]) || s.failed.has(todo[0]))) todo.shift();
       if (!todo.length) break;
       k = todo.shift();
     }
-    if (compileOne(k)) n++;
+    if (compileOne(k, src)) n++;
   }
   emit({ ev: 'done', compiled: n, ms: Math.round(P4.now() - t0), total: s.done.size, failed: [...s.failed.keys()], bytes: s.bytes, compileMs: Math.round(s.ms) });
 }

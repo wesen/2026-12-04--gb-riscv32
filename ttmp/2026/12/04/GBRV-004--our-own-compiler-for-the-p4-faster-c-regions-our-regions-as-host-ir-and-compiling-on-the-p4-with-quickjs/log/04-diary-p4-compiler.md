@@ -558,3 +558,74 @@ needs the same regions compiled in both (next session: more regions, or a p4 pro
 ### Technical details
 `#PERF` (core 1, GBRV-003's counters) of the p4 bench run: `"cyc":340651078,"ins":231705836,"l1i_m":50299536,
 "l2i_m":307867,"l2d_m":419964`; of ours: `"cyc":210722424,"ins":142057993,"l2i_m":1771292,"l2d_m":1255650`.
+
+## Step 8: Between sessions: main merged, QuickJS's hot code in internal RAM, a like-for-like bench mode
+
+Host work while the main agent used the board. I merged main (GBRV-005 sound), rebuilt the Stage 3 firmware with
+`ours` regenerated for the new `gb_t`, and built a variant with QuickJS's 36 hottest functions in internal RAM. I
+checked whether skipping `optimize()`'s deep copy is worth it (no: 1.7%), and added a bench mode that compares device
+code with `ours` on equal terms.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Make step (d) fit the board's 30-minute sessions: a faster compile, and a fair speed
+comparison.
+**Inferred user intent:** As step 1.
+**Commit (code):** see the commit after Step 9
+
+### What I did
+- The main agent's message: "sound (GBRV-005) is merged into main (751be06, then a2acf0e and 9bf7d0f). `g->apu[0x30]`
+  is gone and `gb_apu snd` is now the last field of gb_t, so any `ours` module you generated must be regenerated after
+  `git merge main`. Frame hashes did not change. tools/gbrv.py reset now sends `hold` first: a reset during keyboard
+  polling wedged the keyboard earlier, and the user has power-cycled."
+- `git merge --no-edit main`: conflicts in `firmware/main/CMakeLists.txt` (GBRV_REQUIRES: theirs added
+  `esp_driver_i2s`, mine `quickjs`; kept both) and `firmware/main/app_main.c` (includes: kept `p4jit.h` and
+  `sound.h`). Merge commit `9fcf18e`. The RV32 layout moved one field: `region_blocks` 107720 -> 107672
+  (`build/games/sml/p4/layout.json` regenerated); the device engine reads the layout from the firmware, so only the
+  AOT `ours` module needed regenerating (`56` without `--no-prep`).
+- QuickJS in IRAM: `scripts/59-qjs-hot-functions.js` maps the callgrind profile of the host QuickJS (bundle + region 0)
+  to RV32 symbol sizes: `JS_CallInternal` 35,540 B (37.3% of the instructions), then `JS_GetPropertyInternal` 986 B,
+  `__js_malloc` 272 B, `js_call_c_function` 980 B, ...; the top 40 make 56,802 B and 84.7%.
+  `firmware/components/quickjs/iram.lf` places the 36 without GCC suffixes (`noflash`) when `-D GBRV_QJS_IRAM=1`;
+  `56` builds that variant into `build/fw-p4-iram` when `GBRV_QJS_IRAM=1`. In its ELF `JS_CallInternal` is at
+  0x4ff14748 (internal SRAM) and `.iram0.text` grows from 85,622 to 144,740 bytes.
+- Clone experiment: a bundle with `globalThis.structuredClone = (x) => x` prepended (optimize() then works in place on
+  a module nobody reuses): callgrind, bundle + region 0: 11,292,470,441 instructions with the copy, 11,103,072,833
+  without (-1.7%), same bytes (`"crc":"2cc3c0b6"`). Not worth a semantic shortcut; dropped.
+- `p4 base ours` (`p4jit.c`): every block the chip has not compiled yet gets the AOT `ours` engine's table entry (same
+  discovery and grouping, so the same regions and entries); later installs replace them region by region. With it,
+  engine p4 runs device code for the compiled regions and `ours` for the rest: a like-for-like comparison with `ours`.
+  `p4 cache` now reports device blocks and AOT blocks separately.
+- `hir/p4/device.js`: each region line says why it was compiled (`src`: list, heat, or miss) and carries the per-pass
+  O2 times (`passMs`, from the book's `optimize`). Host check (53 + 54, regions 2-4): "0 differ"; region 2's passes on
+  the host QuickJS: fold 91, gvn 65, ssa 15, dce 10 ms of 214.
+
+### Why
+At about 55 s per hot region the whole game takes over an hour on the chip; the board is shared in 30-minute
+sessions.
+
+### What worked
+Both variants build; partition table unchanged (`72721dc3...571d30`).
+
+### What didn't work
+- Two compound commands (a Python heredoc editing three files; a shell pipeline over `nm` output) were refused by the
+  worktree guard; I used the Edit tool and a numbered script (59) instead.
+
+### What I learned
+- The host's instruction counts (callgrind) put O2 at about 80% of region 0's instructions, but on the chip O2 is 48%
+  of the time: the cleanup and allocation phases (sets and maps over the whole function) are memory-bound there.
+
+### What was tricky to build
+N/A
+
+### What warrants a second pair of eyes
+`iram.lf` takes internal RAM from the heap (59 KB); the p4c task's 80 KB stack must still fit (checked at boot, Step 9).
+
+### What should be done in the future
+N/A
+
+### Code review instructions
+`firmware/components/quickjs/iram.lf`, `p4jit.c` (`p4 base ours`), `scripts/59-qjs-hot-functions.js`.
+
+### Technical details
+N/A

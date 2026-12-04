@@ -8,7 +8,11 @@
 #   3. the C regions (recomp/gbrv-recomp.js) and the Stage 1 regions (hir/ours/build.js --backend book), as
 #      scripts/28-ours-firmware-prep.sh makes them (--no-prep skips 3: they only depend on the ROM and the compiler)
 #   4. idf.py build with GBRV_GAMES=sml GBRV_HIR_GAMES= GBRV_OURS_GAMES=sml GBRV_P4JIT=1
+# GBRV_QJS_IRAM=1 in the environment: QuickJS's hottest functions in internal RAM (components/quickjs/iram.lf), built
+# into build/fw-p4-iram instead.
 set -euo pipefail
+iram=${GBRV_QJS_IRAM:-0}
+B=build/fw-p4; [ "$iram" = 1 ] && B=build/fw-p4-iram
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../../../../../.."
 R="roms/Super Mario Land (World) (Rev 1).gb"
@@ -23,8 +27,8 @@ fi
 set +u
 source "$HOME/esp/esp-idf-5.4.2/export.sh" > /dev/null
 set -u
-nice idf.py -C firmware -B build/fw-p4 -D SDKCONFIG="$PWD/build/fw-p4/sdkconfig" -D "GBRV_GAMES=sml" -D "GBRV_HIR_GAMES=" \
-  -D "GBRV_OURS_GAMES=sml" -D GBRV_P4JIT=1 build 2>&1 | grep -E "error|warning: gbrv|Project build complete|bytes|free" | head -30
-ls -la build/fw-p4/gbrv-p4.bin
-riscv32-esp-elf-size build/fw-p4/gbrv-p4.elf
-sha256sum build/fw-p4/gbrv-p4.bin build/fw-p4/partition_table/partition-table.bin
+nice idf.py -C firmware -B "$B" -D SDKCONFIG="$PWD/$B/sdkconfig" -D "GBRV_GAMES=sml" -D "GBRV_HIR_GAMES=" \
+  -D "GBRV_OURS_GAMES=sml" -D GBRV_P4JIT=1 -D "GBRV_QJS_IRAM=$iram" build 2>&1 | grep -E "error|warning: gbrv|Project build complete|bytes|free" | head -30
+ls -la "$B/gbrv-p4.bin"
+riscv32-esp-elf-size "$B/gbrv-p4.elf"
+sha256sum "$B/gbrv-p4.bin" "$B/partition_table/partition-table.bin"
