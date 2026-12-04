@@ -1,0 +1,8 @@
+iram    8192 B entry 0x4ff082c0 iters  64 lines   8192: stall/line    0.09  l1i_m/line    0.04  l2i_h/line  0.00  l2i_m/line  0.000  (median 132117, min 132115)
+iram   16384 B entry 0x4ff062c0 iters   8 lines   2048: stall/line    1.79  l1i_m/line    1.51  l2i_h/line  0.01  l2i_m/line  0.000  (median 36574, min 36526)
+iram   24576 B entry 0x4ff042c0 iters   8 lines   3072: stall/line   12.15  l1i_m/line   11.08  l2i_h/line  0.01  l2i_m/line  0.000  (median 86598, min 86574)
+iram   32768 B entry 0x4ff022c0 iters   8 lines   4096: stall/line   12.17  l1i_m/line   11.10  l2i_h/line  0.01  l2i_m/line  0.000  (median 115466, min 115454)
+psram   8192 B entry 0x48093940 iters  64 lines   8192: stall/line    0.12  l1i_m/line    0.04  l2i_h/line  0.01  l2i_m/line  0.000  (median 132386, min 132385)
+psram  16384 B entry 0x48091940 iters   8 lines   2048: stall/line    1.93  l1i_m/line    1.68  l2i_h/line  0.30  l2i_m/line  0.000  (median 36852, min 36804)
+psram  24576 B entry 0x4808f940 iters   8 lines   3072: stall/line   12.18  l1i_m/line   11.10  l2i_h/line  2.01  l2i_m/line  0.000  (median 86654, min 86654)
+psram  32768 B entry 0x4808d940 iters   8 lines   4096: stall/line   12.13  l1i_m/line   11.08  l2i_h/line  2.01  l2i_m/line  0.000  (median 115324, min 115322)

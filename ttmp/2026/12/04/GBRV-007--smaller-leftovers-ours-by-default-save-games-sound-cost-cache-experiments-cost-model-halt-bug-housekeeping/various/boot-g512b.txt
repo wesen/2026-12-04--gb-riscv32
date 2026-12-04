@@ -1,0 +1,60 @@
+I (376) esp_image: segment 1: paddr=001a4a1c vaddr=30100000 size=00068h (   104) load
+I (378) esp_image: segment 2: paddr=001a4a8c vaddr=4ff00000 size=0b58ch ( 46476) load
+I (390) esp_image: segment 3: paddr=001b0020 vaddr=48000020 size=520f60h (5377888) map
+I (1282) esp_image: segment 4: paddr=006d0f88 vaddr=4ff0b58c size=09ef8h ( 40696) load
+I (1292) esp_image: segment 5: paddr=006dae88 vaddr=4ff15500 size=03218h ( 12824) load
+I (1300) boot: Loaded app from partition at offset 0x10000
+I (1300) boot: Disabling RNG early entropy source...
+I (1310) hex_psram: vendor id    : 0x0d (AP)
+I (1311) hex_psram: Latency      : 0x01 (Fixed)
+I (1311) hex_psram: DriveStr.    : 0x00 (25 Ohm)
+I (1312) hex_psram: dev id       : 0x03 (generation 4)
+I (1317) hex_psram: density      : 0x07 (256 Mbit)
+I (1321) hex_psram: good-die     : 0x06 (Pass)
+I (1325) hex_psram: SRF          : 0x02 (Slow Refresh)
+I (1330) hex_psram: BurstType    : 0x00 ( Wrap)
+I (1334) hex_psram: BurstLen     : 0x03 (2048 Byte)
+I (1339) hex_psram: BitMode      : 0x01 (X16 Mode)
+I (1344) hex_psram: Readlatency  : 0x04 (14 cycles@Fixed)
+I (1349) hex_psram: DriveStrength: 0x00 (1/1)
+I (1353) MSPI DQS: tuning success, best phase id is 0
+I (1526) MSPI DQS: tuning success, best delayline id is 17
+I esp_psram: Found 32MB PSRAM device
+I esp_psram: Speed: 200MHz
+I (1647) mmu_psram: .rodata xip on psram
+I (2029) mmu_psram: .text xip on psram
+I (2030) hex_psram: psram CS IO is dedicated
+I (2030) cpu_start: Multicore app
+I (2394) esp_psram: SPI SRAM memory test OK
+I (2405) cpu_start: Pro cpu start user code
+I (2405) cpu_start: cpu freq: 360000000 Hz
+I (2405) app_init: Application information:
+I (2406) app_init: Project name:     gbrv-p4
+I (2409) app_init: App version:      2ec5a77-dirty
+I (2414) app_init: Compile time:     Dec  4 2026 17:25:38
+I (2419) app_init: ELF file SHA256:  2ac2060ee...
+I (2424) app_init: ESP-IDF:          v5.4.2
+I (2427) efuse_init: Min chip rev:     v0.1
+I (2431) efuse_init: Max chip rev:     v1.99 
+I (2435) efuse_init: Chip rev:         v1.3
+I (2439) heap_init: Initializing. RAM available for dynamic allocation:
+I (2446) heap_init: At 4FF20E70 len 0001A150 (104 KiB): RAM
+I (2451) heap_init: At 4FF3AFC0 len 00004BF0 (18 KiB): RAM
+I (2456) heap_init: At 30100068 len 00001F98 (7 KiB): TCM
+I (2461) esp_psram: Adding pool of 25659K of PSRAM memory to heap allocator
+I (2468) esp_psram: Adding pool of 60K of PSRAM memory gap generated due to end address alignment of irom to the heap allocator
+I (2479) esp_psram: Adding pool of 45K of PSRAM memory gap generated due to end address alignment of drom to the heap allocator
+I (2491) spi_flash: detected chip: generic
+W (2494) spi_flash: Detected flash size > 16 MB, but access beyond 16 MB is not supported for this flash model yet.
+I (2504) spi_flash: flash io: dio
+I (2508) main_task: Started on CPU0
+I (2511) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
+I (2519) main_task: Calling app_main()
+I (2523) gbrv: gbrv-p4: 3 games, gb_t 112336 bytes
+I (2524) sound: I2S0 PDM TX: 32768 Hz from the APLL, L GPIO23 R GPIO22, 6 x 256 samples
+I (2525) gpio: GPIO[24]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 0| Intr:0 
+I (2526) gpio: GPIO[25]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 0| Intr:0 
+I (2527) main_task: Returned from app_main()
+#GBRV {"ev":"game","name":"metroid2","title":"Metroid II - Return of Samus","rom":262144,"crc32":"dee05370","compiled":1}
+I (2717) lcd: internal DMA heap before the bounce buffers: 67991 free, largest block 31744
+I (3088) lcd: ST7365P on spi2 at 60000 kHz

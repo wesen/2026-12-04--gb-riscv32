@@ -57,6 +57,14 @@ void cal_perf_init(void) {
   REG_SET_BIT(CACHE_L2_CACHE_ACS_CNT_CTRL_REG, BIT(8) | BIT(9) | BIT(12) | BIT(13));
 }
 
+/* GBRV-007 item 3: the access counters saturate at 0xFFFFFFFF (a difference of two saturated reads is 0) and the
+ * "miss" counters count stall cycles, so they reach 2^32 after about 30 game runs. The clear bits are write-trigger
+ * (L1: IBUS0/1 bits 16/17, DBUS0/1 bits 20/21; L2: IBUS0/1 bits 24/25, DBUS0/1 bits 28/29). */
+void cal_perf_clear(void) {
+  REG_SET_BIT(CACHE_L1_CACHE_ACS_CNT_CTRL_REG, BIT(16) | BIT(17) | BIT(20) | BIT(21));
+  REG_SET_BIT(CACHE_L2_CACHE_ACS_CNT_CTRL_REG, BIT(24) | BIT(25) | BIT(28) | BIT(29));
+}
+
 void cal_perf_read(cal_perf *p) {
   p->cyc = read64_cycle();
   p->ins = read64_instret();
@@ -102,6 +110,9 @@ K(divu_chain) K(ld_st) K(st_ld_same) K(st_ld_diff) K(br_g1) K(br_g2) K(br_g3) K(
 K(callfar8) K(call_leaf3)
 #undef K
 extern const uint8_t cal_code_block[], cal_code_block_end[];
+#ifdef GBRV_CAL_IRAM
+extern const uint8_t cal_code_iram[], cal_code_iram_end[]; /* GBRV-007 item 3: the same code in internal RAM */
+#endif
 extern void cal_jt_a(void), cal_jt_b(void);
 
 /* C kernels: the ROM's memcpy and memset (the cost model replaces them with stubs, calibrated here) */
@@ -211,6 +222,7 @@ static void measure(const cal_kernel *k, uint32_t iters, void *arg, const char *
   UBaseType_t m = portSET_INTERRUPT_MASK_FROM_ISR();
   k->fn(iters, arg);
   portCLEAR_INTERRUPT_MASK_FROM_ISR(m);
+  cal_perf_clear(); /* GBRV-007: far from saturation for this kernel's runs */
   for (int r = 0; r < CAL_RUNS; r++) {
     vTaskDelay(1); /* let the tick and the other tasks run between measured runs */
     m = portSET_INTERRUPT_MASK_FROM_ISR();
@@ -319,9 +331,13 @@ static void run_one(const cal_kernel *k, uint32_t iters, uint32_t size, const ch
     break;
   }
   case A_CODE: {
-    uint32_t max = (uint32_t)(cal_code_block_end - cal_code_block);
+    const uint8_t *blk = cal_code_block, *blk_end = cal_code_block_end;
+#ifdef GBRV_CAL_IRAM
+    if (mem && !strcmp(mem, "iram")) { blk = cal_code_iram; blk_end = cal_code_iram_end; } /* GBRV-007: in HP SRAM */
+#endif
+    uint32_t max = (uint32_t)(blk_end - blk);
     if (size > max || size < 64 || (size & 3)) { printf("code size 64..%" PRIu32 "\n", max); return; }
-    arg = (void *)(cal_code_block_end - size);
+    arg = (void *)(blk_end - size);
     uint32_t lines = size / 64, passes = lines >= 4096 ? 2 : lines >= 256 ? 8 : 64;
     if (!iters) iters = passes;
     snprintf(extra, sizeof extra, ",\"entry\":\"0x%08" PRIx32 "\"", (uint32_t)(uintptr_t)arg);

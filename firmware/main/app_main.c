@@ -69,6 +69,12 @@
 static const char *TAG = "gbrv";
 #define FRAME_US 16742.706 /* 70224 T-cycles at 4,194,304 Hz */
 
+#ifdef GBRV_G_PSRAM
+/* GBRV-007 item 3, a measurement variant only: with the L2 at 512 KB, IDF's sram_high (0x80000 - L2 size) is empty and
+ * G no longer fits in internal RAM; it goes to PSRAM (CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY) */
+#include "esp_attr.h"
+EXT_RAM_BSS_ATTR
+#endif
 static gb_t G; /* internal SRAM: the machine is hot */
 static int engine_book; /* compiled-code engine: 0 gcc, 1 book (RV32 image), 2 bookc, 3 ours, 4 oursc, 5 p4 (apply_mode) */
 static const char *const engine_names[] = {"gcc", "book", "bookc", "ours", "oursc", "p4"};
@@ -490,6 +496,7 @@ static void run_script(uint32_t frames, const char *keys, uint32_t seed, uint32_
   sound_stats_t ss0;
   sound_get_stats(&ss0);
   cal_perf p0, p1;
+  cal_perf_clear(); /* GBRV-007: the cache counters saturate at 2^32; start every run from zero */
   cal_perf_read(&p0);
   uint64_t t0 = esp_timer_get_time();
   uint32_t cum = GB_APU_HASH0;
