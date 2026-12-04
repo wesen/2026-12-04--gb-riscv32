@@ -152,12 +152,25 @@ Each chapter ends by listing what it leaves for reuse. Here are those lists toge
 
 **Chapter 13, The whole machine.**
 
-- `lib/hir/game.js`: `train(rom, script, frames)`, a training run's entry points, heat and flow; `gameBlocks(rom, trained, { basic })`, the blocks discovery finds from them; `groupsOf(blocks, trained, cap)`, the groups of a region engine; `keyOf(bank, pc)`;
+- `lib/hir/game.js`: `train(rom, script, frames)`, a training run's entry points, heat and flow; `gameBlocks(rom, trained, { basic })`, the blocks discovery finds from them; `groupsOf(blocks, trained, cap)`, the groups of a region engine; `hottest(groups, trained, share)`, the hottest of them; `keyOf(bank, pc)`; and `train`'s `ramEntries` and `hram` with `gameBlocks`'s `{ ram: true }`, blocks of the code it ran in HRAM, which check their bytes;
 - `lib/hir/engines.js`: `regions(rom, blocks, groups, opts)`, the region engine; `successors(blocks)`, each block's known successors; and for every engine, `opts.slice`, a slice of a whole machine's run, `opts.privateAt`, the constant addresses that are plain RAM, and `opts.loop`, a loop of its own around the engine's step;
 - `lib/hir/hosted.js`: `hosted(rom, { engine, blocks, groups })`, an engine for a whole machine with its devices in the host; `LOCAL`, WRAM and HRAM;
-- `lib/hir/devices.js`: `machine(rom, { engine, blocks, groups, quiet, lines, dma })`, the whole machine in Host IR; `machineHost(rom, img, { draw, counts })`, its host, which draws and takes the picture; `asm(text)` and `FIELDS`, the abbreviations its text is written in;
+- `lib/hir/compact.js`: `addCompact(mb)`, the compact interpreter, a handler per shape of template with its registers and constant as arguments; `shapes(prefix)` and `shapeOf(t)`;
+- `lib/sem/specialize.js`: `opts.codeAt(pc)`, code outside static memory specialized from the bytes `code.read` gives, its data left dynamic;
+- `lib/hir/devices.js`: `machine(rom, { engine, blocks, groups, quiet, lines, dma, compact })`, the whole machine in Host IR; `machineHost(rom, img, { draw, counts })`, its host, which draws and takes the picture; `asm(text)` and `FIELDS`, the abbreviations its text is written in;
 - `tools/ppu/spans.js`: `renderer(fn)`, a C renderer of Chapter 12 drawing for another host, with its instructions;
 - `tools/hir/machine.js`: `measure(rom)`, this chapter's measurements of one game, each run checked against the full machine; `TRAIN`, the training run's keys.
+
+**Chapter 14, Making the sound.**
+
+- `lib/gb/apu.js`: `new APU()`, the DMG's sound unit, with `advance(T)`, `read(a, T)`, `write(a, v, T)`, `div(T)` for a write to DIV, and `take()`, the samples made since the last take, left and right in turn; `SAMPLE` and `SEQ`, the T-cycles of a sample and of a frame-sequencer step;
+- `lib/gb/full.js`: `new FullMachine(rom, { apu: true })`, the full machine with its sound unit, `m.apu`, and each frame's samples in `m.sound`;
+- `lib/gb/tune.js`: `tune`, the program of §14.1, with `tune.script` and `tune.train`, its measured and training keys; `note(name)` and `periods`, its notes;
+- `lib/apu/apu.c`: the sound unit in C, in four stages chosen when it is compiled, with `apu_start()`, `apu_write(T, a, v)`, `apu_div(T)`, `apu_read(T, a)`, `apu_run(T)` and `apu_log(n)`, a log of n writes as the compiled machine keeps it;
+- `lib/hir/devices.js`: `machine(rom, { apu })`, the whole machine keeping a log of the writes to its sound unit, and `machineHost(rom, img, { sound })`, its host, which hands the log to a sound unit and keeps each frame's samples;
+- `tools/apu/samples.js`: `capu(stage)`, a C sound unit of stage `'ref'`, `'spans'`, `'runs'` or `'noise'` on the interpreter, with the instructions it takes; `play(rom, stage, opts)`, a run of the full machine with it beside the machine's own, every sample compared; `lazy(rom, opts)`, the same machine with its unit brought up to date after every step;
+- `tools/apu/machine.js`: `play(rom, opts, { apu, stage, draw, script, frames })`, the whole compiled machine with sound against the full machine, frame for frame;
+- `tools/ppu/others.js`: `measure(which, rom, draw, dir, { script, frames, sound })`, Peanut-GB or gnuboy on any program, with its sound on or off.
 
 ## A.3 Glossary
 
@@ -167,6 +180,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 |---|---|---|
 | abstract interpretation | §7.3 | **Abstract interpretation** is running a program on descriptions of sets of states, with each instruction's effect lifted to the descriptions, joining descriptions where paths meet, until nothing changes ([Cousot and Cousot, 1977](https://doi.org/10.1145/512950.512973)). |
 | accuracy level | §1.5 | An engine's **accuracy level** is how strictly its observable trace must match the machine's: cycle-exact, instruction-exact or frame-exact, each allowing more change than the one before. |
+| APU | §14.1 | The DMG's **APU**, its audio processing unit, has four channels and a mixer, programmed through 21 registers between 0xFF10 and 0xFF26 and 16 bytes of wave RAM at 0xFF30–0xFF3F ([Pan Docs, "Audio"](https://gbdev.io/pandocs/Audio.html); [gbdev wiki, "Gameboy sound hardware"](https://gbdev.gg8.se/wiki/articles/Gameboy_sound_hardware)). |
 | asynchronous tier-up | §6.1 | In **asynchronous tier-up**, a block that reaches its threshold is queued, translated on another core, and installed when ready; until then it keeps running in tier 1. |
 | bank switching | §1.1 | In **bank switching**, a write to a control address selects which part of a larger memory appears in a fixed address window. |
 | binding time | §3.1 | The **binding time** of a value is the earliest stage at which it is known. |
@@ -188,6 +202,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 | coverage | §7.1 | Its result is judged by **coverage**, the fraction of the instructions a run executes that discovery found, and by what it decoded that no run executes. |
 | cross-ISA correspondence | §4.6 | **Cross-ISA correspondence** is the map from each operation of the translated code to the guest statement it implements, and from each point in it to the guest state there. |
 | cycle-exact | §1.5 | A **cycle-exact** engine keeps every observable event at its M-cycle, and may change nothing. |
+| DAC | §14.1 | Each channel's output goes through a **DAC**, a digital-to-analog converter, which the model writes as 2d − 15 for an output d, and as 0 when the DAC is off: when the top five bits of NRx2 are 0 (bit 7 of NR30 for the wave channel). |
 | data-parallel lowering | §8.3 | **Data-parallel lowering** turns a computation into the same function applied independently to every element of a collection, here the 23,040 pixels of a frame, which a GPU or a vector unit, running many copies of one function at once, can compute together. |
 | decoder | §1.3 | The **decoder** reads only opcode bytes: one, or two after the prefix. |
 | deoptimization | §6.6 | **Deoptimization** is leaving optimized code for a simpler tier in the middle of its work, by rebuilding the simpler tier's state from such a map ([Hölzle, Chambers and Ungar, 1992](https://doi.org/10.1145/143095.143114)). |
@@ -211,6 +226,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 | finite-state machine | §8.4 | Each template thus becomes a small **finite-state machine**: a set of states, here one per cycle, with a rule that chooses each next state. |
 | flag liveness | §5.4 | A **live** flag, at a point, is one that some path from that point reads before writing; **flag liveness** is the analysis that finds them, and a flag written at an exit where it is not live is dead. |
 | flag value | §4.3 | A **flag value** is a flag written as a projection of the operation that produced it. |
+| frame sequencer | §14.1 | All three are steps of the **frame sequencer**, which takes a step 512 times a second, at each falling edge of DIV's bit 4: steps 0, 2, 4 and 6 clock the lengths, 2 and 6 the sweep, 7 the envelopes. |
 | frame state | §6.6 | To leave such a block at boundary k, a tier needs a map from each guest location to the value that holds it there. That map is a **frame state**. |
 | frame-exact | §1.5 | A **frame-exact** engine keeps the CPU's events in order, and the state at the end of each frame; it may change when, within its frame, a write reaches the picture. |
 | Futamura projection | §3.7 | The **Futamura projections** are three equations: a specializer applied to an interpreter and a program gives a compiled program; applied to itself and an interpreter, a compiler; and applied to itself and itself, a compiler generator. |
@@ -230,6 +246,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 | JIT | §P.1 | A dynamic translator, or **JIT**, translates a run of guest instructions into host code the first time the run executes and reuses the translation after that. |
 | lazy flag evaluation | §3.6 | **Lazy flag evaluation** records the operands and operation of an instruction that sets flags, and computes the flags only when some instruction reads them. |
 | leader | §7.5 | A **leader** is an entry point, the target of a jump or a call, or the instruction after one that writes PC; a block starts at each. |
+| LFSR | §14.1 | The noise comes from a **linear-feedback shift register**, or **LFSR**: each clock shifts the register right and puts the exclusive or of its two low bits into bit 14, and in NR43's narrow mode into bit 6 as well, so that its output repeats after 127 clocks instead of 32,767. |
 | lifting | §4.1 | **Lifting** is translating guest machine code into an IR. |
 | linear scan | §5.5 | Registers are allocated by **linear scan**: the block's operations are put in a line, each value's interval runs from its definition to its last use, and the intervals are given registers in order of their start, each register returning to the pool when its interval ends ([Poletto and Sarkar, 1999](https://doi.org/10.1145/330249.330250)). |
 | linear sweep | §7.2 | **Linear sweep** decodes from the first byte of each bank, each instruction starting where the previous one ended. |
@@ -274,6 +291,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 | return-address discipline | §7.4 | A continuation in 0x4000 to 0x7FFF is analysed under each bank it may then have. That assumes **return-address discipline**: every return goes to the instruction after the call that pushed its address, with SP as the call found it. |
 | rewrite rule | §5.1 | A **rewrite rule** is a pair of patterns: wherever the left one matches, the right one computes the same value and may replace it. |
 | rule synthesis | §5.3 | **Rule synthesis** finds rules by search instead. |
+| run (of samples) | §14.4 | The sum is therefore the same over a **run** of samples, the samples between one change of any channel's output and the next, and stage 3 stores a run's samples without looking at the channels. |
 | run-time guard | §6.5 | A **run-time guard** is a check that a translation's assumption still holds, with a way to leave the translation when it does not. |
 | schedule | §2.4 | Lockstep and this remedy are two **schedules**, rules for when the devices are caught up. |
 | self-modifying code | §6.5 | **Self-modifying code** is code that stores into its own instructions, or into code it will run later. |
@@ -291,6 +309,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 | sync point | §2.4 | A **sync point** is an access whose region has the effect class shared, device or remap. |
 | T-cycle | §2.1 | A **T-cycle** is one tick of that clock: 4,194,304 per second. |
 | template | §1.3 | A **template** is the semantics of one instruction: an id, a mnemonic, a length in bytes, the fetches that read its opcode bytes, and a body. |
+| template shape | §13.6 | `addCompact` in `lib/hir/compact.js` groups the 511 templates by **template shape**, a template's body with its registers renamed in the order it first names them and its constants' values hidden, and finds 147 shapes; in no shape do the templates differ in more than one constant. |
 | term rewriting | §5.1 | **Term rewriting** is computing with such rules, by replacing a subterm that matches a left side with the right side until no rule applies ([Baader and Nipkow, 1998](https://doi.org/10.1017/CBO9781139172752)). |
 | test ROM | §P.2 | Its figures and checks run the book's own programs and published **test ROMs**: guest programs written to exercise one behaviour of the hardware and report whether an engine reproduces it. |
 | threaded code | §3.6 | **Threaded code**, in Bell's original sense, is a program stored as a sequence of addresses of routines, each of which ends by jumping to the next ([Bell, 1973](https://doi.org/10.1145/362248.362270)); an emulator's predecoded cache of handler addresses is its descendant. |

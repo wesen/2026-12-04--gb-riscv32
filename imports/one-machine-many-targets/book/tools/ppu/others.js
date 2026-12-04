@@ -28,11 +28,11 @@ const GNUBOY =
   '/home/claude/thirdparty/retro-go/src/retro-core/components/gnuboy';
 
 // the frames at which each key is held, as C: a table of [frame, mask]
-function keyTable(bits) {
+function keyTable(bits, script = SCRIPT, frames = FRAMES) {
   const held = new Set(),
     rows = [];
-  for (let f = 0; f < FRAMES; f++) {
-    const k = SCRIPT.get(f);
+  for (let f = 0; f < frames; f++) {
+    const k = script.get(f);
     if (k) k[1] ? held.add(k[0]) : held.delete(k[0]);
     rows.push([...held].reduce((a, key) => a | bits[key], 0));
   }
@@ -62,23 +62,27 @@ const BITS = {
 };
 
 // one program: the game, its keys, and the driver for the emulator
-// (tools/ppu/run-peanut.c or run-gnuboy.c), which brings in libc.c
-function program(which, rom0, draw) {
+// (tools/ppu/run-peanut.c or run-gnuboy.c), which brings in libc.c; with
+// { sound: 1 }, the emulator's sound too (tools/apu/others.js)
+function program(which, rom0, draw, { script = SCRIPT, frames = FRAMES, sound = 0 } = {}) {
   const rom = withChecksum(rom0);
   return [
     '#include <stdint.h>',
     `#define DRAW ${draw ? 1 : 0}`,
-    `#define FRAMES ${FRAMES}`,
+    `#define FRAMES ${frames}`,
+    ...(sound ? [`#define SOUND ${sound}`] : []),
     `static const uint8_t ROM[${rom.length}] = {${rom.join(',')}};`,
-    keyTable(BITS[which]),
+    keyTable(BITS[which], script, frames),
     `#include "${path.join(__dirname, `run-${which}.c`)}"`,
   ].join('\n');
 }
 
-function measure(which, rom, draw, dir) {
-  const b = T.build(program(which, rom, draw), dir, `${which}-${draw}`, null, [
+function measure(which, rom, draw, dir, opts = {}) {
+  const name = `${which}-${draw}${opts.sound ? '-sound' : ''}`;
+  const b = T.build(program(which, rom, draw, opts), dir, name, null, [
     `-I${path.join(__dirname, 'shim')}`,
     `-I${which === 'peanut' ? PEANUT : GNUBOY}`,
+    ...(which === 'peanut' && opts.sound ? [`-I${path.join(PEANUT, 'examples/sdl2/minigb_apu')}`] : []),
     '-w',
   ]);
   const r = T.run(b);
@@ -89,6 +93,8 @@ const commit = (dir) =>
   execFileSync('git', ['-C', dir, 'log', '-1', '--format=%H'], {
     encoding: 'utf8',
   }).trim();
+
+module.exports = { measure, program, commit, PEANUT, GNUBOY };
 
 if (require.main === module) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'others-'));

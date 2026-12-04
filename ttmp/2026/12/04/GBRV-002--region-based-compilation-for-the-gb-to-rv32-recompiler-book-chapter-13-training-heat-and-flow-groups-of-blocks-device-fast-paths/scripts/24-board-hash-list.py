@@ -26,7 +26,7 @@ for l in lines:
     if l.startswith('#HASH'):
         _, f, h, c = l.split()
         got[int(f)] = (h, int(c))
-summary = next((l[6:] for l in lines if '"ev":"run"' in l), None)
+summary = next((l[6:] for l in lines if l.startswith('#GBRV') and '"ev":"run"' in l), None)
 common = sorted(set(want) & set(got))
 bad = [f for f in common if got[f] != want[f]]
 print(f'{game} engine={engine} mode={mode}: {len(common)} frames compared ({len(got)} from the board, {len(want)} in '

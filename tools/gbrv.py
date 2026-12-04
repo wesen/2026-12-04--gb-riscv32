@@ -162,7 +162,7 @@ def bench(games, frames, renderers, modes):
             for m in modes:
                 command(s, f'mode {m}', echo=False)
                 lines = command(s, f'run {frames} {START[game]} 77:500 0', timeout=900, echo=False)
-                summary = next(l for l in lines if '"ev":"run"' in l)
+                summary = next(l for l in lines if l.startswith('#GBRV') and '"ev":"run"' in l)  # not #PERF (GBRV-003)
                 us = float(summary.split('"us_per_frame":')[1].split(',')[0])
                 share = float(summary.split('"compiled_share":')[1].split(',')[0])
                 h = summary.split('"hash":"')[1][:8]

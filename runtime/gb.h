@@ -35,6 +35,10 @@ enum {
 
 typedef struct gb gb_t;
 
+#ifndef GB_HRAM_ALIGN
+#define GB_HRAM_ALIGN 4 /* see struct gb's hram */
+#endif
+
 /* Why a write asks the running engine to stop after this instruction (GBRV-004 A1). */
 enum {
   GB_RESYNC_ALL = 1,  /* every engine stops: an interrupt may be pending, the next event moved, or the bank at
@@ -105,13 +109,10 @@ struct gb {
 
   /* ---- memories */
   uint8_t wram[0x2000];
-  /* GBRV-003: GB_HRAM_ALIGN (an experiment build option) aligns HRAM, which hir/gbx.c copies twice per slice; the
-   * default layout leaves it at an odd offset, where the ROM's memcpy copies byte by byte */
-#ifdef GB_HRAM_ALIGN
+  /* 0xFF80-0xFFFF; hram[0x7f] is IE. Aligned (GBRV-003): hir/gbx.c copies it twice per slice, and at the odd offset it
+   * had (0xa845) the P4 ROM's memcpy copied byte by byte, 650 instead of 137 cycles per copy; aligning it took 46.5 us
+   * per SML frame off the bookc engine on the chip and changed nothing for the others. GB_HRAM_ALIGN overrides it. */
   uint8_t hram[0x80] __attribute__((aligned(GB_HRAM_ALIGN)));
-#else
-  uint8_t hram[0x80]; /* 0xFF80-0xFFFF; hram[0x7f] is IE */
-#endif
   uint8_t io[0x80];   /* raw IO register storage for registers without a device */
 
   /* ---- interrupts */

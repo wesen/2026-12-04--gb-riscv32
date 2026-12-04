@@ -193,6 +193,11 @@ done:
 }
 `;
 
+// opts.compact: Chapter 13's compact interpreter (lib/hir/compact.js) in place
+// of one function per template
+const interpreter = (mb, opts) =>
+  opts.compact ? require('./compact.js').addCompact(mb) : addTemplates(mb);
+
 function templates(rom, opts = {}) {
   const { m, mb } = withRuntime(
     rom,
@@ -205,7 +210,7 @@ function templates(rom, opts = {}) {
         opts,
       ),
   );
-  addTemplates(mb);
+  interpreter(mb, opts);
   return m;
 }
 
@@ -515,7 +520,7 @@ low:
   br %has0, found(%f0), high
 high:
   %inrom = ltu %pc, %k8000
-  br %inrom, banked, step
+  br %inrom, banked, hram
 banked:
   %gb = gaddr bank
   %b = load.32 state %gb + 0x0
@@ -529,6 +534,20 @@ banked:
   %fx = load.32 table %ex + 0x0
   %hasx = ne %fx, %z
   br %hasx, found(%fx), step
+hram:
+  %kff80 = const 0xff80
+  %hoff = sub %pc, %kff80
+  %k7f = const 0x7f
+  %inh = ltu %hoff, %k7f
+  br %inh, hlook, step
+hlook:
+  %th = gaddr RGNH
+  %k2h = const 0x2
+  %oh = shl %hoff, %k2h
+  %eh = add %th, %oh
+  %fh = load.32 table %eh + 0x0
+  %hash = ne %fh, %z
+  br %hash, found(%fh), step
 found(%f):
   %ran = calli %f()
   br %ran, loop, step !likely
@@ -539,25 +558,45 @@ step:
         opts,
       ),
   );
-  addTemplates(mb);
+  interpreter(mb, opts);
+  // a block found by its address alone: in bank 0 without a promise, or in
+  // HRAM (Chapter 13's code in RAM, lib/hir/game.js)
   const own = (k) => {
     const [b, pc] = k.split(':').map(Number);
-    return b === 0 && pc < 0x4000 && !blks.get(k).promise;
+    return b === 0 && (pc < 0x4000 || pc >= 0x8000) && !blks.get(k).promise;
   };
   const tab0 = [],
-    tabX = [];
+    tabX = [],
+    tabH = [];
   groups.forEach((keys, g) => {
     const name = `rgn_${g}`;
     regionFunction(mb, name, keys, blks, own, opts);
     for (const k of keys) {
       const [b, pc] = k.split(':').map(Number);
-      if (own(k)) tab0.push([pc, name]);
+      if (pc >= 0xff80) tabH.push([pc - 0xff80, name]);
+      else if (own(k)) tab0.push([pc, name]);
       else tabX.push([b * 0x8000 + pc, name]);
     }
   });
-  mb.global('RGN0', 'table', 'u32', 0x4000, { refs: tab0 });
-  mb.global('RGNX', 'table', 'u32', nbanks * 0x8000, { refs: tabX });
+  // tables the passes leave as tables (keep): devirtualized, each group's
+  // function would have one call and be inlined into `run`, which would hold
+  // every block again
+  mb.global('RGN0', 'table', 'u32', 0x4000, { refs: tab0, keep: true });
+  mb.global('RGNX', 'table', 'u32', nbanks * 0x8000, {
+    refs: tabX,
+    keep: true,
+  });
+  mb.global('RGNH', 'table', 'u32', 0x7f, { refs: tabH, keep: true });
   return m;
+}
+
+// a block's known successor, as a key: in bank 0, in the block's own bank, or
+// in HRAM
+function successorKey(blks, own, b, t) {
+  if (t < 0x4000) return blks.get(`0:${t}`) && own(`0:${t}`) ? `0:${t}` : null;
+  if (t < 0x8000) return b && blks.get(`${b}:${t}`) ? `${b}:${t}` : null;
+  if (t >= 0xff80 && t < 0xffff && blks.get(`0:${t}`)) return `0:${t}`;
+  return null;
 }
 
 // one group's function: a switch on PC (and the bank) to the block there, then
@@ -638,8 +677,17 @@ function regionFunction(mb, name, keys, blks, own, opts) {
     const T = fb.load(32, 'state', fb.gaddr('T')),
       h = fb.load(32, 'state', fb.gaddr('horizon'));
     const late = fb.ltu(h, fb.add(T, fb.const(blk.cycles.max)));
-    const busy = fb.or(fb.or(ld('EIP'), ld('HBUG')), late),
-      body = fb.block(0, `B_${tag}_`);
+    let busy = fb.or(fb.or(ld('EIP'), ld('HBUG')), late);
+    // a block of code in RAM runs only on the bytes it was made from
+    for (const [a, v] of blk.ram || [])
+      busy = fb.or(
+        busy,
+        fb.ne(
+          fb.load(8, 'ram', fb.gaddr('RAM'), { off: a & 0x7fff }),
+          fb.const(v),
+        ),
+      );
+    const body = fb.block(0, `B_${tag}_`);
     fb.br(busy, none, body, [], [], 'unlikely');
     fb.at(body);
     fb.lset('ran', fb.const(1));
@@ -655,12 +703,7 @@ function regionFunction(mb, name, keys, blks, own, opts) {
     // the known successors in the group, each tested against PC (and the
     // bank, for one in the switchable bank)
     for (const t of exitsOf(sem)) {
-      const tk =
-        t < 0x4000 && blks.get(`0:${t}`) && own(`0:${t}`)
-          ? `0:${t}`
-          : t >= 0x4000 && t < 0x8000 && b && blks.get(`${b}:${t}`)
-            ? `${b}:${t}`
-            : null;
+      const tk = successorKey(blks, own, b, t);
       if (!tk || !inGroup.has(tk)) continue;
       let hit = fb.eq(ld('PC', 16), fb.const(t));
       if (t >= 0x4000 && t < 0x8000)
@@ -682,7 +725,7 @@ function regionFunction(mb, name, keys, blks, own, opts) {
 function successors(blks) {
   const own = (k) => {
     const [b, pc] = k.split(':').map(Number);
-    return b === 0 && pc < 0x4000 && !blks.get(k).promise;
+    return b === 0 && (pc < 0x4000 || pc >= 0x8000) && !blks.get(k).promise;
   };
   const out = new Map();
   for (const [k, blk] of blks) {
@@ -690,12 +733,7 @@ function successors(blks) {
     const [b] = k.split(':').map(Number),
       next = [];
     for (const t of exitsOf(SPEC.deadCode(blk.tpl.body))) {
-      const tk =
-        t < 0x4000 && blks.get(`0:${t}`) && own(`0:${t}`)
-          ? `0:${t}`
-          : t >= 0x4000 && t < 0x8000 && b && blks.get(`${b}:${t}`)
-            ? `${b}:${t}`
-            : null;
+      const tk = successorKey(blks, own, b, t);
       if (tk) next.push(tk);
     }
     out.set(k, next);

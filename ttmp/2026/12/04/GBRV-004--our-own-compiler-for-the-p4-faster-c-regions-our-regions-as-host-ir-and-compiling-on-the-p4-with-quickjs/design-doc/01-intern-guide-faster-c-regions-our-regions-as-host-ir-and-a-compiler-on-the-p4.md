@@ -1427,3 +1427,71 @@ The same list is in `tasks.md`. **BOARD** marks steps that need the PicoCalc (af
 | inline cache | a per-site guess of an indirect successor (`RET`), checked before it is used |
 | PMP | RISC-V physical memory protection; ESP-IDF uses it to make code read-only and data non-executable |
 | BOARD | needs the PicoCalc |
+
+## 13. Results (added after implementation)
+
+This section records what was built and measured after the guide was written. The diaries hold the details:
+log/01 (main agent: Track A, merges, board) and log/02 (Track B).
+
+### 13.1 Track A on the host
+
+Host instructions per frame, CPU only (cachegrind, 3,000 bench frames, `--renderer none`), after each item. Every item
+passed the gate of §6: `make cpu-test`, lockstep 0 failures, compiled equal to interpreted over 8,000 frames, and the
+six reference hash lists (from before Track A) identical.
+
+| Item | SML | Metroid II | SML2 |
+|---|---|---|---|
+| baseline | 45,627 | 64,631 | 96,798 |
+| A1 bank switch does not stop bank-0 code | 44,281 | 60,802 | 87,534 |
+| A2 one test per direct jump | 43,213 | 59,232 | 85,877 |
+| A3 the OAM DMA routine as one step | 42,542 | 58,512 | 85,190 |
+| A5 a leader two instructions after `EI` | 42,322 | 58,507 | 85,160 |
+| A4 part 1 one-block regions without switches | 42,053 | 58,271 | 84,826 |
+| fix (resync after a block's last write), A3 out of line | 42,052 | 58,300 | 84,839 |
+| **change** | **-7.8%** | **-9.8%** | **-12.4%** |
+
+Two corrections to §6 came out of the implementation:
+- **A1's first version made SML worse.** A leftover `GB_RESYNC_ROMX` bit stopped banked code entered through `again` at
+  its first IO write. `again` now clears the bit after its own test.
+- **§6.3's pattern never matched.** All three games' DMA routines begin with `LD A,page`.
+
+Stage 0's script 24 then found a gap in A1 and A2: a block that ends on a write was not followed by a resync test.
+That is fixed (`emit.js` tests after the last instruction too).
+
+RV32 region text (§5.3's measurement): SML 371.3 -> 349.1 KB, Metroid II 559.0 -> 520.9 KB, SML2 920.3 -> 851.6 KB.
+
+### 13.2 On the board
+
+All engines give the host's frame hash and cycle count on every one of 8,000 frames: SML gcc, oursc and ours; Metroid II
+and SML2 gcc. HRAM is now aligned by default (`GB_HRAM_ALIGN` 4, GBRV-003's finding). µs per frame, 3,000 bench frames:
+
+| | before Track A (GBRV-003 V0) | Track A (gcc) | oursc (Stage 0) | ours (Stage 1) |
+|---|---|---|---|---|
+| SML, CPU only | 208.1 | **188.3** (-9.5%) | 190.2 (+1.0%) | 195.2 (+3.7%) |
+| Metroid II, CPU only | 259.8 | **218.8** (-15.8%) | | |
+| SML2, CPU only | 320.6 | **259.5** (-19.1%) | | |
+| SML / Metroid II / SML2, with PIE | 561.8 / 696.0 / 671.9 (GBRV-002) | 544.7 / 664.9 / 619.6 | 547.4 | 552.1 |
+| interpreter only, SML / Metroid II / SML2 | 630.8 / 850.3 / 1075.0 | 643.4 / 866.7 / 1097.4 (+2%) | | |
+
+How to read it:
+- **Track A gains more on the chip than on the host.** It removes instructions and 6-7.5% of the code, and code size
+  costs more on the P4.
+- **Our own compiler is now close to gcc.** Through the book's backend (Stage 1), our region structure runs SML at 3.7%
+  over gcc. The book's own region engine took 371 µs even with HRAM aligned, so §8's expectation was right: the
+  structure mattered more than the backend.
+- **Stage 1's region text is 36% larger than gcc's** (486 vs 354 KB linked). Nearly all of the difference is register
+  saves around slow-path calls; that is Stage 2's first target.
+- **The interpreter got about 2% slower** (host: 1% after A3 moved out of line). Not investigated.
+
+### 13.3 What remains
+
+- **Track A, board items:**
+  - A4 part 2: blocks never executed in training go into a cold section.
+  - A6: hot regions in internal RAM.
+  - SML2's 99% hot set (362 KB) still exceeds the 256 KB L2, so SML2 has the most to gain.
+- **Track B:**
+  - Stage 2: register allocation around slow-path calls, pinned guest registers and chaining between regions, using
+    GBRV-003's model as the cost function.
+  - Stage 3: compiling on the P4 under QuickJS (§7.4).
+  - Metroid II and SML2 for `ours`/`oursc` on the board. The 8 MB partition holds the C path plus both of ours for SML,
+    but not also the book's two images.

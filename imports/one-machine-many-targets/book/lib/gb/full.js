@@ -8,9 +8,12 @@
 //   m.press('a', true); m.runFrames(1); m.frame   -> 160 x 144 shades 0-3
 //
 // Simplifications: DMA copies its 160 bytes at once; sprites and the window are drawn by the same rule as the
-// background, a pixel at its dot, so mode 3 still lasts 172 dots; no sound (its registers read 0xFF).
+// background, a pixel at its dot, so mode 3 still lasts 172 dots. Sound only with { apu: true } (lib/gb/apu.js,
+// Chapter 14): then each frame's samples are pushed to m.sound when the frame ends; without it, the sound
+// registers read 0xFF and writes to them are lost.
 
 const { Machine, PPU, W, H } = require('./machine.js');
+const { APU } = require('./apu.js');
 
 const KEYS = { right: 0, left: 1, up: 2, down: 3, a: 4, b: 5, select: 6, start: 7 };
 
@@ -23,6 +26,8 @@ class FullPPU extends PPU {
   }
   lineStart(y, T) {
     if (y === 0) { this.wline = 0; this.wlineOf = -1; this.wused = false; }
+    // the frame's sound: every sample before its end
+    if (y === H && this.m.apu) { this.m.apu.advance(T); this.m.sound.push(this.m.apu.take()); }
     super.lineStart(y, T);
   }
   // up to ten sprites on line y, in drawing priority: smaller x first, then lower OAM index
@@ -101,6 +106,7 @@ class FullMachine extends Machine {
     this.romLo = 1; this.romHi = 0; this.ramBank = 0; this.mode = 0;
     this.p1 = 0x30; this.keys = 0; // P1's select bits as written; the pressed keys, bit per KEYS
     this.banks = Math.max(2, rom.length / 0x4000);
+    if (this.opts.apu) { this.apu = new APU(); this.sound = []; }
   }
   // press or release a key; a press the program is listening for requests the joypad interrupt
   press(key, down) {
@@ -125,7 +131,7 @@ class FullMachine extends Machine {
   read(a, T) {
     if (a >= 0xa000 && a < 0xc000) { const i = this.ramAt(a); return this.ramOn && i < this.sram.length ? this.sram[i] : 0xff; }
     if (a === 0xff00) return this.joypad();
-    if (a >= 0xff10 && a < 0xff40) return 0xff;
+    if (a >= 0xff10 && a < 0xff40) return this.apu ? this.apu.read(a, T) : 0xff;
     return super.read(a, T);
   }
   write(a, v, T) {
@@ -150,6 +156,8 @@ class FullMachine extends Machine {
     if (a >= 0xa000 && a < 0xc000) { const i = this.ramAt(a); if (this.ramOn && i < this.sram.length) this.sram[i] = v; return; }
     if (a === 0xff00) { this.p1 = v & 0x30; return; }
     if (a === 0xff46) { for (let i = 0; i < 0xa0; i++) this.oam[i] = this.read((v << 8) + i, T); return; }
+    if (a >= 0xff10 && a < 0xff40) { if (this.apu) this.apu.write(a, v, T); return; }
+    if (a === 0xff04 && this.apu) this.apu.div(T);
     super.write(a, v, T);
   }
 }

@@ -88,7 +88,10 @@
     ['lib/ppu/', 'The renderers of the picture, in C (Chapter 12)'],
     ['tools/ppu/', 'The tools that check and measure them (Chapter 12)'],
     ['tools/ppu/shim/', 'The C headers the other emulators include (§12.5)'],
+    ['lib/apu/', 'The sound unit in C (Chapter 14)'],
+    ['tools/apu/', 'The tools that check and measure it (Chapter 14)'],
     ['tools/host/', 'The RV32 interpreter that counts every run (§P.5)'],
+    ['lib/gb/', 'The DMG, its programs, and the full machine with its sound unit (Chapters 2, 3, 11 and 14)'],
     ['lib/', 'The library the sketches run (Chapters 1 to 8)'],
   ];
   const groupOf = (f) => GROUPS.find(([d]) => f.startsWith(d) && (d === 'lib/' || !f.slice(d.length).includes('/')))[0];
@@ -205,7 +208,7 @@
   }
   function codeIndex(dir) {
     const files = Object.keys(CODE).sort();
-    let html = `<h1>The compiler's code</h1><p>Every file of the book's compiler, Host IR and its passes (Chapters 9 and 10), the RV32 backend (Chapter 11), the renderers of Chapter 12 and the whole machine of Chapter 13, with the tools that measure them, exactly as the checks run them. The library that the earlier chapters' sketches run is here too. A function's name in the code leads to its definition, and a file or function that a chapter names leads here.</p>
+    let html = `<h1>The compiler's code</h1><p>Every file of the book's compiler, Host IR and its passes (Chapters 9 and 10), the RV32 backend (Chapter 11), the renderers of Chapter 12, the whole machine of Chapter 13 and the sound unit of Chapter 14, with the tools that measure them, exactly as the checks run them. The library that the earlier chapters' sketches run is here too. A function's name in the code leads to its definition, and a file or function that a chapter names leads here.</p>
       <p><input class="field" id="codefind" placeholder="Find a function, a file or any text" autocomplete="off"></p><div id="codehits"></div>`;
     for (const [d, title] of GROUPS) {
       const fs = files.filter((f) => groupOf(f) === d);

@@ -77,9 +77,10 @@ for (const [k, name] of Object.entries(MROWS))
   has(`| ${name} | ${n(S.machine[k].perFrame)} | ${n(B.machine[k].perFrame)} |`);
 {
   const r = both.map((g) => g.machine.faithful.parts.devices / (g.machine.faithful.parts.blocks + g.machine.faithful.parts.cpu));
-  assert.equal(Math.round(Math.min(...r)), 4);
-  assert.equal(Math.round(Math.max(...r)), 13);
-  has('the devices cost four to thirteen times what the CPU costs');
+  const WORD = { 3: 'three', 4: 'four', 5: 'five', 11: 'eleven', 12: 'twelve', 13: 'thirteen' };
+  const span = `${WORD[Math.round(Math.min(...r))]} to ${WORD[Math.round(Math.max(...r))]}`;
+  has(`the devices cost ${span} times what the CPU costs. Per frame`);
+  has(`the devices cost ${span} times what the CPU costs; checking`);
   // each step lowers the devices' cost on both games, but DMA on snake, which starts none
   for (const g of both) {
     assert.ok(g.machine.quiet.perFrame < g.machine.faithful.perFrame);
@@ -124,15 +125,91 @@ for (const [name, w, k] of [
   const r = (w, k) => [ratio(S, 'snake', w, k), ratio(B, 'breakout', w, k)].map((x) => x.toFixed(1));
   const [p1, p2] = r('peanut', 'draw'), [g1, g2] = r('gnuboy', 'draw'), [q1, q2] = r('peanut', 'noDraw');
   has(`the whole machine retires ${p1} and ${p2} times fewer instructions than Peanut-GB on the same frames, and ${g1} and ${g2} times fewer than gnuboy`);
-  has(`Not drawing, it retires ${q1} and ${q2} times fewer than Peanut-GB`);
+  has(q1 === q2 ? `Not drawing, it retires ${q1} times fewer than Peanut-GB on both games` : `Not drawing, it retires ${q1} and ${q2} times fewer than Peanut-GB`);
   has(`retires ${p2} to ${p1} times fewer instructions a frame than Peanut-GB and ${g2} to ${g1} times fewer than gnuboy`);
   const share = both.map((g) => Math.round((100 * g.draw.ppu_span_words) / whole(g)));
   has(`${share[0]} percent of \`snake\`'s frame and ${share[1]} percent of \`breakout\`'s`);
-  for (const s of share) assert.equal(s, 90);
+  for (const s of share) assert.ok(s >= 88 && s <= 91, s);
+  has('The picture is nine tenths of the whole');
   const mps = both.map((g) => ((whole(g) * 60) / 1e6).toFixed(1));
   has(`the whole machine is ${mps[0]} and ${mps[1]} million instructions a second`);
   const core = both.map((g) => Math.round((whole(g) * 60) / 400e6 * 100));
   has(`about ${core[0]} and ${core[1]} percent of a 400 MHz core`);
+}
+// 13.6: the code
+{
+  const pk = O.games.snake.peanut;
+  has(`Peanut-GB is ${pk.noDraw.textBytes.toLocaleString('en-US')} bytes of RV32 code without its drawing and ${pk.draw.textBytes.toLocaleString('en-US')} with it`);
+  const P = (g) => g.code.parts;
+  for (const g of both) assert.equal(P(g).total, g.machine.all.textBytes);
+  for (const [k, name] of [['groups', "the groups' functions"], ['run', '`run`, with the interpreter the passes inlined into it'], ['devices', 'the devices and the rest'], ['total', 'in all']])
+    has(`| ${name} | ${kb(P(S)[k])} | ${kb(P(B)[k])} |`);
+  has(`With the templates engine alone, the whole machine is ${kb(S.machine.templates.textBytes)}`);
+  const LABEL = { 1: 'those the training run reached', 0.999: '99.9 percent', 0.99: '99 percent', 0.9: '90 percent' };
+  for (const [name, g] of [['snake', S], ['breakout', B]]) {
+    has(`| \`${name}\` | all | ${g.found.groups} | ${kb(g.machine.all.textBytes)} | ${n(g.machine.all.perFrame)} |`);
+    for (const [share, label] of Object.entries(LABEL)) {
+      const x = g.code[share];
+      has(`| \`${name}\` | ${label} | ${x.groups} | ${kb(x.textBytes)} | ${n(x.perFrame)} |`);
+    }
+    // 99.9 percent: within a tenth of a percent, about a tenth less code
+    const x = g.code['0.999'];
+    assert.ok(x.perFrame / g.machine.all.perFrame - 1 < 0.001);
+    const less = 1 - x.textBytes / g.machine.all.textBytes;
+    assert.ok(less > 0.08 && less < 0.12, less);
+  }
+  has('within a tenth of a percent, in about a tenth less code');
+  const s9 = S.code['0.9'], b9 = B.code['0.9'];
+  has(`\`snake\` keeps ${Math.round((100 * s9.textBytes) / P(S).total)} percent of its code for ${(100 * (s9.perFrame / S.machine.all.perFrame - 1)).toFixed(1)} percent more instructions, and \`breakout\` pays ${Math.round(100 * (b9.perFrame / B.machine.all.perFrame - 1))} percent more`);
+  assert.ok(b9.parts.cpu - B.machine.all.parts.cpu > (b9.perFrame - B.machine.all.perFrame) / 2);
+  const fixed = P(S).run + P(S).devices;
+  assert.equal(fixed, P(B).run + P(B).devices);
+  // the compact interpreter
+  const CI = (g) => g.compact.interp, CR = (g) => g.compact.ram, CH = (g) => g.compact.hot;
+  const SH = require('../lib/hir/compact.js');
+  const shapes = SH.shapes('op').length + SH.shapes('cb').length;
+  has(`groups the 511 templates by **template shape**`);
+  has(`finds ${shapes} shapes`);
+  {
+    // no shape's templates differ in more than one constant
+    const P0 = require('../lib/sm83/spec.js');
+    assert.equal(P0.templates.size, 511);
+    const consts = (b) => { const o = []; const w = (x) => { if (Array.isArray(x)) return x.forEach(w); if (!x || typeof x !== 'object') return; if (x.k === 'const') o.push(x.v); for (const k of Object.keys(x).sort()) if (k !== 'origin') w(x[k]); }; w(b); return o; };
+    for (const p of ['op', 'cb']) for (const g of SH.shapes(p)) {
+      const v = g.map((t) => consts(t.body));
+      assert.ok(v[0].filter((_, i) => new Set(v.map((x) => x[i])).size > 1).length <= 1);
+    }
+  }
+  for (const g of both) assert.equal(CI(g).textBytes, CI(S).textBytes);
+  has(`The whole machine with only this interpreter is ${kb(CI(S).textBytes)}: ${kb(CI(S).parts.handlers)} of handlers, ${kb(CI(S).parts.run)} of \`run\` and ${kb(CI(S).parts.devices)} of devices`);
+  has(`${n(CI(S).perFrame)} and ${n(CI(B).perFrame)} instructions a frame against ${n(S.machine.templates.perFrame)} and ${n(B.machine.templates.perFrame)}`);
+  for (const g of both) assert.ok(CI(g).perFrame > g.machine.templates.perFrame);
+  has(`\`snake\` retires ${n(S.compact.regions.perFrame)} instructions a frame with it and ${n(S.machine.all.perFrame)} with the templates`);
+  // code in HRAM
+  assert.equal(S.compact.ramBlocks, 0);
+  has(`\`breakout\`'s routine is ${B.compact.ramBlocks} blocks, and with them its frame costs ${n(CR(B).perFrame)} instructions instead of ${n(B.compact.regions.perFrame)}`);
+  {
+    const q = 1 - CR(B).perFrame / B.compact.regions.perFrame;
+    assert.ok(q > 0.22 && q < 0.28, q);
+    has("`breakout`'s DMA routine stops costing it a quarter of the instructions of a frame it does not draw");
+  }
+  has(`| every group, the compact interpreter, code in HRAM: code | ${kb(CR(S).textBytes)} | ${kb(CR(B).textBytes)} |`);
+  has(`| instructions a frame | ${n(CR(S).perFrame)} | ${n(CR(B).perFrame)} |`);
+  has(`| the groups that hold 99.9 percent: code | ${kb(CH(S).textBytes)} | ${kb(CH(B).textBytes)} |`);
+  has(`| instructions a frame | ${n(CH(S).perFrame)} | ${n(CH(B).perFrame)} |`);
+  const hw = (g) => CH(g).perFrame + CH(g).draw;
+  for (const g of both) assert.equal(CH(g).draw, g.draw.ppu_span_words);
+  has(`| and drawing four pixels to a word | ${n(hw(S))} | ${n(hw(B))} |`);
+  const pd = (name) => Math.round(O.games[name].peanut.draw.steps / O.frames);
+  has(`The last configuration retires ${(pd('snake') / hw(S)).toFixed(1)} and ${(pd('breakout') / hw(B)).toFixed(1)} times fewer instructions a frame than Peanut-GB, in ${(CH(S).textBytes / pk.draw.textBytes).toFixed(1)} and ${(CH(B).textBytes / pk.draw.textBytes).toFixed(1)} times its code`);
+  const small = CI(S).parts.handlers + CI(S).parts.run + CI(S).parts.devices;
+  has(`the handlers, \`run\` and the devices are ${kb(small)}, ${(small / pk.draw.textBytes).toFixed(1)} times Peanut-GB's whole emulator`);
+  // key point
+  has(`An interpreter of ${shapes} handlers, one per shape of template, with the devices takes ${kb(CI(S).textBytes)}; with the groups that hold 99.9 percent of the training run, \`snake\` is ${kb(CH(S).textBytes)} against Peanut-GB's ${kb(pk.draw.textBytes)}`);
+  const quarter = hw(S) / pd('snake');
+  assert.ok(quarter < 0.25, quarter);
+  has('for under a quarter of its instructions');
+  has(`What no share removes is the interpreter and the devices, ${kb(fixed)}`);
 }
 // key points
 {

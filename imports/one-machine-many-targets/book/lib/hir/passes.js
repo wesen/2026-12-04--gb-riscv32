@@ -111,7 +111,9 @@ function devirt(m) {
       if (off % 4) return null;
       const table = (d) => {
         const g = d && d.op === 'gaddr' && gl.get(d.g);
-        return g && g.refs && g.refs.length && !written.has(g.name) ? g : null;
+        return g && g.refs && g.refs.length && !written.has(g.name) && !g.keep
+          ? g
+          : null;
       };
       if (table(a)) return { g: table(a), index: null, k: off / 4 };
       if (!a || a.op !== 'add') return null;
@@ -140,11 +142,18 @@ function devirt(m) {
       };
       const o = call.o !== undefined ? { o: call.o } : {};
       const fns = new Map(t.g.refs.map(([k, fn]) => [k - t.k, fn]));
+      // one block per function, which every element naming it reaches
       const cases = [],
-        blocks = [];
+        blocks = [],
+        made = new Map();
       for (const [k, fn] of [...fns].sort((x, y) => x[0] - y[0])) {
         if (k < 0) continue;
+        if (made.has(fn)) {
+          cases.push([k >>> 0, { label: made.get(fn), args: [] }]);
+          continue;
+        }
         const c = { label: `${tag}.${fn}`, params: [], insts: [], term: null };
+        made.set(fn, c.label);
         const ci = { op: 'call', a: args.slice(), f: fn, ...o };
         const r = [];
         if (call.v !== undefined) {
@@ -187,6 +196,30 @@ function devirt(m) {
     if (n) removeUnreachable(f);
   }
   return n;
+}
+
+// a function no longer called, and not an entry or the handler of a table some
+// code still reads, is removed, and so is a table of handlers no code reads
+function unused(m) {
+  // without `run` the module's entry is not known: everything stays
+  if (!m.funcs.some((f) => f.name === 'run')) return 0;
+  const used = new Set(['run']),
+    read = new Set();
+  for (const f of m.funcs)
+    for (const b of f.blocks)
+      for (const i of b.insts) {
+        if (i.op === 'call' || i.op === 'faddr') used.add(i.f);
+        if (i.op === 'gaddr') read.add(i.g);
+      }
+  for (const g of m.globals)
+    if (read.has(g.name)) for (const [, x] of g.refs || []) used.add(x);
+  // a table of handlers nothing reads goes too
+  m.globals = m.globals.filter(
+    (g) => read.has(g.name) || !(g.refs && g.refs.length),
+  );
+  const before = m.funcs.length;
+  m.funcs = m.funcs.filter((f) => used.has(f.name));
+  return before - m.funcs.length;
 }
 
 // ------------------------------------------------------------------ inline A
@@ -240,15 +273,7 @@ function inline(m, { limit = 80 } = {}) {
     }
     total += n;
     if (!n) break;
-    // a function no longer called, and not an entry or a table's handler, is
-    // removed
-    const used = new Set(['run']);
-    for (const f of m.funcs)
-      for (const b of f.blocks)
-        for (const i of b.insts)
-          if (i.op === 'call' || i.op === 'faddr') used.add(i.f);
-    for (const g of m.globals) for (const [, x] of g.refs || []) used.add(x);
-    m.funcs = m.funcs.filter((f) => used.has(f.name));
+    unused(m);
     fn.clear();
     for (const f of m.funcs) fn.set(f.name, f);
   }
@@ -365,7 +390,7 @@ function modref(m) {
   for (const s of S.values())
     if (s.indirect) for (const x of taken) s.calls.add(x);
   // to a fixpoint over the call graph
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false;
     for (const s of S.values())
       for (const c of s.calls) {
@@ -1127,7 +1152,8 @@ function dce(m) {
     }
     void bm;
   }
-  return n;
+  // and the functions nothing calls any more, with the tables nothing reads
+  return n + unused(m);
 }
 
 // ------------------------------------------------------------------ cfg
@@ -1136,7 +1162,7 @@ function cfg(m) {
   for (const f of m.funcs) {
     // rounds: each one makes every change it can see, then applies the
     // substitutions together
-    for (let changed = true; changed; ) {
+    for (let changed = true; changed;) {
       changed = false;
       n += removeUnreachable(f);
       const bm = IR.blockMap(f),
@@ -1165,7 +1191,7 @@ function cfg(m) {
         sub = new Map();
       for (const b of f.blocks) {
         if (gone.has(b.label)) continue;
-        for (let again = true; again; ) {
+        for (let again = true; again;) {
           again = false;
           const t = b.term;
           // a branch whose edges are the same is a jump
@@ -1567,7 +1593,7 @@ function licm(m) {
         for (const i of b.insts) if (i.v !== undefined) inLoop.add(i.v);
       }
       const moved = [];
-      for (let changed = true; changed; ) {
+      for (let changed = true; changed;) {
         changed = false;
         for (const l of lp.body) {
           const b = bm.get(l),

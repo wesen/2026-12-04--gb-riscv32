@@ -1,0 +1,12 @@
+metroid2  none    compiled     218.8 us/frame  compiled_share=0.971 hash=ba80e5c5
+metroid2  none    interp       866.7 us/frame  compiled_share=0.000 hash=ba80e5c5
+metroid2  pie     compiled     664.9 us/frame  compiled_share=0.971 hash=304fffc7
+metroid2  pie     interp      1315.8 us/frame  compiled_share=0.000 hash=304fffc7
+sml       none    compiled     188.3 us/frame  compiled_share=0.954 hash=ba80e5c5
+sml       none    interp       643.4 us/frame  compiled_share=0.000 hash=ba80e5c5
+sml       pie     compiled     544.7 us/frame  compiled_share=0.954 hash=3146913e
+sml       pie     interp       999.2 us/frame  compiled_share=0.000 hash=3146913e
+sml2      none    compiled     259.5 us/frame  compiled_share=0.978 hash=ba80e5c5
+sml2      none    interp      1097.4 us/frame  compiled_share=0.000 hash=ba80e5c5
+sml2      pie     compiled     619.6 us/frame  compiled_share=0.978 hash=4b8fb0ed
+sml2      pie     interp      1455.8 us/frame  compiled_share=0.000 hash=4b8fb0ed

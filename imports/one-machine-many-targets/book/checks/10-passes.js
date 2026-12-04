@@ -82,7 +82,8 @@ assert.ok(H.static.crc.opt.clang.per < H.static.crc.bookC.per);
 for (const p of ['smc', 'cold', 'disc']) assert.ok(H.static[p].opt.noPromote < H.static[p].opt.per, p);
 has(`\`smc\` retires ${f2(H.static.smc.opt.per)} instructions per M-cycle with it and ${f2(H.static.smc.opt.noPromote)} without, \`cold\` ${f2(H.static.cold.opt.per)} and ${f2(H.static.cold.opt.noPromote)}, \`disc\` ${f2(H.static.disc.opt.per)} and ${f2(H.static.disc.opt.noPromote)}`);
 // 10.6: dse's stores in the templates' run
-assert.equal(H.templates.sieve.opt.stats.dse, 9); has('It removes nine stores from the templates\' `run`');
+assert.equal(H.templates.sieve.opt.stats.dse, 0); assert.equal(H.blocks.sieve.opt.stats.dse, 10);
+has('It removes no store from the templates\' `run` and ten from the blocks engine\'s functions');
 // 10.10: the ablation table
 const RUNS = ['static/crc', 'templates/sieve', 'blocks/banks'];
 {

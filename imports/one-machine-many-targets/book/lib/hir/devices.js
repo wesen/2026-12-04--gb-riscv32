@@ -9,19 +9,23 @@
 // drawing a span of pixels (ppu_draw, which Chapter 12's renderers do) and
 // handing over a finished picture (ppu_vblank).
 //
-//   machine(rom, { engine, blocks, groups, quiet, lines, dma }) -> module
+//   machine(rom, { engine, blocks, groups, quiet, lines, dma, apu }) -> module
 //       the engine as in hosted(): 'templates' or 'regions'. Three speedups
 //       of §13.4, each on unless turned off: quiet, STAT's line looked at
 //       only when a source is selected or the line is high; lines, the rest
 //       of a line in one step when the target is past its end; dma, OAM DMA
-//       from WRAM a word at a time
-//   machineHost(rom, img, { draw }) -> { press, runFrames, frame, mcycles,
-//       halted, steps, drawSteps }
+//       from WRAM a word at a time. apu (Chapter 14): the sound registers
+//       and DIV's writes kept in a log for the host's sound unit
+//   machineHost(rom, img, { draw, sound }) -> { press, runFrames, frame,
+//       mcycles, halted, steps, drawSteps, sound }
 //       the host: it runs the image one frame at a time, draws the spans the
 //       image asks for with the full machine's own drawing, and keeps the
 //       picture; draw(ppu, y, p0, p1), if given, draws each span again and
 //       returns the RV32 instructions it took (tools/ppu/spans.js's
-//       renderer, Chapter 12's C)
+//       renderer, Chapter 12's C). With a module made with { apu: true },
+//       sound is the host's sound unit (tools/apu/samples.js's capu, Chapter
+//       14's C): log(entries, n), read(T, a), run(T), take(); the host hands
+//       it the image's log and keeps each frame's samples in sound
 //
 // Time is in M-cycles throughout: the full machine's T-cycles are four times
 // these, and every event it schedules falls on an M-cycle (a line is 114, the
@@ -638,7 +642,7 @@ out:
 // machine.js's Timer in M-cycles: TIMA counts every 256, 4, 16 or 64 M-cycles
 // (the low bits of TAC), the k-th count at base + k * period; DIV is the high
 // byte of the M-cycles since base, times four.
-const TIMER = `
+const TIMER = (o) => `
 global TPERIOD state u8[4] = [8, 2, 4, 6]
 
 ; log2 of the period, and ceil((t - base) / period): the counts before t
@@ -765,7 +769,7 @@ b0:
   switch %a [
     0xff04 -> div, 0xff05 -> tima, 0xff06 -> tma, 0xff07 -> tac] default out
 div:
-  st tim.base, %t
+  st tim.base, %t${o.apu ? '\n  call snd_write(#0xff04, #0, %t)' : ''}
   ret
 tima:
   st tim.tima, %v
@@ -874,10 +878,21 @@ iff:
 low4:
   %ta = sub %a, #0xff04
   %tq = ltu %ta, #4
-  br %tq, timer, none
+  br %tq, timer, ${o.apu ? 'low5' : 'none'}
 timer:
   %v4 = call tim_read(%a, %t)
-  ret %v4
+  ret %v4${
+    o.apu
+      ? `
+low5:
+  %sa = sub %a, #0xff10
+  %sq = ltu %sa, #0x30
+  br %sq, snd, none
+snd:
+  %v7 = call apu_read(%a, %t)
+  ret %v7`
+      : ''
+  }
 high:
   %ieq = eq %a, #0xffff
   br %ieq, ie, high2
@@ -930,10 +945,21 @@ iff:
 low4:
   %ta = sub %a, #0xff04
   %tq = ltu %ta, #4
-  br %tq, timer, out
+  br %tq, timer, ${o.apu ? 'low5' : 'out'}
 timer:
   call tim_write(%a, %v, %t)
-  ret
+  ret${
+    o.apu
+      ? `
+low5:
+  %sa = sub %a, #0xff10
+  %sq = ltu %sa, #0x30
+  br %sq, snd, out
+snd:
+  call snd_write(%a, %v, %t)
+  ret`
+      : ''
+  }
 high:
   %ieq = eq %a, #0xffff
   br %ieq, ie, high2
@@ -1352,8 +1378,9 @@ out:
 // part. One step as lib/sm83/step.js takes it, around the engine: the devices
 // caught up when T passes the horizon, a halted CPU woken by a pending
 // interrupt or skipped to the horizon, the interrupt's dispatch (the
-// specification's irq:dispatch template), the halt bug, and otherwise the
-// engine's own step. The run ends when a frame is done.
+// specification's irq:dispatch template), and otherwise the engine's own
+// step, whose step1 takes the halt bug too (no block runs at it). The run
+// ends when a frame is done.
 const LOOP = (go) => `
 func run() -> 1 {
 b0:
@@ -1425,12 +1452,7 @@ dispatch:
   call add_T(%cd)
   jump loop
 cpu:
-  %hb = ld st.HBUG
-  br %hb, hbug, go !unlikely
-hbug:
-  %ch = call step_hbug()
-  call add_T(%ch)
-  jump loop
+  jump go
 ${go}
 done:
   %td = ld T.t
@@ -1438,29 +1460,48 @@ done:
 }
 `;
 
-// the halt bug's step: step1's, with the opcode at PC read again as its first
-// operand byte (the instruction runs from PC - 1)
-const HBUG = `
-func step_hbug() -> 1 {
+// one instruction through the templates, as the engines' step1 takes it, and
+// the halt bug's too: the opcode at PC is read again as the first operand
+// byte, the instruction running from PC - 1. One step for both keeps one call
+// of each template, which the passes then inline into it.
+// a handler's call: with the compact interpreter, its registers' offsets and
+// its constant from the tables beside the handlers'
+const CALL = (T, o, r, args, compact) =>
+  !compact
+    ? `
+  ${r} = calli %f${T === 'CB' ? 2 : 1}(${args})`
+    : `
+  %${T}g = gaddr ${T}A
+  %${T}a = add %${T}g, ${o}
+  %${T}regs = load.32 rom %${T}a + 0x0
+  %${T}kg = gaddr ${T}K
+  %${T}ka = add %${T}kg, ${o}
+  %${T}k = load.32 rom %${T}ka + 0x0
+  ${r} = calli %f${T === 'CB' ? 2 : 1}(${args}, %${T}regs, %${T}k)`;
+const STEP1 = (compact) => `
+func step1() -> 1 {
 b0:
   %s = gaddr st
-  st st.HBUG, #0
   %ime = ld st.IME
   %eip = ld st.EIP
   %ime2 = or %ime, %eip
   st st.IME, %ime2
   st st.EIP, #0
+  %hb = ld st.HBUG
+  st st.HBUG, #0
   %pc0 = ld st.PC
   %z = const 0x0
   %op = call rd(%pc0, %z)
   %im = gaddr IMM
   store.8 state %im + 0x0, %op
-  %base0 = sub %pc0, #1
+  %base0 = sub %pc0, %hb
   %base = and %base0, #0xffff
   %iscb = eq %op, #0xcb
-  br %iscb, cb, plain
+  br %iscb, cb, plain !unlikely
 cb:
-  %op2 = call rd(%pc0, #1)
+  %a1 = add %base, #1
+  %a1m = and %a1, #0xffff
+  %op2 = call rd(%a1m, #1)
   store.8 state %im + 0x1, %op2
   %pc2 = add %base, #2
   %pc2m = and %pc2, #0xffff
@@ -1468,8 +1509,7 @@ cb:
   %cbs = gaddr CBS
   %o2 = shl %op2, #2
   %e2 = add %cbs, %o2
-  %f2 = load.32 table %e2 + 0x0
-  %r2 = calli %f2(%base, #2)
+  %f2 = load.32 table %e2 + 0x0${CALL('CB', '%o2', '%r2', '%base, #2', compact)}
   ret %r2
 plain:
   %len = gaddr LEN
@@ -1481,16 +1521,72 @@ plain:
   %ops = gaddr OPS
   %o1 = shl %op, #2
   %e1 = add %ops, %o1
-  %f1 = load.32 table %e1 + 0x0
-  %r1 = calli %f1(%base, #1)
+  %f1 = load.32 table %e1 + 0x0${CALL('OP', '%o1', '%r1', '%base, #1', compact)}
   ret %r1
 }
 `;
 
+// ------------------------------------------------------------------ sound
+// Chapter 14. The sound unit requests no interrupt, so nothing here limits
+// the horizon: a write to a sound register, or to DIV (whose bit 4 clocks the
+// frame sequencer), is kept in a log with its M-cycle, SND: a count, then two
+// words an entry, the M-cycle and the value above the address's low byte.
+// The host's sound unit takes the log when it is full (apu_flush), before a
+// sound register is read (apu_read), and at the end of a frame, when it makes
+// the frame's samples (ppu_vblank). The stand-ins read the log and clear it.
+const LOG = 512;
+const SOUND = `
+global SND io u32[${1 + 2 * LOG}]
+
+; a write to a sound register or to DIV (address 0xff04), into the log
+func snd_write(%a, %v, %t) -> 0 {
+b0:
+  %g = gaddr SND
+  %n = load.32 io %g + 0x0
+  %n8 = shl %n, #3
+  %e = add %g, %n8
+  store.32 io %e + 0x4, %t
+  %lo = and %a, #0xff
+  %v8 = shl %v, #8
+  %x = or %v8, %lo
+  store.32 io %e + 0x8, %x
+  %n1 = add %n, #1
+  store.32 io %g + 0x0, %n1
+  %full = eq %n1, #${LOG}
+  br %full, flush, out
+flush:
+  call apu_flush()
+  ret
+out:
+  ret
+}
+
+func apu_flush() -> 0 noinline host {
+b0:
+  %g = gaddr SND
+  %e = load.32 io %g + 0x4
+  store.32 io %g + 0x0, #0
+  ret
+}
+
+func apu_read(%a, %t) -> 1 noinline host {
+b0:
+  %g = gaddr SND
+  %e = load.32 io %g + 0x4
+  store.32 io %g + 0x0, #0
+  %r = load.32 io %g + 0x8
+  ret %r
+}
+`;
+const SOUND_VBLANK = `
+  %sg = gaddr SND
+  %se = load.32 io %sg + 0x4
+  store.32 io %sg + 0x0, #0`;
+
 // the host's functions, with stand-ins for the passes: drawing reads the PPU's
 // registers, VRAM and OAM, and keeps the window's counter; the picture's
 // hand-over changes nothing the code reads
-const HOST = `
+const HOST = (o) => `
 global HOST io u32[8]
 
 func ppu_draw(%y, %p0, %p1) -> 0 noinline host {
@@ -1515,10 +1611,10 @@ b0:
 func ppu_vblank() -> 0 noinline host {
 b0:
   %h = gaddr HOST
-  store.32 io %h + 0x18, %h
+  store.32 io %h + 0x18, %h${o.apu ? SOUND_VBLANK : ''}
   ret
 }
-`;
+${o.apu ? SOUND : ''}`;
 
 // irq:dispatch as a function of Host IR, from the specification
 function dispatchFunction(mb) {
@@ -1544,11 +1640,13 @@ function machine(
     quiet = true,
     lines = true,
     dma = true,
+    compact = false,
+    apu = false,
   } = {},
 ) {
-  const o = { quiet, lines, dma };
+  const o = { quiet, lines, dma, apu };
   const loop = (body) => asm(LOOP(body));
-  const opts = { slice: true, privateAt: LOCAL, loop };
+  const opts = { slice: true, privateAt: LOCAL, loop, compact };
   const m =
     engine === 'templates'
       ? EN.templates(rom, opts)
@@ -1566,6 +1664,10 @@ function machine(
         'OPS',
         'CBS',
         'LEN',
+        'OPA',
+        'OPK',
+        'CBA',
+        'CBK',
       ].includes(g.name),
     )
     .map((g) => `global ${g.name} ${g.region} ${g.type}[${g.n}]`)
@@ -1586,8 +1688,8 @@ global tim state u8[12] = ${bytesOf('tim', 12, { tac: 0xf8 })}
 global dev state u8[12] = ${bytesOf('dev', 12, { p1: 0x30, romLo: 1 })}
 `;
   const text = asm(
-    [decl, init, HOST, PPU(o), TIMER, MACHINE(o), cart(rom)]
-      .concat([H.BUS_FAST, H.RAM_AT, HBUG])
+    [decl, init, HOST(o), PPU(o), TIMER(o), MACHINE(o), cart(rom)]
+      .concat([H.BUS_FAST, H.RAM_AT, STEP1(compact)])
       .join('\n'),
   );
   const parts = TX.parse(text);
@@ -1621,7 +1723,7 @@ const RV = globalThis.typedRv32Interp;
 const { FullPPU, KEYS } = require('../gb/full.js');
 const { BOOT } = require('../gb/machine.js');
 
-function machineHost(rom, img, { draw = null, counts = false } = {}) {
+function machineHost(rom, img, { draw = null, counts = false, sound = null } = {}) {
   const size = (IR.DATA + img.data.length + 0x10000 + 15) & ~15;
   const mem = new Uint8Array(size);
   mem.set(img.data, IR.DATA);
@@ -1651,6 +1753,9 @@ function machineHost(rom, img, { draw = null, counts = false } = {}) {
   const h = {
     steps: 0,
     drawSteps: 0,
+    sound: sound ? [] : null,
+    writes: 0,
+    reads: 0,
     counts: counts ? new Uint32Array(img.text.length >>> 2) : false,
     frames: 0,
     get frame() {
@@ -1684,8 +1789,31 @@ function machineHost(rom, img, { draw = null, counts = false } = {}) {
     ppu_vblank() {
       ppu.frame.set(ppu.fb);
       h.frames++;
+      if (sound) {
+        flush();
+        sound.run(4 * dv.getUint32(f8('now'), true));
+        h.sound.push(sound.take());
+      }
       return 0;
     },
+    apu_flush() {
+      flush();
+      return 0;
+    },
+    apu_read(a, t) {
+      flush();
+      h.reads++;
+      return sound.read(4 * t, a);
+    },
+  };
+  // the log of writes to the sound unit, handed to it and emptied
+  const SND = sound ? at('SND') : 0;
+  const flush = () => {
+    const n = dv.getUint32(SND, true);
+    if (!n) return;
+    sound.log(mem.subarray(SND + 4, SND + 4 + 8 * n), n);
+    h.writes += n;
+    dv.setUint32(SND, 0, true);
   };
   const program = {
     image: new Uint8Array(img.text),

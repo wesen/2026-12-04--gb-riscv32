@@ -991,4 +991,4 @@ ${gameTiles(['brick', 'wall', 'ball', 'padl', 'padm', 'padr'])}`;
 const sources = { snake: snakeSource, breakout: breakoutSource };
 const games = Object.fromEntries(Object.entries(sources).map(([k, src]) => [k, { source: src, ...assemble(src, { banks: 2 }) }]));
 
-module.exports = { games, sources, tile, FONT, PICTURES };
+module.exports = { games, sources, tile, FONT, PICTURES, common, shared, dbLines };

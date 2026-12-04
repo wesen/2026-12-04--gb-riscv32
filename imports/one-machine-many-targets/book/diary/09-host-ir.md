@@ -653,3 +653,78 @@ Readings:
   they cost, 13.5 the whole machine, 13.6 API. `tools/hir/machine.js` -> checks/out/hir-machine.json (every run
   checked against the full machine); checks/13-machine.js. The appendix became Chapter 14 (checks/14-appendix.js,
   apis 13). Glossary: training run, heat, compilation region (and Chapter 12's span and model, missed before).
+
+## Step 33: what the code costs
+
+- Peanut-GB is 15-18 KB; the whole machine compiled was 195-201 KB for the book's games. Two findings:
+  1. Every template was in the image twice: inlined into `run` (devirt makes step1's table call a switch, each
+     template then has one call site) and as a function, kept alive by the handler table nothing read any more.
+     `unused(m)` in passes.js (run by the inliner and now by dce) drops a table no code reads, and the handlers
+     only it held; a module without `run` keeps everything. The machine's step1 takes the halt bug too
+     (step_hbug was a second call of every template). No instruction count of Chapters 9-11 moved; the pass
+     statistics did (they counted work on the dead copies): dse removes no store in the templates' `run`, ten in
+     the blocks engine's (Chapter 10's sentence corrected). The whole machine: snake 131 KB, templates alone 54 KB.
+     Chapter 13's numbers moved a little with it (hosted regions 9.91 -> 9.88, breakout 16.25 -> 16.08, machine
+     18,197 -> 18,189); chapter and check regenerated from the JSON.
+  2. Compiling only the hottest groups (`hottest(groups, trained, share)`): 99.9% of the training run's
+     instructions costs nothing measurable and takes a tenth of the code off; 90% leaves snake at 83 KB for 1.3%
+     more instructions, breakout +10%. What remains is the interpreter (48 KB inlined in run) and the devices (6 KB).
+- On the three games kept outside the book, compiling only the groups the training run reached halves the code
+  at under 2% more instructions; it stays above half a megabyte. The region code is about 500 bytes a block: the
+  next lever is the blocks themselves and a smaller interpreter.
+- Chapter 13 gained §13.6, "What the code costs"; the API section is §13.7.
+
+## Step 34: a compact interpreter, and code in HRAM
+
+- Without the interpreter (step1 a trap) the image loses 46.7 KB (`run` 47.6 KB -> 0.9 KB), but neither game passes
+  frame 2: the instruction after EI needs a single step. Counting why the fallback runs, per frame: breakout's
+  HRAM DMA routine (84 instructions), after EI (under 0.1), and on games kept outside the book also code no block
+  covers and, rarely, a block that would pass the next event. So: keep an interpreter, make it small; compile the
+  HRAM routine.
+- `lib/hir/compact.js`: templates grouped by shape (registers renamed by first use, constants' values hidden):
+  511 -> 147 handlers; at most one constant differs within a shape. Registers' `st` offsets packed a byte each,
+  the constant as a second argument, from tables OPA/OPK, CBA/CBK. sem.js's emitter takes `fb.locAt(name)` and
+  `fb.constAt`. First try: 44 KB (each handler inlined the bus); handlers calling one copy of the bus (rd_i,
+  wr_i): 28 KB; the handler table kept as a table (`keep`, devirt skips it: its switch of 256 calls was 6 KB, and
+  not faster): 24.6 KB for the whole machine with only this interpreter (16.6 KB of handlers).
+- devirt made one block per callee label, which broke on a table naming one function twice (the compact tables,
+  and the region tables); now one block per function. The region tables are `keep` too: devirtualized, each
+  group's function had one call left and was inlined into `run`, the one-function engine again.
+- Code in HRAM: train() records arrivals in HRAM and HRAM's bytes; gameBlocks({ ram }) specializes from them
+  (specialize.js `opts.codeAt`: fetches from the given bytes, data stays dynamic); each block compares its bytes
+  in RAM before running; regions() has a table RGNH. breakout: 4 blocks, 29,897 -> 22,189 a frame.
+- groupsOf now follows the run's flow through places that are no block (two hops): with HRAM arrivals recorded,
+  the edge from a caller to its return site went through the routine.
+- Chapter 13's regions without HRAM code moved (breakout hosted 16.08 -> 17.48, the dispatcher now looks at HRAM
+  and calls the group through its table instead of a switch); chapter regenerated. Chapters 9-11: no change.
+- On the games kept outside the book (compact interpreter, HRAM compiled, groups the training run reached): code
+  0.66-1.46 MB, 2-9% fewer instructions than before; at 99% of the training run 0.5-1 MB. The groups are the size.
+
+## Step 35: sound, Chapter 14
+
+- The appendix moved to Chapter 15 (`chapters/15-appendix.md`, `checks/15-appendix.js`, `tools/appendix.js`); the
+  API count in its check is 14.
+- `lib/gb/apu.js`, the sound unit, from Pan Docs ("Audio", "Audio Registers", "Audio details") and the gbdev wiki:
+  frame sequencer from DIV's bit 4 (its own `seqAt`, so a DIV write needs only its T: a step if the next falling
+  edge is at most 4,096 T away, then the next 8,192 on), four channels, the mixer, a sample every 128 T at
+  T = 128k. Order at equal T: write, sequencer, clocks, sample. Left out and listed in the file: the high-pass
+  filter, Vin, the obscure behaviours, read conflicts in wave RAM. `FullMachine({ apu: true })` catches it up at
+  its writes, DIV writes, NR52 reads and the frame's end; without the option nothing changed (Chapter 13's module
+  text compared equal for both games).
+- `lib/gb/tune.js`: a tune for the book (A minor, F, C, G), a music routine per frame, vibrato and arpeggio as
+  per-frame period writes, length-cut bass and hi-hat, and effects on the keys: sweep jump, a noise burst the
+  program waits out by reading NR52, NR51 panning, NR52 off and on. games.js now exports `common`, `shared` and
+  `dbLines`; the games themselves are unchanged, and the tune is not in `games` (every earlier tool walks that).
+- `lib/apu/apu.c` in four stages, each checked sample for sample against the JS on the tune (tools/apu/samples.js):
+  1 the JS loop (227 a sample), 2 spans with countdowns, packed stereo with a 0x80008000 bias (61), 3 runs, and
+  sequencer steps that change nothing taken without ending the span (37), 4 the LFSR's next outputs from its low
+  bits, m clocks at once, k clocks by two tables (24). On the way: a first span loop spilled; the hi-hat's 8 LFSR
+  clocks a sample were a third of stage 3's cost; a 32-entry wave table built per span cost more than it saved;
+  the fill loop wanted unrolling.
+- The compiled machine: `machine(rom, { apu })` logs writes (and DIV's) to `SND`, an io global, 512 entries; host
+  calls `apu_flush`, `apu_read`; the frame's samples at `ppu_vblank` from `ppu.now`. Exact against the full
+  machine with its APU on all 600 frames; the log costs 109 instructions a frame. Peanut-GB with minigb_apu and
+  gnuboy with its own sound.c (its reset's double-precision line replaced by integers; tables.h's second copy
+  renamed) measured on the tune: their sound 108,604 and 72,522 a frame against 13,544.
+- On the three games kept outside the book: every stage of the C equal to the JS, lazy equal to eager, and the
+  compiled machine with sound exact.

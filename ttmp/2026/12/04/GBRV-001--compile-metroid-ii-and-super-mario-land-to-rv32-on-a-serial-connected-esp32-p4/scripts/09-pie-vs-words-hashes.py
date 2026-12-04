@@ -26,7 +26,7 @@ def run(s, game, renderer, frames, every):
         if line.startswith('#HASH'):
             _, f, h, cyc = line.split()
             hashes[int(f)] = (h, int(cyc))
-    summary = next(l for l in lines if '"ev":"run"' in l)
+    summary = next(l for l in lines if l.startswith('#GBRV') and '"ev":"run"' in l)
     us = float(summary.split('"us_per_frame":')[1].split(',')[0])
     return hashes, us
 

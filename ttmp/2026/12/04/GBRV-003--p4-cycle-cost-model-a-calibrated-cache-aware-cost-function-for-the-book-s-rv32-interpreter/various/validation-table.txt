@@ -1,0 +1,40 @@
+run                           board us  model us   error  board ins  model ins  ins err
+v0 sml gcc                       208.1     205.0   -1.5%      49740      49490    -0.5%
+v0 sml book                      416.0     400.3   -3.8%      92937      92559    -0.4%
+v0 sml bookc                     337.6     314.0   -7.0%      77715      77386    -0.4%
+v0 sml interp                    630.8     626.9   -0.6%     166032     165515    -0.3%
+v0 metroid2 gcc                  259.8     251.2   -3.3%      60192      59996    -0.3%
+v0 metroid2 interp               850.3     846.2   -0.5%     223457     222889    -0.3%
+v0 sml2 gcc                      320.6     320.5   -0.0%      82206      81974    -0.3%
+v0 sml2 interp                  1075.0    1069.8   -0.5%     282219     281512    -0.3%
+hram4 sml gcc                    208.2     205.2   -1.4%      49728      49478    -0.5%
+hram4 sml book                   371.1     357.7   -3.6%      76203      75853    -0.5%
+hram4 sml bookc                  291.1     268.2   -7.9%      60979      60680    -0.5%
+hram4 sml interp                 630.8     626.9   -0.6%     166032     165515    -0.3%
+l2-128 sml gcc                   261.4     225.7  -13.6%      49774      49490    -0.6%
+l2-128 sml book                  835.8     770.0   -7.9%      93201      92559    -0.7%
+l2-128 sml bookc                 611.3     476.2  -22.1%      77887      77386    -0.6%
+l2-128 sml interp                631.5     626.9   -0.7%     166032     165515    -0.3%
+l2-128 metroid2 gcc              406.1     321.9  -20.7%      60284      59996    -0.5%
+l2-128 sml2 gcc                  467.3     389.4  -16.7%      82298      81974    -0.4%
+flashxip sml gcc                 228.9     211.8   -7.5%      49754      49490    -0.5%
+flashxip sml book                746.5     603.7  -19.1%      93145      92559    -0.6%
+flashxip sml bookc               496.1     354.1  -28.6%      77814      77386    -0.6%
+flashxip sml interp              631.9     628.6   -0.5%     166032     165515    -0.3%
+flashxip metroid2 gcc            322.9     265.5  -17.8%      60232      59996    -0.4%
+flashxip sml2 gcc                372.2     337.3   -9.4%      82239      81974    -0.3%
+absolute error: mean 8.1%, worst 28.6%
+276 pairs, 11 ties (< 2 % apart on the board); of the other 265, 253 in the same order on both sides; worst ratio error 40.1% (v0 sml2 gcc / flashxip sml bookc)
+pairs with ratio error above 15 %: 92 of 276
+  order differs: v0 sml book vs l2-128 sml2 gcc: board 416.0 / 467.3, model 400.3 / 389.4
+  order differs: v0 sml book vs flashxip sml bookc: board 416.0 / 496.1, model 400.3 / 354.1
+  order differs: v0 sml bookc vs v0 sml2 gcc: board 337.6 / 320.6, model 314.0 / 320.5
+  order differs: v0 sml interp vs flashxip sml book: board 630.8 / 746.5, model 626.9 / 603.7
+  order differs: hram4 sml book vs l2-128 metroid2 gcc: board 371.1 / 406.1, model 357.7 / 321.9
+  order differs: hram4 sml book vs flashxip sml bookc: board 371.1 / 496.1, model 357.7 / 354.1
+  order differs: hram4 sml bookc vs flashxip metroid2 gcc: board 291.1 / 322.9, model 268.2 / 265.5
+  order differs: hram4 sml interp vs flashxip sml book: board 630.8 / 746.5, model 626.9 / 603.7
+  order differs: l2-128 sml interp vs flashxip sml book: board 631.5 / 746.5, model 626.9 / 603.7
+  order differs: l2-128 metroid2 gcc vs flashxip sml2 gcc: board 406.1 / 372.2, model 321.9 / 337.3
+  order differs: l2-128 sml2 gcc vs flashxip sml bookc: board 467.3 / 496.1, model 389.4 / 354.1
+  order differs: flashxip sml book vs flashxip sml interp: board 746.5 / 631.9, model 603.7 / 628.6
