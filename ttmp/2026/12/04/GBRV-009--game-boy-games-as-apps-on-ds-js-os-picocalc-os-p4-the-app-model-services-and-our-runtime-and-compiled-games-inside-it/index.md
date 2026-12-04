@@ -21,7 +21,21 @@ WhenToUse: ""
 
 ## Overview
 
-<!-- Provide a brief overview of the ticket, its goals, and current status -->
+Run our three Game Boy games on ds-js-os (`picocalc-os-p4`, the operating system the PicoCalc shipped with) as tiles
+on its launcher. The research is done:
+
+- **Design doc:** [design-doc/01](design-doc/01-game-boy-games-as-apps-on-ds-js-os-app-model-lifecycle-resources-options-and-a-phased-plan.md).
+  It covers ds-js-os's app model, its lifecycle (system services cannot be stopped; apps keep running behind the
+  launcher), its flash, RAM and core budget, five integration options compared with numbers, the recommendation and a
+  phased plan.
+- **Diary:** [log/01](log/01-diary-ds-js-os-apps.md).
+
+The recommendation is option (b):
+- our runtime (about 70 KB) as firmware C inside ds-js-os, as the Candela gallery is built in;
+- the games' ROMs and compiled images as files in `/files`, loaded into PSRAM when a tile opens;
+- interpreted first, which is already full speed.
+
+**Next:** the user's decisions (design doc §10) and phase 0 on our own firmware.
 
 ## Key Links
 
