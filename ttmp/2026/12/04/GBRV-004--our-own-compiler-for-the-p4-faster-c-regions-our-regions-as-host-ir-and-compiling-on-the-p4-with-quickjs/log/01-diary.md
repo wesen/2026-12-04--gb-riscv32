@@ -386,3 +386,54 @@ the design doc's §5.3 numbers from main with the same profiles and cap.
 ### Remaining requirements and next action
 - Board: bench all three games on the track-a firmware (A9), then A4 part 2 / A6; merge track-a into main after
   GBRV-003's agent has finished with the board and main.
+
+## Step 8: Fix — a block that ends on a write now tests resync too (gap in A1/A2, found by Stage 0)
+
+The Stage 0 subagent's script 24 found banked blocks (SML 7, Metroid II 9, SML2 9) that end with a write through HL
+or DE and fall through to a block of the same region. `emit.js` tested resync only after a write that is not the
+block's last instruction; the last one relied on the next direct jump's check. Since A1 that check tests only
+`GB_RESYNC_ALL`, and since A2 only the horizon, which a `GB_RESYNC_ROMX` write does not clamp. A bank switch by such a
+write would have run on into the old bank's next block. No recorded run takes that path (all hash lists matched), but
+A1's argument ("a banked block leaves right after any write that may switch banks") was false for these blocks. The
+test is now emitted after the last instruction too.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Correct a latent bug in Track A reported by the Track B subagent.
+**Inferred user intent:** Correct emulation.
+**Commit (code):** see the commit after this entry ("Fix: a block that ends on a write tests resync too")
+
+### What I did
+- `recomp/emit.js` `emitBlock` and `blockLines` (used by regions and `emitSingle`): the post-write test also after a
+  last instruction, as `if (test) goto out;` (npc already holds the continuation).
+
+### Why
+- It makes A1's invariant true, so the direct-jump test may ignore ROMX.
+
+### What worked
+- Gate (`scripts/40-track-a-gate.sh a4fix`): cpu-test PASS, lockstep 0, equivalence IDENTICAL, six reference lists
+  identical. Host instructions per frame: SML 42,053 -> 42,054, Metroid II 58,271 -> 58,287, SML2 84,826 -> 84,828.
+  Last-instruction tests emitted: 32 / 26 / 25 (every block that ends on a resync-capable write, not only banked
+  fall-throughs).
+
+### What didn't work
+- N/A
+
+### What I learned
+- My A1 review covered the post-write tests and the jumps but not a block that ends on a write. A second engine built
+  from the same rules (Stage 0) found it.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- Stage 0's emitter copied the old rule and needs the same change.
+
+### What should be done in the future
+- N/A
+
+### Code review instructions
+- `recomp/emit.js` (the two post-write test sites).
+
+### Technical details
+- N/A
