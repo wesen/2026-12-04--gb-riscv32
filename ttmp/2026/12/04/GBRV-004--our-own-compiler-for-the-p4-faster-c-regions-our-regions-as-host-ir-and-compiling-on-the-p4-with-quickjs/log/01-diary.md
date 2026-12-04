@@ -581,3 +581,39 @@ implementation, what remains) and was uploaded as a new document; the original d
 ### Remaining requirements and next action
 - Stage 2 (register allocation around slow-path calls, pinned registers, chaining) with GBRV-003's model as the cost
   function; A4 part 2 and A6 on the board; Stage 3 (QuickJS on the P4).
+
+## Step 12: Stages 2 and 3 delegated; the book's v4 workspace checked against Stages 0-1
+
+The user asked for the other stages with subagents and the usual diary, docmgr and design doc. Stage 2 goes to the
+subagent that built Stages 0-1 (it keeps its context of `hir/ours` and the book's backend); Stage 3 (compiling on the
+P4 under QuickJS) to a new subagent. Each writes an intern design doc first (design-doc 02 and 03), uploads it, then
+implements. The book's v4 workspace (GBRV-005 Step 1) passed Stage 0 and Stage 1's checks before either started.
+
+### Prompt Context
+**User prompt (verbatim):** see GBRV-005 log/01 Step 1 ("... Do the other stages, use subagents when appropriate.
+diary, docmgr, design doc, as usual.").
+**Assistant interpretation:** Stage 2 and Stage 3 of Track B, each designed then built.
+**Inferred user intent:** The own compiler taken to its end: faster than gcc if possible, and running on the P4.
+**Commit (code):** N/A (delegation)
+
+### What I did
+- Script number ranges so worktrees cannot collide: Stage 2 30-39, Track A 40-49, Stage 3 50-69.
+- Board: shared through `tools/board-lock.sh`.
+
+### Why
+- See Step 11 for the open items.
+
+### What worked / What didn't work / What I learned / What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- Three agents build on one host; the brief asks them to keep jobs modest.
+
+### What should be done in the future
+- Merge each branch into main after its checks, re-running the gate on main.
+
+### Code review instructions
+- N/A
+
+### Technical details
+- N/A
