@@ -67,13 +67,13 @@ static void mbc_write(gb_t *g, uint16_t a, uint8_t v) {
     g->rom0_bank = bank0;
     const uint8_t *r0 = g->rom + (bank0 * 0x4000u) % g->rom_size;
     for (int p = 0; p < 0x40; p++) g->rmap[p] = r0 + p * 256;
-    g->resync = 1;
+    g->resync |= GB_RESYNC_ALL;
   }
   if (bank != g->rom_bank) {
     g->rom_bank = bank;
     const uint8_t *rx = g->rom + (bank * 0x4000u) % g->rom_size;
     for (int p = 0x40; p < 0x80; p++) g->rmap[p] = rx + (p - 0x40) * 256;
-    g->resync = 1; /* a block in 0x4000-0x7FFF must not run on into the new bank */
+    g->resync |= GB_RESYNC_ROMX; /* a block in 0x4000-0x7FFF must not run on into the new bank */
   }
   if (a >= 0x4000) map_eram(g);
 }
@@ -210,7 +210,7 @@ static void io_write(gb_t *g, uint8_t r, uint8_t v, uint32_t cyc) {
     g->sc = v & 0x81;
     if ((v & 0x81) == 0x81) { g->serial_busy = 1; g->serial_end = cyc + 4096; }
     gb_reschedule(g);
-    g->resync = 1;
+    g->resync |= GB_RESYNC_ALL;
     return;
   case 0x04: timer_catch_up(g, cyc); g->div_base = cyc; g->tima_t = cyc; break;
   case 0x05: timer_catch_up(g, cyc); g->tima = v; break;
@@ -237,7 +237,7 @@ static void io_write(gb_t *g, uint8_t r, uint8_t v, uint32_t cyc) {
   }
   /* timer and IF writes change when the next interrupt can come */
   gb_reschedule(g);
-  g->resync = 1;
+  g->resync |= GB_RESYNC_ALL;
 }
 
 uint8_t gb_read_slow(gb_t *g, uint16_t a, uint32_t cyc) {
@@ -269,7 +269,7 @@ void gb_write_slow(gb_t *g, uint16_t a, uint8_t v, uint32_t cyc) {
     gb_catch_up(g, cyc);
     g->hram[0x7f] = v;
     gb_reschedule(g);
-    g->resync = 1;
+    g->resync |= GB_RESYNC_ALL;
     return;
   }
   if (a >= 0xff80) { g->hram[a - 0xff80] = v; return; }

@@ -20,7 +20,8 @@
 //
 // A write that may change the machine's events or its ROM bank (an IO register, the MBC, IE) is followed by
 //   if (g->resync) { npc = <next>; goto out; }
-// so the dispatcher sees the change before the next instruction, as the interpreter would.
+// so the dispatcher sees the change before the next instruction, as the interpreter would. A block whose code lies in
+// 0x0000-0x3FFF tests only GB_RESYNC_ALL: a switch of the bank at 0x4000-0x7FFF does not move it (GBRV-004 A1).
 
 const S = require('./sm83.js');
 const hex = S.hex;
@@ -61,6 +62,10 @@ function needsResyncCheck(d) {
   return true; // through HL, BC, DE or C: unknown until run time
 }
 
+// the resync test after a write inside block b: bank-0 code runs on after a switch of the upper bank (GBRV-004 A1)
+const inBank0 = (b) => b.insns.every((d) => d.next <= 0x4000 && d.pc < 0x4000);
+const resyncTest = (b) => (inBank0(b) ? '(g->resync & GB_RESYNC_ALL)' : 'g->resync');
+
 const nameOf = (b) => `b${b.bank.toString(16).padStart(2, '0')}_${b.pc.toString(16).padStart(4, '0')}`;
 
 function emitBlock(b) {
@@ -82,9 +87,9 @@ function emitBlock(b) {
     out.push(`  /* ${d.pc.toString(16).padStart(4, '0')}  ${S.mnemonic(d)} */`);
     if (isLast) out.push(`  npc = ${hex(d.next, 4)};`);
     out.push(`  ${code}`);
-    if (!isLast && needsResyncCheck(d)) out.push(`  if (g->resync) { npc = ${hex(d.next, 4)}; goto out; }`);
+    if (!isLast && needsResyncCheck(d)) out.push(`  if (${resyncTest(b)}) { npc = ${hex(d.next, 4)}; goto out; }`);
   });
-  if (selfLoop) out.push(`  if (npc == ${hex(b.pc, 4)} && !g->resync && !BEFORE(g->horizon, cyc + ${b.maxcyc})) goto top;`);
+  if (selfLoop) out.push(`  if (npc == ${hex(b.pc, 4)} && !${resyncTest(b)} && !BEFORE(g->horizon, cyc + ${b.maxcyc})) goto top;`);
   out.push('  goto out;');
   out.push('out:');
   const stores = REGS.filter((r) => defs.has(r)).map((r) => `g->${FIELD[r]} = ${r};`);
@@ -117,7 +122,7 @@ function blockLines(b, out) {
     out.push(`  /* ${d.pc.toString(16).padStart(4, '0')}  ${S.mnemonic(d)} */`);
     if (isLast) out.push(`  npc = ${hex(d.next, 4)};`);
     out.push(`  ${specialize(S.constSnippet(d))}`);
-    if (!isLast && needsResyncCheck(d)) out.push(`  if (g->resync) { npc = ${hex(d.next, 4)}; goto out; }`);
+    if (!isLast && needsResyncCheck(d)) out.push(`  if (${resyncTest(b)}) { npc = ${hex(d.next, 4)}; goto out; }`);
   });
 }
 
@@ -139,7 +144,12 @@ function emitRegion(fname, group, byKey) {
   out.push('  goto out;');
   // the group's switch, after the dispatcher's checks
   out.push('again:');
-  out.push('  if (g->resync || g->halted || g->stopped || g->ei_pending || (g->ime && (g->hram[0x7f] & g->if_ & 0x1f))) goto out;');
+  // GB_RESYNC_ROMX alone does not stop here: a target in 0x4000-0x7FFF is entered only after an explicit bank test
+  out.push('  if ((g->resync & GB_RESYNC_ALL) || g->halted || g->stopped || g->ei_pending || (g->ime && (g->hram[0x7f] & g->if_ & 0x1f))) goto out;');
+  // past this check resync holds at most GB_RESYNC_ROMX, which means nothing from here on: every target in 0x4000-0x7FFF
+  // is entered only after the explicit bank test below. Clear it, or a banked block entered here would stop at its
+  // first IO write (SML: a bank-0 helper switches banks and returns into banked sound code)
+  out.push('  g->resync = 0;');
   const byPc = new Map();
   group.forEach((b, i) => { if (!byPc.has(b.pc)) byPc.set(b.pc, []); byPc.get(b.pc).push([b, i]); });
   out.push('  switch (npc) {');
@@ -151,7 +161,9 @@ function emitRegion(fname, group, byKey) {
   out.push('  }');
   group.forEach((b, i) => {
     out.push(`L${i}: /* ${b.bank}:${b.pc.toString(16).padStart(4, '0')} */`);
-    out.push(`  if (g->resync || BEFORE(g->horizon, cyc + ${b.maxcyc})) { npc = ${hex(b.pc, 4)}; goto out; }`);
+    // GB_RESYNC_ROMX cannot matter here: a banked block leaves right after any write that may switch banks, and a
+    // bank-0 block's known successors are all in bank 0 (regions.js resolve)
+    out.push(`  if ((g->resync & GB_RESYNC_ALL) || BEFORE(g->horizon, cyc + ${b.maxcyc})) { npc = ${hex(b.pc, 4)}; goto out; }`);
     out.push('  nb++;');
     out.push(`E${i}:`);
     blockLines(b, out);

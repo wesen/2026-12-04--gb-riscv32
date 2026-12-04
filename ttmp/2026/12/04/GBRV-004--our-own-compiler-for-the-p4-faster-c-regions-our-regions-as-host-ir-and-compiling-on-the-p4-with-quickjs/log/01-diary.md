@@ -98,3 +98,67 @@ compiler running on the P4 under QuickJS. Design doc first, uploaded to reMarkab
 
 ### Technical details
 - N/A
+
+## Step 2: A1 — a switch of the upper ROM bank no longer stops code running in bank 0
+
+The design doc (merged at 0252ac3) measured that most of compiled mode's remaining interpretation is the rest of a
+block after a ROM bank switch: the MBC write set `resync`, the block stopped, and the interpreter ran to the block's
+end. A1 splits `resync` into two bits, so bank-0 code runs on after a switch of the upper bank. It passes every check
+and cuts host instructions per frame by 2.9% (SML), 5.9% (Metroid II) and 9.6% (SML2). The first version made SML
+worse, for a reason recorded below.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1 ("so yes, do the recommendations ..."; "... then implement").
+**Assistant interpretation:** Implement Track A, item A1 first (largest measured cost).
+**Inferred user intent:** Faster compiled mode where it is cheap and safe.
+**Commit (code):** see the commit after this entry ("A1: a switch of the upper ROM bank no longer stops ...")
+
+### What I did
+- Worktree `.claude/worktrees/track-a` (branch `track-a`, from main 0252ac3), so GBRV-003's agent (main tree, owns the
+  board) is not disturbed; `roms` symlinked, profiles and `build/hir/ref` copied from the main tree.
+- `runtime/gb.h`: `GB_RESYNC_ALL = 1`, `GB_RESYNC_ROMX = 2`. `runtime/gb_core.c` `mbc_write`: ALL when the bank at
+  0x0000-0x3FFF changes (MBC1 mode 1), ROMX when the bank at 0x4000-0x7FFF changes; every other site `|= ALL`
+  (serial SC, timer/IF, IE, `gb_ppu.c`'s reschedule).
+- `recomp/emit.js`: the post-write test is `(g->resync & GB_RESYNC_ALL)` in a block whose code lies in 0x0000-0x3FFF
+  (`inBank0`), `g->resync` elsewhere; the L-check and `again` test ALL only; `again` then stores `g->resync = 0`.
+- Ticket `scripts/40-track-a-gate.sh LABEL`: cpu-test, recompile (lockstep, equivalence), hash lists, cachegrind.
+
+### Why
+- Bank 0 does not move when the upper bank switches, and its reads of 0x4000-0x7FFF go through the page table that
+  `mbc_write` has already updated. A bank-0 block's direct successors are all in bank 0 (`regions.js` `resolve`
+  returns null for targets >= 0x4000 from bank 0); banked code is entered only through `again`'s explicit bank test.
+
+### What worked
+- Gate after the final version: `cpu-test: PASS`; lockstep_fail 0 and "equivalence: IDENTICAL over 8000 frames" for
+  all three games; all six reference hash lists identical (frame, hash, cycles).
+- Host instructions per frame (CPU only, 3000 bench frames): SML 45,627 -> 44,281; Metroid II 64,631 -> 60,802;
+  SML2 96,798 -> 87,534 (various/track-a-baseline.txt, various/track-a-a1.txt).
+
+### What didn't work
+- The first version (no clearing at `again`) gave SML 45,351 instructions per frame but MORE interpretation:
+  over 8000 frames `interp_insns` rose from 808,527 to 959,660 (`block_cycles` 93,629,180 -> 92,784,284). The ROMX bit
+  left by a bank-0 helper stayed set after `again` entered banked code, and that block stopped at its first IO write
+  (`if (g->resync)`), leaving the rest to the interpreter. Clearing resync at `again` (past its ALL test only ROMX can
+  be set, and it means nothing there) fixed it: `interp_insns` 737,674.
+
+### What I learned
+- The design doc's prediction for SML (1.6%) was low and for SML2 (up to 12%) a little high; the measured split of
+  causes was right about where the cost is.
+
+### What was tricky to build
+- Seeing that a leftover bit can make things worse: the correctness checks cannot show it, only the statistics.
+
+### What warrants a second pair of eyes
+- `inBank0` requires every instruction of the block to lie below 0x4000 (`d.next <= 0x4000`); a block crossing into
+  0x4000 is treated as banked (conservative).
+- `hir/gbx.c after()` still stops the book's images on any bit (conservative, unchanged).
+
+### What should be done in the future
+- A2 next (clamp the horizon at GB_RESYNC_ALL sites, one test per direct jump); board numbers after GBRV-003.
+
+### Code review instructions
+- `runtime/gb.h` enum, `runtime/gb_core.c mbc_write`, `recomp/emit.js` (`inBank0`, `resyncTest`, `again`); run
+  `scripts/40-track-a-gate.sh a1` in a worktree with `build/hir/ref` present.
+
+### Technical details
+- SML 8000 frames after the fix: `block_cycles` 94,749,932, `interp_insns` 737,674.

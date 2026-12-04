@@ -165,6 +165,6 @@ void gb_ppu_write(gb_t *g, uint16_t a, uint8_t v, uint32_t cyc) {
   }
   if (resched) {
     gb_reschedule(g);
-    g->resync = 1;
+    g->resync |= GB_RESYNC_ALL;
   }
 }

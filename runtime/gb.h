@@ -34,6 +34,15 @@ enum {
 };
 
 typedef struct gb gb_t;
+
+/* Why a write asks the running engine to stop after this instruction (GBRV-004 A1). */
+enum {
+  GB_RESYNC_ALL = 1,  /* every engine stops: an interrupt may be pending, the next event moved, or the bank at
+                         0x0000-0x3FFF changed (MBC1 mode 1) */
+  GB_RESYNC_ROMX = 2, /* the bank at 0x4000-0x7FFF changed: code running there stops (it must not run on into the new
+                         bank's bytes); compiled code in 0x0000-0x3FFF continues, because bank 0 did not move and its
+                         reads of 0x4000-0x7FFF go through the page table, which the write has updated */
+};
 /* A compiled block: runs from its start PC, returns the next PC, keeps g->cyc and the registers. */
 /* A compiled region (GBRV-002): a group of blocks in one function. `entry` says which of its blocks to start with;
  * it returns the PC where it stopped. */
@@ -77,7 +86,7 @@ struct gb {
   uint32_t cyc;        /* now */
   uint32_t next_event; /* the earliest time a device may next raise an enabled interrupt (or VBlank) */
   uint32_t horizon;    /* min(next_event, the end of the frame's time budget): blocks must end by it */
-  volatile uint8_t resync; /* set by slow-path writes that change events or the ROM bank */
+  volatile uint8_t resync; /* GB_RESYNC_* bits, set by slow-path writes; the dispatcher clears them after every run */
 
   /* ---- memory map: 256-byte pages; NULL = slow path (gb_read_slow / gb_write_slow) */
   const uint8_t *rmap[256];
