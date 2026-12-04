@@ -1,0 +1,13 @@
+# ROMs are copyrighted and stay local (imported into the ticket but never committed)
+*.gb
+*.gbc
+*.sav
+roms/
+# imported source archives stay local; their extracted, reviewable contents are committed under imports/
+ttmp/**/sources/**/*.zip
+# build outputs
+build/
+out/
+node_modules/
+__pycache__/
+backups/

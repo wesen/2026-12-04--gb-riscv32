@@ -1,0 +1,62 @@
+/* reader.css: what the pilot reader adds to Kiln. */
+.hb-nav a.sec { padding-left: 38px; color: var(--ink-2); font-size: var(--fs-xs); grid-template-columns: 0 1fr; }
+.hb-nav a.on { font-weight: 700; }
+.hb-nav a:hover { text-decoration: underline; }
+.hb-main .doc { margin: 0 auto 0 0; }
+.pagerwrap { padding-top: 0; }
+.note-sm { color: var(--ink-2); font-size: var(--fs-s); margin-top: 14px; }
+.bench-card .bhead .close { margin-left: auto; }
+.bench-card .about.err { color: var(--accent); }
+.bench-card .prow label { font-size: var(--fs-s); }
+.bench-card .srcwrap > summary { cursor: pointer; padding: 6px 14px; font-size: var(--fs-xs); color: var(--ink-2); }
+.bench-card .srcwrap pre.src { margin: 0; border: 0; max-height: 360px; overflow: auto; }
+@media (max-width: 760px) {
+  .bench-card { grid-template-columns: minmax(0, 1fr); }
+  .bench-card .left { border-right: 0; border-bottom: 1px solid var(--hair); }
+}
+
+/* the pilot's bench: one column at the reading width, the canvas at its own size, parameters in two columns below */
+.doc .bench-card { grid-template-columns: minmax(0, 1fr); max-width: 690px; }
+.doc .bench-card .left { border-right: 0; border-bottom: 1px solid var(--hair); }
+.doc .bench-card .stage { padding: 10px; }
+.doc .bench-card .params { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); max-height: none; }
+.doc .bench-card .prow { border-bottom: 1px solid var(--rule); }
+
+.hb > .hb-mobnav { margin-bottom: 20px; }
+.hb > .hb-mobnav label { display: block; margin-bottom: 4px; }
+
+/* jumps, not smooth scrolls: moving around the book is instant */
+html { scroll-behavior: auto !important; }
+
+/* the code view: the compiler's files, wider than the reading column, with line numbers and a few marks */
+.hb-main .doc.codeview, .hb-main .doc.codeidx { max-width: 1120px; }
+.codeview h1 code, .codeidx h1 code { background: none; padding: 0; font-size: .8em; }
+.codeview .crumbs { font-size: var(--fs-s); color: var(--ink-2); margin-bottom: 4px; }
+.codesyms { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 8px 0 12px; font: 400 var(--fs-xs) var(--code); }
+.codesyms a { color: var(--ink-2); text-decoration: none; }
+.codesyms a:hover, .codesyms a.on { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); }
+.codewrap { overflow-x: auto; border: 1px solid var(--rule); background: var(--code-bg); }
+table.codelines { border-collapse: collapse; font: 400 12px/18px var(--code); width: 100%; margin: 0; }
+table.codelines td { border: 0; padding: 0; vertical-align: top; }
+table.codelines td.n { text-align: right; padding: 0 10px 0 8px; user-select: none; width: 1%; border-right: 1px solid var(--rule); }
+table.codelines td.n a { color: var(--ink-2); text-decoration: none; }
+table.codelines td.c { white-space: pre; padding-left: 12px; padding-right: 16px; }
+table.codelines tr.on td { background: var(--sel); }
+table.codelines tr:target td { background: var(--sel); }
+.codelines .c { color: var(--ink-2); font-style: italic; }
+.codelines td.c { font-style: normal; color: var(--ink); }
+.codelines span.c { color: var(--ink-2); font-style: italic; }
+.codelines .k { font-weight: 700; }
+.codelines .d { color: var(--accent); font-weight: 700; }
+.codelines .n:not(td) { color: var(--ink); }
+.codelines a.sym { color: inherit; text-decoration: none; border-bottom: 1px dotted var(--hair); }
+.codelines a.sym:hover { border-bottom: 1px solid var(--accent); }
+table.codefiles td { vertical-align: top; font-size: var(--fs-s); }
+table.codefiles td.num { text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.codehits { columns: 2; font-size: var(--fs-s); }
+.doc a.codelink { text-decoration: none; }
+.doc a.codelink code { text-decoration: underline; text-decoration-color: var(--ink-2); text-underline-offset: 2px; }
+.doc a.codelink:hover code { text-decoration-color: var(--accent); }
+.codelinehits { list-style: none; padding: 0; font-size: var(--fs-s); }
+.codelinehits li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.codelines tr.on td.n, table.codelines tr.in td.n { box-shadow: inset -2px 0 0 var(--accent); }

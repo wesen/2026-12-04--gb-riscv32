@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/wesen/2026-11-24--compiler-workbench",
+  "branch": "research/r5",
+  "commit": "1a404177f80444c27a060e3f16646c0d562c04b1",
+  "date": "2026-12-01T12:37:17-05:00",
+  "bundled": [
+    "src/framework/index.ts",
+    "src/stdlib/index.ts"
+  ],
+  "file": "vendor/irwb/irwb.js",
+  "bytes": 374111
+}

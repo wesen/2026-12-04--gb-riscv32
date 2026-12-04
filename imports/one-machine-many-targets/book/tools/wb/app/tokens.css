@@ -1,0 +1,27 @@
+/* Tokens: the Form Skate Workbench's Kiln values (light, and dark under data-theme="dark" or the system's dark
+   scheme), with the compiled font names --font-ui, --font-display and --font-code. The LCD shades are this
+   workbench's: the Game Boy's four shades as greys on paper, the same in both themes. */
+:root {
+  /* colour */
+  --bg: #ffffff; --fill: #f6f6f6; --fill-2: #e6e6e6; --ink: #1a1a1a; --ink-2: #737373;
+  --accent: #e2001a; --on-accent: #ffffff; --hair: #d6d6d6; --rule: #ededed; --code-bg: #fbfbfb; --sel: rgba(226, 0, 26, 0.10); --sheet: #ffffff;
+  --tok-key: #1a1a1a; --tok-str: #6b6b6b; --tok-num: #1a1a1a; --tok-expr: #e2001a; --tok-com: #a3a3a3; --tok-punc: #a3a3a3;
+  /* type */
+  --font-ui: Arial, "Helvetica Neue", Helvetica, sans-serif; --font-display: Arial, "Helvetica Neue", Helvetica, sans-serif;
+  --font-code: ui-monospace, Menlo, Consolas, "Courier New", monospace;
+  --fs-xs: 10.5px; --fs-s: 12px; --fs-m: 13px; --fs-body: 13.5px; --fs-h2: 16px; --fs-l: 18px; --fs-h1: 26px; --fs-xl: 30px;
+  /* the Game Boy picture: four shades on paper */
+  --lcd-0: #ffffff; --lcd-1: #b8b8b8; --lcd-2: #6b6b6b; --lcd-3: #1a1a1a;
+  /* space */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --measure: 72ch;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #1a1a1a; --fill: #222222; --fill-2: #3a3a3a; --ink: #f2f2f2; --ink-2: #9a9a9a; --accent: #ff3b4a;
+  --hair: #3d3d3d; --rule: #2a2a2a; --code-bg: #1d1d1d; --sel: rgba(255, 59, 74, 0.16); --sheet: #f4f4f4;
+  --tok-key: #f2f2f2; --tok-str: #a6a6a6; --tok-num: #f2f2f2; --tok-expr: #ff3b4a; --tok-com: #6e6e6e; --tok-punc: #6e6e6e; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #1a1a1a; --fill: #222222; --fill-2: #3a3a3a; --ink: #f2f2f2; --ink-2: #9a9a9a; --accent: #ff3b4a;
+  --hair: #3d3d3d; --rule: #2a2a2a; --code-bg: #1d1d1d; --sel: rgba(255, 59, 74, 0.16); --sheet: #f4f4f4;
+  --tok-key: #f2f2f2; --tok-str: #a6a6a6; --tok-num: #f2f2f2; --tok-expr: #ff3b4a; --tok-com: #6e6e6e; --tok-punc: #6e6e6e; color-scheme: dark; }
+html, body { height: 100%; } body { overflow: hidden; } #app { height: 100%; display: flex; flex-direction: column; }

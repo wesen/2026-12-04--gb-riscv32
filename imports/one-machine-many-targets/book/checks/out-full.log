@@ -1,0 +1,31 @@
+  64/511 templates, 1240 s
+  128/511 templates, 1288 s
+  192/511 templates, 1290 s
+  256/511 templates, 1291 s
+  320/511 templates, 1310 s
+  384/511 templates, 1316 s
+  448/511 templates, 1318 s
+{
+ "date": "2026-12-03",
+ "options": {
+  "limit": 25,
+  "sample": 1000000,
+  "random": 4096
+ },
+ "templates": 511,
+ "exhaustive": 472,
+ "sampled": 39,
+ "cases": 1220175058,
+ "randomCases": 2093056,
+ "mismatches": 0,
+ "twinMismatches": 0,
+ "seconds": 1319,
+ "largestSampled": [
+  "op:C4 CALL NZ, n16 (49 bits)",
+  "op:CC CALL Z, n16 (49 bits)",
+  "op:D4 CALL NC, n16 (49 bits)",
+  "op:DC CALL C, n16 (49 bits)",
+  "op:CD CALL n16 (48 bits)"
+ ]
+}
+exit 0

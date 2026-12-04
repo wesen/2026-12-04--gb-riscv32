@@ -1,0 +1,165 @@
+/* app.css: what this workbench adds to the Form Skate Workbench and Agent systems. Its views (Screen, RV32,
+   Engines, Traces, Code) are laid out here with the systems' parts: toolbars, blocks, kv lists, tables, meters,
+   the event list and the editor. The bench card of a sketch is the book's own (Kiln). */
+.short-hide { }
+a.btn { text-decoration: none; color: var(--ink); }
+.side .actions { display: flex; gap: 12px; flex-wrap: wrap; padding: 4px 0 0; }
+@media (max-width: 640px) { .short-hide, .bar .brand i, .bar a.btn { display: none; } .bar { gap: 8px; padding: 0 8px 0 10px; } .brand { padding-right: 8px; } }
+.pill.busy b::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; background: var(--ink); animation: bl 0.8s steps(2) infinite; }
+.tabbody { overflow: hidden; }
+.subhd { font: 700 var(--fs-m)/1.2 var(--font-display); margin: 18px 16px 6px; }
+
+/* Book */
+.bookview .bscrim:not(.on) { display: none !important; }
+.bcontents button.sec { padding-left: 38px; color: var(--ink-2); font-size: var(--fs-xs); }
+.bcontents button.sec .bn { display: none; }
+.bookview .bdoc { padding: 0 22px; }
+.bookview .doc { padding-left: 0; padding-right: 0; }
+.bookview .bench-card { max-width: 690px; }
+.doc .tex { font: 400 0.92em var(--font-code); color: var(--ink-2); }
+
+/* Code */
+.codeview { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.codeview .shelf { padding-bottom: 0; }
+.codeview .shelf .flist { flex: 1; min-height: 0; }
+.codeview .shelf button { flex-direction: row; gap: 4px; align-items: baseline; padding: 3px 14px; }
+.codeview .shelf button b { font: 400 var(--fs-s) var(--font-code); overflow-wrap: anywhere; }
+.codeview .shelf button.on b { font-weight: 700; }
+.shelf-foot { border-top: 1px solid var(--hair); padding: 8px 12px; flex: none; }
+.codemain { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.codemain .ed { flex: 3 1 0; min-height: 120px; }
+.outwrap { flex: 2 1 0; min-height: 90px; max-height: 45%; display: flex; flex-direction: column; border-top: 1px solid var(--hair); }
+.outbar { min-height: 36px; padding: 3px 12px; }
+.out { padding: 8px 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.run { display: flex; flex-direction: column; gap: 4px; }
+.runhd { display: flex; gap: 8px; align-items: baseline; font-size: var(--fs-xs); }
+.run.bad .runhd b { color: var(--accent); }
+.runlog { display: flex; flex-direction: column; gap: 2px; }
+.run .res { max-height: none; }
+.run .bench-card { margin: 4px 0 0; }
+.ftab button:first-child { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+@container tile (max-width: 620px) { .codeview { flex-direction: column; } .codeview .shelf { width: auto; max-height: 30%; border-right: 0; border-bottom: 1px solid var(--hair); } }
+
+/* Screen */
+.screenview .page { min-height: 0; }
+.screenbody { flex: 1; min-width: 0; min-height: 0; display: grid; place-items: center; background: var(--fill); padding: 12px; overflow: hidden; }
+.lcdwrap { position: relative; }
+canvas.lcd { display: block; width: 320px; height: auto; image-rendering: pixelated; image-rendering: crisp-edges; border: 1px solid var(--ink); background: var(--lcd-0); }
+canvas.lcd:focus { outline: none; }
+canvas.lcd:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.lcdmsg { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 5px 10px; font-size: var(--fs-s); max-width: calc(100% - 20px); text-align: center; }
+.filebtn { cursor: pointer; }
+.padgrid { display: grid; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 34px); gap: 3px; justify-content: start; }
+.padgrid .btn, .padab .btn { justify-content: center; padding: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+.padab { display: grid; grid-template-columns: repeat(4, auto); gap: 6px; align-items: center; justify-content: start; }
+.padab .btn { height: 30px; padding: 0 10px; }
+.padab .btn.round { width: 38px; height: 38px; font-weight: 700; }
+.pad .btn.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.screenview .side .actions { padding: 6px 0 0; display: flex; gap: 12px; flex-wrap: wrap; }
+@container stage (max-width: 560px) { .screenview .side { display: flex; width: auto; border-left: 0; border-top: 1px solid var(--hair); } .screenview .page { flex-direction: column; overflow-y: auto; } .screenview .screenbody { min-height: 300px; } .screenview .side .block:not(.pad) { display: none; } }
+
+/* RV32 and Engines */
+.rbody, .enginesview .scroll { padding-bottom: 30px; }
+.nums { padding: 14px 16px 0; }
+.bignums { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 22px; }
+.bignums .bignum b { font-size: 26px; }
+.bignums em.bad { font-style: normal; color: var(--accent); }
+.verdict { margin: 12px 0 0; padding-left: 10px; border-left: 2px solid var(--ink); font-size: var(--fs-s); }
+.verdict.bad { border-color: var(--accent); color: var(--accent); }
+.prof .rt, .etable .rt { margin: 0 16px; width: calc(100% - 32px); }
+.rt td.barc { width: 32%; min-width: 80px; }
+.rt th.barh { width: 32%; }
+.rt .meter { height: 10px; border-color: var(--hair); }
+.rt tr.sel .meter i { background: var(--accent); }
+.engt td:nth-child(2) { white-space: nowrap; }
+.engt .link { margin-left: 6px; font-weight: 400; }
+.stepper { border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); margin-top: 14px; }
+.stepper .toolbar.sub { border-bottom: 1px solid var(--rule); min-height: 40px; }
+.disasm { font: 400 11.5px/1.6 var(--font-code); padding: 6px 0; overflow-x: auto; }
+.disasm .dl { display: grid; grid-template-columns: 90px 80px minmax(0, 1fr); gap: 10px; padding: 0 16px; white-space: nowrap; }
+.disasm .dl .ad, .disasm .dl .cn { color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
+.disasm .dl.at { box-shadow: inset 2px 0 0 var(--accent); background: var(--sel); }
+.disasm .dl.at .ins { font-weight: 700; }
+.kv.regs { grid-template-columns: auto 1fr auto 1fr; font: 400 11px/1.5 var(--font-code); }
+.kv.regs dd { font-weight: 400; }
+.rv32view .side .note { line-height: 1.5; }
+.rbody { position: relative; }
+.mono { font-family: var(--font-code); }
+.link.mono { font-size: 11.5px; }
+.prof .note.padded { padding: 0 16px 6px; }
+/* the C: beside the stepper, and in the source pane */
+.stepgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
+.stepgrid .stepsrc { border-left: 1px solid var(--hair); min-width: 0; overflow-x: auto; }
+@container stage (max-width: 820px) { .stepgrid { grid-template-columns: minmax(0, 1fr); } .stepgrid .stepsrc { border-left: 0; border-top: 1px solid var(--rule); } }
+.sshead { display: flex; gap: 10px; align-items: baseline; padding: 9px 16px 7px; border-bottom: 1px solid var(--rule); font-size: var(--fs-s); min-width: 0; }
+.sshead b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 4ch; }
+.sshead .link { white-space: nowrap; }
+.nearnote { padding: 6px 16px 0; }
+.sshead .lbl { white-space: nowrap; }
+.stepsrc .ccode { padding: 6px 0; }
+.ccode { font: 400 11.5px/19px var(--font-code); width: max-content; min-width: 100%; }
+.ccode .sl { display: grid; grid-template-columns: 52px max-content; height: 19px; white-space: pre; padding-right: 16px; }
+.ccode.counts .sl { grid-template-columns: 52px 92px max-content; }
+.ccode .sl i { font-style: normal; color: var(--ink-2); text-align: right; padding-right: 14px; user-select: none; font-variant-numeric: tabular-nums; opacity: .75; }
+.ccode .sl b { font-weight: 400; color: var(--ink-2); text-align: right; padding-right: 14px; font-variant-numeric: tabular-nums; user-select: none;
+  background: linear-gradient(to left, color-mix(in srgb, var(--accent) 20%, transparent) calc(var(--h, 0) * 100%), transparent 0) no-repeat; background-size: calc(100% - 8px) 100%; }
+.ccode .sl.hi { background: var(--fill); }
+.ccode .sl.at { background: var(--sel); box-shadow: inset 2px 0 0 var(--accent); }
+.ccode .sl.at span { font-weight: 700; }
+.ccode .sl.at.near { background: none; box-shadow: inset 2px 0 0 var(--ink-2); }
+.ccode .sl.at.near span { font-weight: 400; }
+.ccode .schunk { content-visibility: auto; }
+.srcpane { border-top: 1px solid var(--hair); margin-top: 14px; }
+.srcpane .toolbar.sub { border-bottom: 1px solid var(--rule); min-height: 40px; flex-wrap: wrap; }
+.srcpane .fnsel { max-width: 240px; }
+.srcabout { padding: 9px 16px; line-height: 1.5; max-width: 980px; }
+.srccode { max-height: min(74vh, 960px); overflow: auto; border-top: 1px solid var(--hair); position: relative; outline: none; }
+.srccode .ccode { padding: 4px 0 10px; }
+.hotlines { padding: 0 16px 12px; }
+.hotlines .subhd { margin: 6px 0 4px; }
+.hotlines .note { margin-bottom: 6px; line-height: 1.5; }
+.hotlines .rt td { font-size: 11.5px; white-space: nowrap; }
+.hotlines .rt td:last-child { text-align: left; width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hotlines .rt td.num { padding-right: 14px; }
+
+/* Traces */
+.tracesview .page { min-height: 0; }
+.tracesview .evlist { min-width: 0; }
+.tracesview #t-counts td { font-size: var(--fs-xs); }
+
+/* the bench card of a sketch, as the book draws it (Kiln) */
+.chip { display: inline-block; border: 1px solid var(--hair); padding: 1px 6px; font-size: var(--fs-xs); color: var(--ink-2); white-space: nowrap; }
+.chip.acc { border-color: var(--accent); color: var(--accent); }
+.bhead { padding: 10px 14px 8px; border-bottom: 1px solid var(--rule); display: flex; flex-direction: column; gap: 6px; }
+.bhead .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bhead .about { color: var(--ink-2); font-size: var(--fs-s); margin: 0; }
+.stage { padding: 12px 14px; display: flex; justify-content: center; background: var(--fill); border-bottom: 1px solid var(--hair); }
+.stage canvas { display: block; max-width: 100%; height: auto; background: var(--sheet); border: 1px solid var(--hair); touch-action: none; }
+.stage canvas.px { image-rendering: pixelated; }
+.btools { display: flex; gap: 6px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--hair); flex-wrap: wrap; }
+.btools .stat { margin-left: auto; }
+.prow { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; padding: 6px 14px; border-bottom: 1px solid var(--rule); }
+.prow:last-child { border-bottom: 0; }
+.prow output { font-weight: 700; font-variant-numeric: tabular-nums; }
+.prow input[type=range] { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--ink); height: 16px; }
+.prow input[type=checkbox] { accent-color: var(--ink); width: 14px; height: 14px; margin: 0; }
+.prow select { background: var(--code-bg); border: 1px solid var(--hair); padding: 3px 4px; border-radius: 0; font-size: var(--fs-s); }
+.prow input[type=color] { width: 36px; height: 22px; padding: 0; border: 1px solid var(--hair); background: none; }
+.bench-card { border: 1px solid var(--hair); margin: 14px 0 22px; display: grid; grid-template-columns: minmax(0, 1fr) 280px; }
+.bench-card .bhead { grid-column: 1 / -1; }
+.bench-card .bhead .row b { font-size: var(--fs-m); }
+.bench-card .left { min-width: 0; border-right: 1px solid var(--hair); display: flex; flex-direction: column; }
+.bench-card .stage { border-bottom: 1px solid var(--hair); flex: 1; align-items: center; }
+.bench-card .btools { border-bottom: 0; }
+.bench-card .right { min-width: 0; display: flex; flex-direction: column; }
+.bench-card .params { overflow-y: auto; max-height: 460px; }
+.bench-card .params:empty::before { content: "This sketch has no parameters."; display: block; padding: 10px 14px; color: var(--ink-2); font-size: var(--fs-s); }
+.bench-card .srcwrap { grid-column: 1 / -1; border-top: 1px solid var(--hair); }
+.bench-card .ed { border-bottom: 1px solid var(--rule); }
+.stage canvas:focus { outline: none; }
+.stage canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bench-card .prow label { font-size: var(--fs-s); }
+.bench-card .about.err { color: var(--accent); }
+.bench-card .bhead .close { margin-left: auto; }
+@container tile (max-width: 760px) { .bench-card { grid-template-columns: minmax(0, 1fr); } .bench-card .left { border-right: 0; } .bench-card .right { border-top: 1px solid var(--hair); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

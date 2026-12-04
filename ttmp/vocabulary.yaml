@@ -5,6 +5,16 @@ topics:
       description: Backend services
     - slug: websocket
       description: WebSocket lifecycle & events
+    - slug: gameboy
+      description: Game Boy (SM83) machine, ROMs and emulation
+    - slug: riscv
+      description: RISC-V RV32 code generation and execution
+    - slug: esp32-p4
+      description: Espressif ESP32-P4 hardware target
+    - slug: recompilation
+      description: Static/dynamic binary translation of guest code
+    - slug: serial
+      description: UART/serial transport between host and device
 docTypes:
     - slug: design-doc
       description: Structured rationale and architecture notes
@@ -16,6 +26,10 @@ docTypes:
       description: Ticket landing page
     - slug: skill
       description: Skill documentation (what it's for and when to use it)
+    - slug: log
+      description: Chronological diary / log
+    - slug: analysis
+      description: Analysis documents
 intent:
     - slug: long-term
       description: Likely to persist
