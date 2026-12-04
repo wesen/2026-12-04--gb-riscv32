@@ -273,3 +273,60 @@ design (§10). I uploaded it with the two survey references as one PDF.
 
 ### Remaining requirements and next action
 - Phase A′ (device fast paths), then Phase B (direct RV32).
+
+## Step 5: Device fast paths (Phase A′) — the survey's four changes, made permanent
+
+I applied the device-fastpaths survey's prototype (`scripts/09-device-fastpaths-prototype.patch`, four changes behind
+`FP_*` switches), verified it against per-frame hash lists saved before the change, made the switches permanent with a
+small unifdef (`scripts/20-unifdef-fp.py`) and measured it on the board: the CPU's time per frame fell another 26-45%.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Implement the book's §13.4 device optimisations, adapted to our runtime.
+**Inferred user intent:** All of Chapter 13 that pays off, on the chip.
+**Commit (code):** see the commit after this entry — "Device fast paths (book §13.4, adapted): ..."
+
+### What I did
+- `scripts/19-hash-lists.sh save build/hashes-before-fastpaths` (8000 frames × 3 games × compiled/interp, frame hash and
+  cycles per frame), then `git apply scripts/09-...patch` and builds with `-DFP_MBC -DFP_ERAMW -DFP_DMA -DFP_DMAWAIT
+  -DFP_QUIET -DFP_MODEQUIET -DFP_LINES`: `19-hash-lists.sh check` → identical for all six.
+- `scripts/20-unifdef-fp.py runtime/gb_core.c runtime/gb_ppu.c runtime/gb_interp.c` (390 → 355, 179 → 171, 78 → 76
+  lines), rebuild, check again: identical; `make cpu-test`: PASS (1,462,272 vectors); lockstep 3000 frames: 0 failures
+  (SML 182,311 calls, Metroid II 246,391, SML2 335,206).
+- Firmware built and flashed; board vs host 60/60 hashes for all three games.
+
+### Why
+- See reference/02: the cartridge mapping (remap only the changed half, mask instead of `%`, enabled cartridge RAM
+  mapped for writes: SML2's 367 stack writes per frame stop taking the slow path), the OAM DMA wait loop in one step,
+  the PPU's whole line per step with a narrower STAT check, OAM DMA as one copy.
+
+### What worked
+- Host, CPU only (cachegrind, instructions per frame, cap 32): SML 62,936 → 45,158; Metroid II 86,378 → 63,994;
+  SML2 162,498 → 95,867.
+- Board (µs per Game Boy frame, compiled / interp): none 251.0 / 843.3 (metroid2), 203.7 / 624.9 (sml), 314.6 / 1064.5
+  (sml2); pie 696.0 / 1288.1, 558.0 / 984.3, 671.9 / 1422.9. Before: none 346.9, 275.4, 567.9; pie 798.1, 629.3, 926.7.
+
+### What didn't work
+- N/A — the prototype applied cleanly to the current runtime (`git apply --check`).
+
+### What I learned
+- Device work was 30-45% of the CPU-only time after regions; Chapter 13's point that devices dominate once the CPU is
+  compiled holds here too.
+
+### What was tricky to build
+- Keeping statistics identical: the DMA wait-loop shortcut adds its skipped instructions and cycles to the interpreter's
+  counters, so `compiled_share` and the hash lists stay comparable.
+
+### What warrants a second pair of eyes
+- `eram_dirty` now means "cartridge RAM was enabled", not "written" (writes go through the page table). Battery saves,
+  when implemented, must not rely on it as a write flag.
+- The DMA wait-loop shortcut is skipped in profiling builds (`on_insn` set), so profiles still see every instruction.
+
+### What should be done in the future
+- Phase B (direct RV32). The PPU timing convention question (open question 1 of the guide) remains.
+
+### Code review instructions
+- `git show` of the next commit; `scripts/19-hash-lists.sh check build/hashes-before-fastpaths` after any runtime change.
+
+### Technical details
+- Whole frame with PIE: 3.3-4.2% of one core (696 / 558 / 672 µs of 16,742).

@@ -12,15 +12,17 @@
 
 /* ------------------------------------------------------------------ memory map */
 static void map_eram(gb_t *g) {
-  for (int p = 0xa0; p < 0xc0; p++) {
-    g->wmap[p] = NULL; /* writes take the slow path, which marks the save RAM dirty */
-    if (g->mbc_ram_en && g->eram_size) {
-      uint32_t bank = (g->mbc_mode && g->eram_size > 0x2000) ? (g->mbc_hi & 3) : 0;
-      uint32_t off = (bank * 0x2000 + (uint32_t)(p - 0xa0) * 256) % g->eram_size;
-      g->rmap[p] = g->eram + off;
-    } else {
-      g->rmap[p] = NULL;
+  /* the sizes are powers of two (ERAM_SIZES, clamped to 0x8000): a mask instead of a % per page */
+  if (g->mbc_ram_en && g->eram_size) {
+    uint32_t bank = (g->mbc_mode && g->eram_size > 0x2000) ? (g->mbc_hi & 3) : 0, m = g->eram_size - 1;
+    for (int p = 0xa0; p < 0xc0; p++) {
+      uint8_t *q = g->eram + ((bank * 0x2000 + (uint32_t)(p - 0xa0) * 256) & m);
+      g->rmap[p] = q;
+      g->wmap[p] = q;
     }
+    g->eram_dirty = 1; /* writable through the page table: dirty from the moment it is enabled */
+  } else {
+    for (int p = 0xa0; p < 0xc0; p++) { g->rmap[p] = NULL; g->wmap[p] = NULL; }
   }
 }
 
@@ -60,13 +62,20 @@ static void mbc_write(gb_t *g, uint16_t a, uint8_t v) {
   uint32_t mask = g->rom_banks - 1; /* the bank count is a power of two */
   uint32_t bank = (((uint32_t)g->mbc_hi << 5) | g->mbc_lo) & mask;
   uint32_t bank0 = g->mbc_mode ? (((uint32_t)g->mbc_hi << 5) & mask) : 0;
-  if (bank != g->rom_bank || bank0 != g->rom0_bank) {
-    g->rom_bank = bank;
+  /* only the half whose bank changed; the RAM mapping only for a write that can change it (not 2000-3FFF) */
+  if (bank0 != g->rom0_bank) {
     g->rom0_bank = bank0;
-    gb_map_rom(g);
+    const uint8_t *r0 = g->rom + (bank0 * 0x4000u) % g->rom_size;
+    for (int p = 0; p < 0x40; p++) g->rmap[p] = r0 + p * 256;
+    g->resync = 1;
+  }
+  if (bank != g->rom_bank) {
+    g->rom_bank = bank;
+    const uint8_t *rx = g->rom + (bank * 0x4000u) % g->rom_size;
+    for (int p = 0x40; p < 0x80; p++) g->rmap[p] = rx + (p - 0x40) * 256;
     g->resync = 1; /* a block in 0x4000-0x7FFF must not run on into the new bank */
   }
-  map_eram(g);
+  if (a >= 0x4000) map_eram(g);
 }
 
 /* ------------------------------------------------------------------ timer */
@@ -212,6 +221,10 @@ static void io_write(gb_t *g, uint8_t r, uint8_t v, uint32_t cyc) {
     gb_ppu_catch_up(g, cyc);
     g->io[0x46] = v;
     uint16_t src = (uint16_t)(v << 8);
+    /* the 160 bytes lie in one 256-byte page: when the page table maps it, one copy (devices.js 974-997 does WRAM) */
+    const uint8_t *pg = g->rmap[v];
+    if (pg) memcpy(g->ppu.oam, pg, 0xa0);
+    else
     for (int i = 0; i < 0xa0; i++) g->ppu.oam[i] = gb_peek(g, (uint16_t)(src + i));
     g->ppu.lineOf = -1;
     return;

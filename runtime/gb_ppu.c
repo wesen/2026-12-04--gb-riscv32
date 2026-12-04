@@ -10,11 +10,16 @@
 
 static void stat_update(gb_t *g) {
   uint8_t s = g->stat;
+  /* no source selected: the line is low (the book's `quiet`, devices.js 205-216, without the stat_line test) */
+  if (!(s & 0x78)) { g->stat_line = 0; return; }
   int line = ((s & 0x40) && g->ly == g->lyc) || ((s & 0x08) && g->mode == 0) || ((s & 0x20) && g->mode == 2) ||
              ((s & 0x10) && g->mode == 1);
   if (line && !g->stat_line) g->if_ |= 0x02;
   g->stat_line = (uint8_t)line;
 }
+
+/* a mode change within a line: LY and LYC are unchanged, so with no mode source selected the line cannot change */
+#define MODE_STAT(g) do { if ((g)->stat & 0x38) stat_update(g); } while (0)
 
 static void line_start(gb_t *g) {
   g->drawn = 0;
@@ -35,12 +40,29 @@ void gb_ppu_catch_up(gb_t *g, uint32_t t) {
   while (BEFORE(g->ppu_now, t)) {
     uint32_t dot = g->ppu_now - g->line_t;
     uint32_t end;
+    /* t is at or past this line's end: every point left in it, the rest of its pixels in one span (devices.js 145-185) */
+    end = g->line_t + GB_CYCLES_PER_LINE;
+    if (!BEFORE(t, end)) {
+      if (g->ly < 144) {
+        if (dot < 80) { g->mode = 3; MODE_STAT(g); }
+        if (dot < 252) {
+          if (g->drawn < PPU_W) { g->span(&g->ppu, g->ly, g->drawn, PPU_W); g->drawn = PPU_W; }
+          g->mode = 0;
+          MODE_STAT(g);
+        }
+      }
+      g->ppu_now = end;
+      g->line_t = end;
+      g->ly = (uint8_t)(g->ly == 153 ? 0 : g->ly + 1);
+      line_start(g);
+      continue;
+    }
     if (g->ly < 144 && dot < 80) {
       end = g->line_t + 80;
       if (BEFORE(t, end)) { g->ppu_now = t; return; }
       g->ppu_now = end;
       g->mode = 3;
-      stat_update(g);
+      MODE_STAT(g);
     } else if (g->ly < 144 && dot < 252) {
       end = g->line_t + 252;
       uint32_t upto = BEFORE(t, end) ? t : end;
@@ -53,7 +75,7 @@ void gb_ppu_catch_up(gb_t *g, uint32_t t) {
       g->ppu_now = upto;
       if (upto != end) return;
       g->mode = 0;
-      stat_update(g);
+      MODE_STAT(g);
     } else {
       end = g->line_t + GB_CYCLES_PER_LINE;
       if (BEFORE(t, end)) { g->ppu_now = t; return; }
