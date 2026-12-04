@@ -307,3 +307,92 @@ switch during play: no stall, playback clean, 0 underruns over the next 16 s.
 - Turbo with sound on sends samples to core 0 in batches, so most are dropped in bursts (they were dropped frame by
   frame before); hand PLAY frames over one at a time if turbo audio matters.
 - `GBRV_P4JIT` builds compile and link with the core 0 task (`GBRV-004 scripts/56`); not run on the board.
+
+## 11. Why our games cost more per sample than the book's 24 instructions
+
+**Question** (user, after levers 1 and 5 moved synthesis to core 0): did we find out why sound cost so much more than the
+book's version? Is our fork of the unit slower, or do our games work it harder?
+
+**Method** (host only):
+- **The build.** `scripts/07-apu-cost-replay.js` compiles the book's `lib/apu/apu.c` and our `runtime/gb_apu.c` the
+  same way, with the book's own build (`tools/host/tiers.js`: clang -O2, RV32IM). Our unit sits behind a small wrapper
+  with the book's entry points.
+- **The run.** Both units run on the book's RV32 interpreter and get the same sound-register accesses at the same
+  times from a trace; every sample is checked against the trace's samples. The output is RV32 instructions per sample,
+  the stage-4 counters from a second, counting build, and with `APU_PROFILE=1` a per-function profile (`-g`,
+  `llvm-addr2line -i`).
+- **The inputs.**
+  - The book's own test: the tune ROM and its key script, 600 frames (`scripts/08-tune-trace.js`, the same run as the
+    book's `tools/apu/samples.js`).
+  - Our three games: 3,000 frames of the bench input (`gbrv-host --sound-trace`).
+- **The fast channels.** `scripts/09-fast-channels.js` replays each trace through the book's JS unit and records, every
+  sequencer step, which channels are live and which are clocked faster than once per sample.
+- **The linker.** The system clang has no `ld.lld`; the one from esp-clang
+  (`~/.espressif/tools/esp-clang/15.0.0-23786128ae/esp-clang/bin/ld.lld`) is put on PATH through `build/gbrv008/bin`.
+
+**Result 1: our unit is not slower.** On the same input it does exactly the same work (equal stage counters: spans,
+runs, samples made one by one, sequencer steps) with 2-13% fewer instructions:
+
+| Input (samples) | the book's `apu.c` | our `gb_apu.c` |
+|---|---|---|
+| the book's tune (330,467) | 24.42 | 22.75 |
+| SML (1,644,546) | 42.63 | 36.90 |
+| Metroid II (1,645,387) | 19.11 | 18.57 |
+| SML2 (1,643,935) | 50.65 | 45.21 |
+
+RV32 instructions per sample, clang -O2, RV32IM. The book's own number for its tune is 24.
+
+**Result 2: the input decides, through one property.**
+- Stages 3 and 4 fill a span with runs of equal samples. But a live channel whose timer clocks faster than once a
+  sample (period under 128 T-cycles) sends the whole span through `each()`, one sample at a time.
+- In our games that channel is the **noise channel at high clock rates**: periods of 8 and 16 T-cycles in SML (8-16
+  clocks per sample), and mostly 112 in SML2.
+
+| Input | time with a channel faster than a sample | which | samples made one by one | ours, instr/sample |
+|---|---|---|---|---|
+| Metroid II | 1.5% | noise, period 8 | 1.5% | 18.57 |
+| the book's tune | 12.1% | noise, period 16 | 11.7% | 22.75 |
+| SML2 | 46.7% | noise (112: 77%, 8: 14%, 32: 9%); pulse 1 at 64/124 2.7% | 46.7% | 45.21 |
+| SML | 50.8% | noise (8: 61%, 16: 39%), whenever it plays | 50.2% | 36.90 |
+
+**The profile** (ours, instructions per average sample; `various/apu-cost-profile.txt`):
+- **SML:** `each` 19.7, `span` 13.2. So a sample made one by one costs about 39 more than one in a run.
+- **SML2:** `span` 15.6, `each` 15.5, plus the noise helpers: `lfsr_jump` 6.8, `noise_run` 2.3, `lfsr_clocks` 1.4.
+  Period 112 does not divide 128, so stage 4's two-table jump does not apply and each sample clocks the register one or
+  two steps.
+- **Metroid II:** `span` 11.9; `each` 0.6.
+
+**The gap, reconciled.** The book's figure is about 13,500 instructions a frame. At one instruction per cycle and
+360 MHz that is the "about 40 µs" of §1. Phase 1 measured three factors on the board (gcc build):
+
+| Game | board synthesis, instr/frame (x book's 13,544) | cycles per instruction | synthesis | driver | total |
+|---|---|---|---|---|---|
+| Metroid II | 10,293 (0.76x) | 1.34 | 38.3 µs | 20.3 µs | 58.6 µs (1.6x) |
+| SML | 16,710 (1.23x) | 1.24 | 57.7 µs | 19.9 µs | 77.6 µs (2.1x) |
+| SML2 | 29,686 (2.19x) | 1.20 | 98.6 µs | 20.2 µs | 118.8 µs (3.2x) |
+
+The ratio column is against the book's 13,544 at one instruction a cycle, 37.6 µs. Three factors make up the 1.5-3x:
+1. **The games' noise:** 0.76-2.19x the instructions.
+2. **Cycles per instruction:** 1.2-1.34, where the book's estimate assumed 1.
+3. **The driver:** a constant 20 µs, which the book's unit does not have.
+
+None of the three is a defect in our fork. Since §10, synthesis and the driver run on core 0, so none of this costs the
+emulator core any more.
+
+**A negative result.** With a noise period dividing 128, every sample after the first is exactly `kc` clocks on.
+Replacing `each()`'s division `(s - n4) / p4` by that test left the instruction count unchanged on SML (36.90 to 36.93)
+and raised it on SML2 (45.21 to 48.65: the extra test costs at period 112). Not kept. On the P4 a division takes
+several cycles, so the board might still gain a little, but it is not worth a branch.
+
+**An exact speedup, not built.** For a fast noise channel whose period divides 128 (8, 16, 32 and 64: all of SML's
+fast time), the sampled noise bits are the register's output sequence decimated by 128/p, a power of two.
+- **The hypothesis to check.** The 15-bit and 7-bit registers are maximal-length (periods 32,767 and 127). A
+  maximal-length binary sequence decimated by a power of two is the same sequence at another phase. If so, the sampled
+  bits are produced by the same register clocked once a sample from a transformed state: a linear map, so two table
+  lookups as in stage 4.
+- **The change.** Such a channel could then go through the runs instead of `each()`. The true register is recomputed at
+  the span's end with `lfsr_clocks`.
+- **What it would gain.** Up to about half of `each()`'s 39 instructions per sample (random noise still changes about
+  every second sample). That would cut SML's synthesis by roughly a quarter. Period 112 (SML2) is not covered.
+- **Priority.** Since synthesis runs on core 0 at 0.4-0.7% of that core, this is only worth building for its own
+  interest, or if core 0 gets busy.
