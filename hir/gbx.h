@@ -50,6 +50,10 @@ extern gbx_stats gbx_stat;
 void gbx_attach(gb_t *g, const gbx_program *p);
 /* gb_run_frame with the book's image in place of our compiled blocks. */
 int gbx_run_frame(gb_t *g, const gbx_program *p);
+/* The same as a hook for gb_run.c's dispatcher: gbx_use() chooses the image for g (NULL: none), gbx_slice(g) runs
+ * one slice where gb_run_frame would run a compiled block (after it has set g->horizon) and returns 1 if it ran. */
+void gbx_use(gb_t *g, const gbx_program *p);
+int gbx_slice(gb_t *g);
 
 /* The image's host functions. */
 uint32_t gbx_dev_rd(uint32_t a, uint32_t t);

@@ -100,6 +100,23 @@ static int slice(gb_t *g, const gbx_program *p) {
   return 1;
 }
 
+/* The hook form, for a gb_run.c that calls an engine where it would run a compiled block:
+ *     if (g->slice && g->slice(g)) { g->resync = 0; continue; }
+ * gbx_use() chooses the image (and points the WRAM pages into it); gbx_slice() runs one slice. */
+static const gbx_program *current;
+
+void gbx_use(gb_t *g, const gbx_program *p) {
+  current = p;
+  if (p) gbx_attach(g, p);
+}
+
+int gbx_slice(gb_t *g) {
+  const gbx_program *p = current;
+  if (!p || !BEFORE(g->cyc, g->horizon)) return 0;
+  if (g->rmap[0xc0] != p->ram + 0x4000) gbx_attach(g, p); /* after a gb_reset, which maps WRAM to g->wram again */
+  return slice(g, p);
+}
+
 /* gb_run_frame (gb_run.c) with the image where our compiled blocks would run. Keep in step with gb_run.c. */
 int gbx_run_frame(gb_t *g, const gbx_program *p) {
   gbx_attach(g, p);

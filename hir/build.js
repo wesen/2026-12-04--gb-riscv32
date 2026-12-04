@@ -90,7 +90,7 @@ const gbx_program *const gbx_programs[] = {&gbx_program_${name}, 0};
 if (opt.asm) {
   const { toAsm } = require('./asm.js');
   const t = Date.now();
-  const r = toAsm(m, { name, crc });
+  const r = toAsm(m, { name, crc, romPath: path.resolve(opt.rom) });
   fs.writeFileSync(path.join(out, `${name}.S`), r.S);
   fs.writeFileSync(path.join(out, `${name}.prog.rv32.c`), r.prog);
   stats.asm = { ...r.stats, ms: Date.now() - t };

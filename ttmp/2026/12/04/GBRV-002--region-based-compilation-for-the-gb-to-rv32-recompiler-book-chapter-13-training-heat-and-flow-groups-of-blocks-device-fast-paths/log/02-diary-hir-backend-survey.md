@@ -690,3 +690,210 @@ commands above and ticket `scripts/19-hash-lists.sh save build/hir/ref`.
 ### Technical details
 Generated: `build/games/<g>/hir/{<g>.flat.c,<g>.data.bin,<g>.data.S,<g>.prog.c,stats.json}`;
 binaries `build/host/gbrv-host-hir-<g>`; lists `build/hir/<g>-hir.txt`.
+
+## Step 11: Step 10 committed; selection fork, printer, scripts 22-23 written; session crash; script 23 loops
+
+Step 10 is commit `1678dbc` ("Phase B design (ii): the book's Host IR regions run inside our runtime, identical on
+x86 for all three games"). After it I wrote the RV32 side:
+- `hir/rv32/select.js`: the book's selection with symbolic data addresses. `gaddr` stays `li <layout address>`
+  but carries `sym: {g, add}`. Folds keep the symbol through add/sub of a constant and refuse any other fold
+  involving an address. `address()` keys shared upper halves by symbol and page and puts `symlo` on the access.
+- `hir/rv32/index.js`: the book's `compile()` with this selection and a caller-given layout, without `emit()`.
+- `hir/asm.js`: the production printer (sections `.text/.bss/.rodata.gbx_GAME`, each 4 KB-aligned and congruent
+  with the layout, RVC and relaxation left to gas/ld, host calls to `gbx_dev_rd/wr`, the descriptor
+  `GAME.prog.rv32.c`).
+- `hir/build.js --asm` (one-line fix: pass the ROM path for `.incbin`), ticket `scripts/22-hir-rv32-build.sh`
+  (assemble with riscv32-esp-elf-gcc) and `scripts/23-hir-rv32-interp-check.js` (the printed RV32, non-RVC, in the
+  book's interpreter around FullMachine).
+
+The session then crashed (the main agent's resume message says so). The uncommitted files were intact afterwards:
+all parse (`node --check`), and nothing else in the tree changed. The main agent's `log/03-diary.md` is modified
+by them, not me.
+
+### Prompt Context
+**User prompt (verbatim):** (from the main agent, after the crash) "The session crashed while you were working;
+this resumes you. State on disk now: your Step 10 is committed (1678dbc, identical on x86 for all three games —
+good work). Uncommitted and not yet in your diary: hir/asm.js, hir/rv32/index.js, hir/rv32/select.js, a one-line
+change to hir/build.js, ticket scripts/22-hir-rv32-build.sh and scripts/23-hir-rv32-interp-check.js. [...]
+Please: (1) check what state those files are in (do they run? exact output/errors), and write diary Step 11 for
+the work done so far, noting the crash; (2) finish steps 1-2 as assigned [...] script 22 assembling all three
+games [...] and script 23's check of the printed RV32 in the book's interpreter against FullMachine (frames
+identical); (3) commit at the validated boundary (stage only your files). [...] Then report back (<= 350 words)
+[...]"
+**Assistant interpretation:** Account for the crash, then finish and validate the RV32 path.
+**Inferred user intent:** A committed, checked RV32 image ready for the on-chip step.
+**Commit (code):** N/A yet.
+
+### What I did
+Before the crash:
+```
+node hir/build.js --rom "roms/Super Mario Land (World) (Rev 1).gb" --name sml --asm
+bash scripts/22-hir-rv32-build.sh sml
+node scripts/23-hir-rv32-interp-check.js --rom "roms/Super Mario Land (World) (Rev 1).gb" --name sml \
+  --frames 300 --keys "100:start:5,180:right:100,230:a:6"
+```
+
+### Why
+Script 23 runs the printed RV32 before the board does.
+
+### What worked
+- Generation: SML `.S` 8,907,342 B, 406,067 lines, 388 functions, 377,590 machine instructions, 10,082 symbolic
+  `li`, 1,543 symbolic `%lo`, 88 jump tables, 2 host-call sites; generation 29 s, printing 9.7 s.
+- Script 22 on SML: assembled in 808 ms. Sections: `.text.gbx_sml` 1,083,440 B (RVC, before link relaxation),
+  `.bss.gbx_sml` 32,840, `.rodata.gbx_sml` 655,360, `.rodata.gbx_sml.jt` 77,012. ELF flags
+  `0x3, RVC, single-float ABI`. Undefined symbols: `gbx_dev_rd gbx_dev_wr` only.
+- Script 23 built, linked (non-RVC text 1,416,884 B, rodata 732,372 B, 2 host call sites) and started.
+
+### What didn't work
+Script 23 never finished a frame: `Rv32Fault [Error]: instruction limit 2000000000 reached at 0xa74dc`, inside
+`gbx_sml_rgn_80`. I added `--book 1` to run the same module through the book's own `compile()` and encoder under
+the same harness. It looped the same way: `instruction limit 2000000000 reached at 0xa65a8`. So the printer is
+not the cause; the harness (FullMachine as devices, under this module) is the suspect.
+
+### What I learned
+The `--book` comparison separates printer bugs from harness and module bugs.
+
+### What was tricky to build
+N/A
+
+### What warrants a second pair of eyes
+N/A
+
+### What should be done in the future
+Find why the slice never returns under FullMachine (next step).
+
+### Code review instructions
+N/A yet.
+
+### Technical details
+The harness copies `lib/hir/host.js` (toImage/fromImage/after/handlers). Where the image runs nothing, the machine
+steps one instruction.
+
+## Step 12: The loop was a harness bug; SML's printed RV32 is identical to FullMachine
+
+The slice that never returned was my harness, not the module or the printer. I made script 23 dump the guest
+state and the last eight device accesses when a lower `--limit` is hit. Every device read arrived as address 0 at
+M-cycle 0: `"trail":["rd 0=c3 t=0", ...]`. The guest was at PC 0x019B (SML's wait for LY) with IE = 0, so the
+horizon was "never" and it read ROM[0] forever. The book's interpreter passes `x.slice(10, 10 +
+fn.params.length)` to a host handler, so `params` must be an array, as `emit()` makes it (`params: f.params`). I
+had passed a count (`params: 2`). With arrays, both modes check out on SML.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 11
+**Assistant interpretation:** Make script 23 work and validate the printed RV32.
+**Inferred user intent:** Trust the RV32 path before the board.
+**Commit (code):** N/A yet.
+
+### What I did
+```
+node scripts/23-hir-rv32-interp-check.js --rom "roms/Super Mario Land (World) (Rev 1).gb" --name sml --frames 60 \
+  --keys 100:start:5 --book 1 --limit 20000000      # the diagnosis
+node scripts/23-hir-rv32-interp-check.js ... --frames 300 --keys "100:start:5,180:right:100,230:a:6" --book 1
+node scripts/23-hir-rv32-interp-check.js ... --frames 300 --keys "100:start:5,180:right:100,230:a:6"
+```
+
+### Why
+Each frame of the image is compared with an independent FullMachine; the `--book` run tells a printer error from
+a harness error.
+
+### What worked
+- `--book` (the module through the book's own encoder): 300/300 frames identical, 21,878,656 RV32 instructions.
+- The printed `.S` (our selection, non-RVC, linked by `ld --no-relax`): 300/300 frames identical, 21,872,788 RV32
+  instructions (5,868 fewer), with the interpreter's calling-convention checks on. Text 1,416,884 B; slices
+  29,305, of which 27,765 empty (in this harness the machine steps one instruction after each empty slice).
+
+### What didn't work
+The diagnosis run: `instruction limit 20000000 reached at 0xa65e0`, PC 0x19B, `machHorizon` Infinity (null in
+JSON).
+
+### What I learned
+- A host-import descriptor's `params` is read for its length; a number silently passes no arguments.
+- The printed code retires slightly fewer instructions than the book's encoder of the same module. The likely
+  reason is that selection with symbols refuses a few folds of addresses (an untested guess).
+
+### What was tricky to build
+Telling apart three suspects (module, printer, harness) with one extra mode.
+
+### What warrants a second pair of eyes
+N/A
+
+### What should be done in the future
+N/A
+
+### Code review instructions
+`scripts/23-hir-rv32-interp-check.js`: `imports`, `handlers`, `step()`.
+
+### Technical details
+N/A
+
+## Step 13: The RV32 path for all three games: assembled, and identical to FullMachine in the interpreter
+
+All three games now build to RV32 assembler, assemble with ESP-IDF's toolchain leaving only the glue's two symbols
+undefined, and play 300 of 300 frames identical to the book's FullMachine in the book's interpreter. I also added
+a hook form of the glue (`gbx_use`, `gbx_slice`) for the firmware, and re-ran SML's x86 check after that change:
+still identical on 8,000 frames.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 11
+**Assistant interpretation:** Finish and validate steps 1-2 for every game; prepare step 4.
+**Inferred user intent:** A validated RV32 image per game and a clear hand-over for the board.
+**Commit (code):** see the commit that follows this entry ("Phase B: the book's backend prints relocatable RV32
+assembler ...")
+
+### What I did
+```
+node hir/build.js --rom ROM --name GAME --asm; bash scripts/22-hir-rv32-build.sh GAME   (all three)
+node scripts/23-hir-rv32-interp-check.js --rom ROM --name GAME --frames 300 --keys KEYS (all three)
+bash scripts/21-hir-host-build.sh sml; gbrv-host-hir-sml ... | cmp - build/hir/ref/sml-compiled.txt
+```
+Script 22 also links each object with relaxation (stub glue, test addresses) to report the text the firmware will
+get.
+
+### Why
+Script 22 shows what the firmware links; script 23 runs the printed instructions.
+
+### What worked
+Script 22 (riscv32-esp-elf-gcc 14.2, `-march=rv32imafc_zicsr_zifencei -mabi=ilp32f`, RVC):
+
+| Game | .S | assemble | .text (.o) | .text (relaxed link) | .rodata + .jt | .bss | undefined |
+|---|---|---|---|---|---|---|---|
+| SML | 8.9 MB | 1.0 s | 1,083,440 | 1,068,798 | 655,360 + 77,012 | 32,840 | gbx_dev_rd gbx_dev_wr |
+| Metroid II | 14.3 MB | 1.9 s | 1,496,424 | 1,484,694 | 2,424,832 + 129,592 | 32,840 | same |
+| SML2 | 22.9 MB | 3.6 s | 2,727,400 | 2,710,538 | 4,784,128 + 125,536 | 32,840 | same |
+
+Script 23 (non-RVC, `ld --no-relax`, the interpreter's ABI checks on, 300 frames):
+
+| Game | text without RVC | frames identical | RV32 insts/frame |
+|---|---|---|---|
+| SML | 1,416,884 | 300/300 | 72,909 |
+| Metroid II | 1,970,424 | 300/300 | 75,782 |
+| SML2 | 3,586,700 | 300/300 | 77,361 |
+
+So RVC makes the text 0.75-0.76 of the non-RVC size.
+
+### What didn't work
+N/A in this step.
+
+### What I learned
+- Link relaxation saves little (1.0-1.4 %); RVC does the work.
+- `.rodata` is dominated by RGNX (SML 512 KB of 655 KB; SML2 4 MB of 4.8 MB) and holds a second copy of the ROM.
+
+### What was tricky to build
+N/A
+
+### What warrants a second pair of eyes
+- Script 23's 300 frames cover the title screens and demos of Metroid II and SML2 (their keys come at frames
+  300-400). The 8,000-frame x86 lists cover play with monkey input for the same module.
+- The firmware budget: SML adds about 1.8 MB to the 8 MB app partition; all three would add about 12.4 MB.
+
+### What should be done in the future
+- Shrink RGNX (index by `(bank << 14) | (pc - 0x4000)`, or a sorted list per bank).
+- Alias the ROM global to the firmware's embedded ROM.
+- Avoid the 26-43 % empty slices with a C-side bitmap of PCs that have no region.
+
+### Code review instructions
+`hir/rv32/select.js` (the "GBRV-002" changes), `hir/asm.js` (`layout`, `toAsm`), scripts 22 and 23.
+
+### Technical details
+Generated per game: `build/games/<g>/hir/{<g>.S,<g>.prog.rv32.c,<g>.rv32.o,<g>.test.elf}`. Script 23's builds are
+in `build/hir/rv32check/<g>/`.
