@@ -51,7 +51,7 @@ This ticket does three things, in this order:
 
 | Phase | What | Status |
 |---|---|---|
-| A | Regions in our C emitter (gcc still produces the RV32) | implemented, verified on the host; board measurement in §8 |
+| A | Regions in our C emitter (gcc still produces the RV32) | done: verified on host and board, 14-22% less CPU time than single blocks on the chip (§8) |
 | A′ | Device fast paths from the book's §13.4, adapted to our runtime | prototype verified on the host (reference/02); port planned |
 | B | Emit RV32 directly through the book's own Host IR backend, compare with gcc on the chip | designed (reference/01); not started |
 
@@ -361,7 +361,67 @@ equivalence check does, because every frame's hash and cycle count must match an
 
 ## 8. Measurements
 
-<!-- filled in from the cap sweep and the board run -->
+### 8.1 On the host: instructions retired
+
+`scripts/01-region-cap-sweep.sh` recompiles each game at several caps and counts the x86 instructions per frame with
+cachegrind (`scripts/03-instr-count.sh`; wall time was useless while other jobs loaded the machine). These counts
+include drawing with the `words` renderer, 3,000 frames of scripted input:
+
+| Game | interpreter | cap 1 | cap 8 | cap 32 | cap 128 |
+|---|---|---|---|---|---|
+| Super Mario Land | 374,201 | 317,838 | 299,338 | 295,786 | 295,117 |
+| Metroid II | 460,129 | 378,912 | 357,818 | 353,567 | 351,426 |
+| Super Mario Land 2 | 532,802 | 427,281 | 407,263 | 402,940 | 403,502 |
+
+As in the book, most of the gain arrives by a cap of 8 and nearly all of it by 32. Blocks per call rise from 1.18 at
+cap 1 to 4.8-5.8 at cap 32.
+
+### 8.2 On the chip: instruction fetch decides
+
+The first board measurement contradicted the host: with regions, compiled code ran *slower* than the interpreter,
+even at cap 1. The reason is where the code runs from. The recompiled code is 3.5-4 MB and executes in place through
+the cache, from flash in DIO mode at 80 MHz (about 20 MB/s) with a 128 KB L2 cache. The interpreter is a small loop
+that stays in the L1 cache. Regions make the image larger (every region carries its own entry switch, `again`
+switch and exit) and spread hot blocks among cold ones, so the compiled code took more cache misses, each one
+expensive.
+
+Two configuration changes in `firmware/sdkconfig.defaults` fixed it: `CONFIG_SPIRAM_XIP_FROM_PSRAM=y` copies the
+program into the 200 MHz hex PSRAM at boot and runs it from there, and `CONFIG_CACHE_L2_CACHE_256KB=y` doubles the L2
+cache (leaving 106 KB of internal heap). CPU only (`renderer none`), µs per Game Boy frame, compiled / interpreted
+(`scripts/18-board-cap-bench.sh`):
+
+| Configuration | Metroid II | Super Mario Land | Super Mario Land 2 |
+|---|---|---|---|
+| before this ticket: flash, 128 KB L2, one block per function | 588.1 / 945.2 | 419.6 / 698.0 | 1,183.2 / 1,333.3 |
+| flash, 128 KB L2, cap 1 | 1,058.9 / 933.0 | 494.5 / 694.8 | 1,681.7 / 1,322.1 |
+| flash, 128 KB L2, cap 32 | 1,849.5 / 933.1 | 621.5 / 694.8 | 2,498.3 / 1,322.0 |
+| PSRAM, 128 KB L2, cap 32 | 501.9 / 904.3 | 310.8 / 674.4 | 787.7 / 1,278.2 |
+| PSRAM, 256 KB L2, cap 1 | 435.0 / 903.4 | 352.7 / 674.3 | 659.1 / 1,278.2 |
+| PSRAM, 256 KB L2, cap 8 | 351.1 / 903.9 | 281.4 / 674.0 | 571.3 / 1,278.1 |
+| **PSRAM, 256 KB L2, cap 32 (current)** | **346.9** / 904.3 | **275.4** / 674.2 | **567.9** / 1,278.1 |
+
+With the current configuration, regions of 32 blocks take 14-22% less CPU time than single blocks, and compiled code
+takes 38-44% of the interpreter's time.
+
+### 8.3 Whole frames
+
+With drawing, at the current configuration (µs per Game Boy frame, compiled / interpreted; `pie` is the PIE renderer
+of GBRV-001, commit 6a7303a, pixel-identical to `words`):
+
+| Renderer | Metroid II | Super Mario Land | Super Mario Land 2 |
+|---|---|---|---|
+| `words` | 1,410.0 / 1,966.8 | 1,229.9 / 1,630.1 | 1,525.2 / 2,234.5 |
+| `pie` (default) | **798.1** / 1,353.4 | **629.3** / 1,034.3 | **926.7** / 1,638.5 |
+
+A frame lasts 16,742 µs, so a whole frame now uses 3.8-5.5% of one core. Board and host frame hashes are identical
+for all three games in this configuration (60 of 60 per game).
+
+### 8.4 What to take from this
+
+- Judge a code-generation change on the chip, not only by instructions retired: on the P4, code size and layout
+  decide how often instruction fetch stalls.
+- Keep the regions' code compact. A region of one block does not need the `again` switch (the dispatcher does the
+  same work), and blocks the training run never reached could be compiled without regions at all.
 
 ## 9. Device fast paths (Phase A′)
 
@@ -449,8 +509,8 @@ book counts instructions in an interpreter while the P4's caches and flash decid
 1. **Which PPU timing convention is right**, ours (a change point applies when time reaches it) or the book's (once
    time is past it)? A hardware test ROM with known STAT/LY timing, or a comparison with an accurate emulator, would
    settle it. Changing it moves every cycle count and every frame hash.
-2. **The best region cap on the P4.** On the host 32 to 128 is best; on the chip, larger functions also mean more
-   instruction-cache pressure from flash.
+2. **The best region cap on the P4.** 8 and 32 are within 2% of each other on the chip (§8.2); larger caps were
+   not tried on the chip. Code layout (hot blocks first in a region, cold blocks out of regions) is untried.
 3. **The DIV write.** The book counts an extra TIMA tick after a DIV write; ours does not.
 
 ## 12. Reference
@@ -484,6 +544,7 @@ book counts instructions in an interpreter while the P4's caches and flash decid
 | `scripts/02-count-helper-calls.sh GAME` | calls to the bus helpers left in the region code |
 | `scripts/03-instr-count.sh GAME FRAMES [opts]` | instructions per frame (cachegrind), independent of machine load |
 | `scripts/08-cpu-only-counts.sh GAME CAPS...` | the same, CPU only, against the interpreter |
+| `scripts/18-board-cap-bench.sh FRAMES RENDERERS CAPS...` | recompile, build, flash and benchmark on the board for each cap |
 
 ### 12.3 Files
 
@@ -494,6 +555,7 @@ book counts instructions in an interpreter while the P4's caches and flash decid
 | `recomp/discover.js` | profile parsing with heat and flow |
 | `host/main.c` | profiler (`on_insn`, `on_irq_prof`, `flow_add`), `--block-stats`, `--renderer none` |
 | `runtime/gb.h`, `runtime/gb_run.c`, `runtime/gb_core.c` | entry index, statistics, interrupt hook, inlining |
+| `firmware/sdkconfig.defaults` | PSRAM execution, 256 KB L2 cache (§8.2) |
 | `imports/one-machine-many-targets/book/chapters/13-machine.md` | the book's chapter |
 | `imports/.../lib/hir/game.js`, `lib/hir/engines.js`, `lib/hir/devices.js` | the book's code |
 | `reference/01-direct-rv32-emission-...md` | Phase B survey |

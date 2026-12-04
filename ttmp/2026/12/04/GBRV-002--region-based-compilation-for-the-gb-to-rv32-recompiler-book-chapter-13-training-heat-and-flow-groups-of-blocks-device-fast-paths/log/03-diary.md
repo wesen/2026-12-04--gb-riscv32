@@ -255,3 +255,21 @@ PPU").
 
 ### Technical details
 - Boot copies the image into PSRAM; the image is 3.47 MB at cap 32.
+
+## Step 4: Guide finished and uploaded
+
+The intern guide now has the measurements of Steps 2-3 (§8), the device fast-path survey (§9) and the direct-RV32
+design (§10). I uploaded it with the two survey references as one PDF.
+
+### Evidence and commits
+- `remarquee upload bundle design-doc/01-... reference/01-... reference/02-... --remote-dir /ai/2026/12/04/GBRV-002`
+  → "OK: uploaded GBRV-002 Intern Guide - Region compilation, device fast paths and direct RV32.pdf ->
+  /ai/2026/12/04/GBRV-002".
+- `docmgr doctor --ticket GBRV-002`: all checks passed. Tasks added for Phases A′ and B; tasks 1-4 checked.
+
+### Noteworthy decisions or failures
+- The guide was written after Phase A was implemented rather than before, so that its design section describes code
+  that exists and was measured; Phases A′ and B are described as plans.
+
+### Remaining requirements and next action
+- Phase A′ (device fast paths), then Phase B (direct RV32).
