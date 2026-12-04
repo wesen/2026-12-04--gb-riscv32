@@ -253,3 +253,57 @@ asked (`#SND` lines are printed by core 0), handed to `sound_play` (waiting or n
   also replays the log up to every read and compares the value the lazy unit returned with the full unit's.
 - **Board:** `#SND` from core 0 against the host (GBRV-005 script 06), frame hash lists (GBRV-002 script 24), the modes
   bench with core 0's own time per frame, and a 10-minute paced play test reading sound.c's underrun counter.
+
+## 10. Results: levers 1 and 5 (phases 3-4)
+
+Built as §9 describes, with two changes found on the board (log/02 Steps 4-5): the LAZY unit's catch-up takes its
+sequencer steps in one pass without the envelopes (`seq_lazy`), and unpaced frames go to core 0 a slot at a time
+(about 40 frames) while paced frames still go one by one. Branch `worktree-agent-af627e691d7a8711f`.
+
+**The emulator core** (board, gcc engine, 3,000 bench frames, renderer none, µs per frame; `scripts/04`; "before" is
+`sound path 1`, the old path, on the same firmware, and agrees with §8 within 2 µs):
+
+| | no unit | off | synth | on | before: off | before: synth | before: on |
+|---|---|---|---|---|---|---|---|
+| SML | 189.0 | 190.6 | 191.1 | 191.5 | 205.0 | 259.9 | 280.1 |
+| Metroid II | 218.0 | 220.2 | 220.5 | 220.8 | 227.6 | 265.0 | 285.3 |
+| SML2 | 258.4 | 260.9 | 261.5 | 261.9 | 270.3 | 369.8 | 390.1 |
+
+- Sound on costs the emulator core 0.6-1.0 µs over sound off (target 10; before 58-120) and 2.5-3.5 µs over no unit.
+- Muted, the emulator core is 1.6-2.5 µs above no unit (target 3; before 9.6-16). The rest is the LAZY unit's frame
+  sequencer and register bookkeeping (host: 221-295 x86 instructions a frame, `scripts/05`) and the log appends.
+- Core 1 never waited on core 0 during these runs (the one wait per run is the drain after the timing).
+
+**Core 0** (the same runs, its own cycle counter, µs per frame):
+
+| | unit muted | unit with samples | conversion | copy (`i2s_channel_write`) | total with sound on |
+|---|---|---|---|---|---|
+| SML | 14.4 | 67.7 (21,036 instructions) | 14.1 | 4.0 | 85.8 |
+| Metroid II | 7.8 | 42.7 (12,664) | 14.1 | 4.1 | 60.9 |
+| SML2 | 9.8 | 106.4 (32,655) | 14.2 | 4.2 | 124.8 |
+
+In paced play core 0's sound work is 0.4-0.7 % of the core (unit + conversion over wall time, `#CORE0LOAD`).
+
+**Samples identical.** Host (`scripts/03`, 8,000 frames, three games, compiled and interpreted, slots of 127 and of 1
+event, and with a rebase every 2^20 T-cycles): every sample hash list equals the list made before the change; the
+lazy unit read the same value as the full unit at every read (Metroid II: 214) and at every frame end for all 48
+registers and its whole kept state. Board: GBRV-005 `scripts/06 check` with the samples from core 0, 60 checkpoints
+per game, chained over ~1.64 M samples each: 0 differ for all three games.
+
+**Frames identical.** Host: GBRV-004 `scripts/40-track-a-gate.sh` (cpu-test PASS; lockstep 0 failures; 8,000-frame
+lists compiled and interpreted identical for all three games). Board: GBRV-002 `scripts/24` (gcc, compiled, 8,000
+frames): 0 differ for all three games.
+
+**Play test** (`scripts/06`, paced, sound on, renderer pie): SML2 610 s, SML 122 s, Metroid II 122 s: 0 underruns,
+32,768.0 samples/s played, 59.7 frames/s. Afterwards `sound off/on/synth`, `sound path 1/0`, `sound tone` and a game
+switch during play: no stall, playback clean, 0 underruns over the next 16 s.
+
+**Not done, and why.**
+- Levers 3 and 6 (volume in the levels, samples straight into the DMA buffers) would now save core 0 at most the 18 µs
+  of conversion and copy a frame, 0.1 % of core 0 in play; folding the volume into the levels would also change the
+  unit's samples, which the hash checks compare. Not worth it now.
+- The per-sample synthesis cost is unchanged (SML2: 59 instructions a sample, Metroid II 23, SML 38), now on core 0;
+  making it cheaper matters only for total CPU or if core 0 gets busier.
+- Turbo with sound on sends samples to core 0 in batches, so most are dropped in bursts (they were dropped frame by
+  frame before); hand PLAY frames over one at a time if turbo audio matters.
+- `GBRV_P4JIT` builds compile and link with the core 0 task (`GBRV-004 scripts/56`); not run on the board.

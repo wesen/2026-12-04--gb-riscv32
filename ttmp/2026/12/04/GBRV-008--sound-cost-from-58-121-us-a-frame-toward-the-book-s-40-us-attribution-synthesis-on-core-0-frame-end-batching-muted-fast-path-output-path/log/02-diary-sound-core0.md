@@ -347,3 +347,51 @@ frames, and core 0 has the whole ring as slack. Board, gcc, 3,000 frames: sound 
 
 ### Technical details
 - Board outputs under `build/gbrv008/`.
+
+## Step 6: Play test (14 minutes, 0 underruns), mode switches during play, host gate, P4JIT compile check
+
+Short form. Paced play with sound on, on the board with the Step 5 firmware, in the same lease (16:28:43-16:47:41):
+`scripts/06-board-play-test.py` (new) loads the game, presses its start keys in real time, clears sound.c's counters,
+changes the held keys every 20 s and reads `sound`/`stats` every minute.
+
+### Evidence and commits
+- `06-board-play-test.py sml2 10`: "#PLAY sml2 path 0: 610 s of paced play, 0 underruns, 32768.0 samples/s played";
+  core 0 0.44-0.70 %, 59.64-59.75 frames/s in the per-minute windows, write_us_max 23,398 (the paced wait).
+- `06-board-play-test.py sml 2` and `metroid2 2`: 122 s each, 0 underruns, 32,768.0 samples/s.
+- Then, during play, one command a second: `sound off`, `sound on`, `sound path 1`, `sound path 0`, `sound synth`,
+  `sound on`, `sound tone 440 200`, `game sml2`, `sound path 1`, `sound path 0`, `sound clear`; 15 s later:
+  `"played_hz":32768.0,"underruns":0`. No stall.
+- Host: GBRV-004 `scripts/40-track-a-gate.sh gbrv008`: "cpu-test: PASS", lockstep_fail 0 and "equivalence: IDENTICAL
+  over 8000 frames" for the three games, every `19-hash-lists.sh check build/hir/ref` line "identical"; exit 0
+  (`build/gbrv008/track-a-gate.log`).
+- GBRV-004 `scripts/56-p4-firmware-build.sh --no-prep` (GBRV_P4JIT=1, SML only, into build/fw-p4): "Project build
+  complete", exit 0; not flashed.
+- Code commit: f4e35e2 ("GBRV-008 levers 1 and 5: synthesis and the driver on core 0; a lazy access unit on the
+  emulator core").
+
+### Noteworthy decisions or failures
+- The play test's per-minute frames per second (59.64-59.75) come from the `stats` window, which the console commands
+  themselves disturb; the audio counters are exact: 32,768.0 samples/s with no underrun means every sample came from
+  the emulator in time.
+- I did not flash the P4JIT build: the board session was spent on the acceptance runs, and that build's compiler task
+  is unchanged (priority 2, below `snd`).
+
+### Remaining requirements and next action
+- Results section of the design doc (§10), then hand back.
+
+## Step 7: Results section (design doc §10); hand-back
+
+Short form. Wrote §10 of the design doc: the emulator core's table (no unit, off, synth, on; the old path on the same
+firmware), core 0's table, samples and frames identical, the play test, and what was not done (levers 3 and 6, the
+per-sample synthesis cost, turbo audio in batches, P4JIT not run on the board).
+
+### Evidence and commits
+- Design doc §10; this diary; commit after this entry ("GBRV-008: results ...").
+
+### Noteworthy decisions or failures
+- Levers 3 and 6 were not built: on core 0 they would save at most 18 µs a frame (0.1 % of core 0 in play), and
+  folding the volume into the unit's levels would change the samples that the hash checks compare.
+- I left the ticket's tasks.md, changelog and index to the main agent.
+
+### Remaining requirements and next action
+- The user's listening check (steps in the hand-back report); the main agent merges the branch.
