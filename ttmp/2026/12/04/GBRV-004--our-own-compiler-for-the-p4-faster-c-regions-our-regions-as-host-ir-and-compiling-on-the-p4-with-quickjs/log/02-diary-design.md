@@ -1267,3 +1267,25 @@ hash lists equal the host's. The model's predicted differences held within 1.2 Â
 ### Technical details
 - The bench's `hash=ba80e5c5` is the same for every game with renderer none (no picture is drawn); the hash lists
   are run with the renderer the firmware had.
+
+## Step 19: Results uploaded; the default Stage 1 options re-gated after the threading fix
+
+The guide with its results section went to the reMarkable under a new name, and the default options (Stage 1, no
+chaining) pass the gate again after Step 15's change to the edge threading, on the merged main with sound.
+
+### Evidence and commits
+- `remarquee upload bundle .../design-doc/02-...md --name "GBRV-004 Stage 2 intern guide with results"
+  --remote-dir /ai/2026/12/04/GBRV-004`: `OK: uploaded GBRV-004 Stage 2 intern guide with results.pdf ->
+  /ai/2026/12/04/GBRV-004`.
+- `scripts/31-stage2-gate.sh "sml metroid2 sml2"` (default options): host Stage 0 lists identical and lockstep 0
+  failures (163,512 / 182,408 / 238,730 region calls), interpreter 8,000 frames identical; `gate: PASS`.
+- docmgr: tasks 2aan (B2.1, rewritten to what was built) and l2et (B2.3, three games in 8 MB) checked; sxif (B2.2)
+  now lists what is left (T4b, near calls, direct entries); changelog entry; files related to the guide.
+- Commits: 8ca7dd0, bc3e17c, f279ece; this step's in the next one.
+
+### Noteworthy decisions or failures
+- hir/ours/build.js's defaults stay Stage 1's (no chaining); Stage 2 is `--chain --enter --ra
+  '{"shrinkWrap":false}'`, so the Stage 3 agent working in parallel sees no change in its defaults.
+
+### Remaining requirements and next action
+- Report to the main agent.
