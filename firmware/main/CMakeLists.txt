@@ -2,7 +2,7 @@
 # For each game in GBRV_GAMES it embeds the ROM (from ../../roms, never committed) and links the recompiled
 # blocks from ../../build/games/GAME/gen when they exist; build/gbrv_games.c lists what was embedded.
 set(GBRV_REQUIRES esp_driver_spi esp_driver_i2c esp_driver_i2s esp_driver_uart esp_driver_gpio esp_timer esp_psram heap esp_mm vfs hal
-    esp_hw_support quickjs)
+    esp_hw_support quickjs fatfs sdmmc esp_driver_sdspi esp_driver_sdmmc)
 if(CMAKE_BUILD_EARLY_EXPANSION)
   # ESP-IDF first runs this file in script mode only to learn the requirements
   idf_component_register(PRIV_REQUIRES ${GBRV_REQUIRES})
@@ -42,7 +42,7 @@ set(GBRV_TITLE_metroid2 "Metroid II - Return of Samus")
 set(GBRV_TITLE_sml "Super Mario Land")
 set(GBRV_TITLE_sml2 "Super Mario Land 2 - 6 Golden Coins")
 
-set(srcs app_main.c lcd.c kbd.c sound.c snd0.c console.c calibrate.c calibrate_k.S
+set(srcs app_main.c lcd.c kbd.c sound.c snd0.c console.c calibrate.c calibrate_k.S sdcard.c
     ${RT}/gb_core.c ${RT}/gb_ppu.c ${RT}/gb_interp.c ${RT}/gb_run.c ${RT}/ppu_span.c ${RT}/gb_script.c
     ${RT}/gb_apu.c)
 if(EXISTS "${RT}/ppu_span_pie.c")

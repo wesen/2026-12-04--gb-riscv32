@@ -32,5 +32,5 @@ void console_start(console_handler h) {
   ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 2048, 16384, 0, NULL, 0));
   uart_vfs_dev_use_driver(UART_NUM_0);
   setvbuf(stdout, NULL, _IOLBF, 0);
-  xTaskCreatePinnedToCore(task, "console", 4096, NULL, 3, NULL, 0);
+  xTaskCreatePinnedToCore(task, "console", 8192, NULL, 3, NULL, 0); /* 8 KB: FAT and the SD drivers (GBRV-010) */
 }

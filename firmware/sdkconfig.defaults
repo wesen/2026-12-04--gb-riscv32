@@ -40,3 +40,8 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 # flash (DIO, 80 MHz) a cache miss costs far more than from the hex PSRAM at 200 MHz, and with regions the compiled
 # code became slower than the interpreter on the board (diary Step 3).
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+
+# GBRV-010: FAT on SD cards with long file names (ROM names are long); two volumes (the pc and module slots).
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=255
+CONFIG_FATFS_VOLUME_COUNT=2

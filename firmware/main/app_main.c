@@ -64,6 +64,7 @@
 #include "p4jit.h"
 #endif
 #include "snd0.h"
+#include "sdcard.h"
 #include "sound.h"
 
 static const char *TAG = "gbrv";
@@ -554,6 +555,7 @@ static void command(char *line) {
     puts("stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear] | pie test [N] [SEED] | pie bench [FRAMES]");
     puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot");
     puts("sound [on|off|synth|none] | sound path 0|1 | sound tone [HZ] [MS] | sound hash on|off | sound clear | volume 0-16");
+    puts("sd [info] | sd cd | sd ldo on|off | sd mount pc|mod [KHZ] | sd umount | sd ls [PATH] | sd bench [MB] [raw]   (GBRV-010)");
     puts("keys: arrows=D-pad X/K/L=A Z/J=B Enter=START Space=SELECT; F1-F3 game, F4 status bars, F5 mode,");
     puts("      F6 renderer, F7 SPI clock, F8 palette, F9 help+pause, F10 sound, Esc reset");
   } else if (!strcmp(c, "games")) {
@@ -685,6 +687,8 @@ static void command(char *line) {
     lcd_req_hz = (uint32_t)atoi(argv[2]) * 1000000u; /* applied by the lcd task before its next picture */
   } else if (!strcmp(c, "lcd") && argc > 1) {
     lcd_enabled = !strcmp(argv[1], "on");
+  } else if (!strcmp(c, "sd")) {
+    sd_command(argc, argv);
   } else if (!strcmp(c, "hold")) {
     kbd_hold();
     puts("i2c0 held between transactions; reboot or flash now");
