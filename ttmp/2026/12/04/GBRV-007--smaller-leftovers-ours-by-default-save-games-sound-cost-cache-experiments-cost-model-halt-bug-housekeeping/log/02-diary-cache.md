@@ -440,3 +440,20 @@ go/no-go, written into GBRV-007's design doc.
 ### Technical details
 - Model reports: `build/cache/report-basefx-GAME-ENGINE-L2.json`; A6: `report-basefx-a6{0,65536}-GAME-ENGINE-262144.json`
   and the selections `a6sel-basefx-GAME-ENGINE-65536.json` (build outputs, not committed).
+
+## Step 7: Commit and hand-back
+
+Committed the firmware changes (the counter clear, on by default; the `GBRV_G_PSRAM` and `GBRV_CAL_IRAM` measurement
+variants, off by default), scripts 01-11, the board logs in `various/`, design-doc §3.1 and this diary in my branch
+`worktree-agent-ac84b64839e2a7877`; not merged. The board lease is released (17:51:33); the board was left running
+the base firmware `build/fw-3g` with the counter fix.
+
+### Evidence and commits
+- 92f8187 — "GBRV-007 item 3: L2 instruction misses per frame, and go/no-go for A4 part 2 and A6".
+- `git status` before the commit: only my files; `build/` and `roms/` not staged.
+
+### Noteworthy decisions or failures
+- Step 4's "4x" claim is corrected in Step 6 (about 28-31x, same work per frame).
+
+### Remaining requirements and next action
+- For the main agent: decide on L2 512 KB versus A6 for SML2 on `ours` (design-doc §3.1, "Decision").
