@@ -60,3 +60,7 @@ idf_component_register(SRCS ${srcs}
                        EMBED_FILES ${roms}
                        PRIV_REQUIRES ${GBRV_REQUIRES})
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-label)
+if(EXISTS "${RT}/ppu_span_pie.c")
+  # the PIE span renderer (renderer pie, console "pie test"); ESP-IDF already compiles with -march=..._xesppie
+  target_compile_definitions(${COMPONENT_LIB} PRIVATE GBRV_PIE)
+endif()

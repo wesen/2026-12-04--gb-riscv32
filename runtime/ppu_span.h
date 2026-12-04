@@ -35,7 +35,15 @@ void ppu_span_words(struct ppu *p, int y, int p0, int p1);
 #ifdef GBRV_BOOK_VECTOR_MODEL
 void ppu_span_vec(struct ppu *p, int y, int p0, int p1);
 #endif
+/* shared with ppu_span_pie.c: the window's line counter at line y, and ppu_span_words's sprite pass */
+int ppu_window_line(struct ppu *p, int y);
+void ppu_span_sprites(struct ppu *p, int y, int p0, int p1, int winOn, int wl);
 #if defined(GBRV_PIE)
+/* ppu_span_pie.c: the background and window sixteen pixels at a time with ESP32-P4 PIE instructions */
 void ppu_span_pie(struct ppu *p, int y, int p0, int p1);
+/* checks the PIE operations it relies on, then n random spans against ppu_span_words; 0 when all agree */
+int ppu_span_pie_selftest(unsigned seed, int n);
+/* times ppu_span_words and ppu_span_pie on p's current picture (frames of whole lines); p is restored */
+void ppu_span_pie_bench(struct ppu *p, int frames);
 #endif
 #endif

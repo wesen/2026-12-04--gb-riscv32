@@ -3,7 +3,9 @@
  *   - struct ppu and the W/H constants moved to ppu_span.h so the runtime can embed the struct;
  *   - ppu_span_vec, the book's *model* of PIE written as custom-0 .insn encodings that only the book's
  *     RV32 interpreter executes, is compiled only with -DGBRV_BOOK_VECTOR_MODEL (it would trap on a real
- *     ESP32-P4); the real-PIE port lives in ppu_span_pie.c.
+ *     ESP32-P4); the real-PIE port lives in ppu_span_pie.c;
+ *   - ppu_span_words's sprite pass is a function of its own (sprites_words, always inlined there) so that
+ *     ppu_span_pie can share it through ppu_span_sprites, with ppu_window_line.
  */
 /* Chapter 12: the picture, drawn a span at a time.
  *
@@ -348,6 +350,39 @@ void ppu_span_packed(struct ppu *p, int y, int p0, int p1) {
   }
 }
 
+/* the sprites of ppu_span_words (and ppu_span_pie), last in drawing priority first, over the span's
+ * background and window already in the frame buffer (moved out of ppu_span_words for GBRV-001) */
+static inline __attribute__((always_inline)) void sprites_words(struct ppu *p, int y, int p0, int p1,
+                                                                int winOn, int wl) {
+  const uint8_t *v = p->vram;
+  uint8_t *out = p->fb + y * W;
+  choose_sprites(p, y);
+  int tall = p->lcdc & 0x04 ? 16 : 8;
+  for (int k = p->nspr - 1; k >= 0; k--) {
+    const struct sprite *s = &p->spr[k];
+    int a = s->x < p0 ? p0 : s->x, b = s->x + 8 > p1 ? p1 : s->x + 8;
+    if (a >= b) continue;
+    int r = y - s->y;
+    if (s->attr & 0x40) r = tall - 1 - r;
+    int idx = tall == 16 ? (s->tile & 0xfe) + (r >> 3) : s->tile;
+    int at = idx * 16 + (r & 7) * 2;
+    uint8_t lo = v[at], hi = v[at + 1];
+    if (s->attr & 0x20) {
+      lo = reverse8(lo);
+      hi = reverse8(hi);
+    }
+    uint32_t c = (SPREAD[lo] | (uint32_t)SPREAD[hi] << 1) << 2 * (a - s->x);
+    uint8_t pal = s->attr & 0x10 ? p->obp1 : p->obp0;
+    int behind = s->attr & 0x80;
+    for (int i = a; i < b; i++, c <<= 2) {
+      int ci = (c >> 14) & 3;
+      if (!ci) continue;
+      int bc = behind ? color_at(p, y, i, winOn, wl) : 0;
+      out[i] = bc ? (p->bgp >> (bc * 2)) & 3 : (pal >> (ci * 2)) & 3;
+    }
+  }
+}
+
 /* ppu_span_words: the packed renderer's background and window written into
  * the frame buffer a word at a time. The row's shade words are made tile by
  * tile into a small buffer, starting a tile early so that the frame buffer's
@@ -419,33 +454,14 @@ void ppu_span_words(struct ppu *p, int y, int p0, int p1) {
       row_words(p, out, x, p1, map, mx >> 3, mx & 7, (wl & 7) * 2);
     }
   }
-  if (lcdc & 0x02) {
-    choose_sprites(p, y);
-    int tall = lcdc & 0x04 ? 16 : 8;
-    for (int k = p->nspr - 1; k >= 0; k--) {
-      const struct sprite *s = &p->spr[k];
-      int a = s->x < p0 ? p0 : s->x, b = s->x + 8 > p1 ? p1 : s->x + 8;
-      if (a >= b) continue;
-      int r = y - s->y;
-      if (s->attr & 0x40) r = tall - 1 - r;
-      int idx = tall == 16 ? (s->tile & 0xfe) + (r >> 3) : s->tile;
-      int at = idx * 16 + (r & 7) * 2;
-      uint8_t lo = v[at], hi = v[at + 1];
-      if (s->attr & 0x20) {
-        lo = reverse8(lo);
-        hi = reverse8(hi);
-      }
-      uint32_t c = (SPREAD[lo] | (uint32_t)SPREAD[hi] << 1) << 2 * (a - s->x);
-      uint8_t pal = s->attr & 0x10 ? p->obp1 : p->obp0;
-      int behind = s->attr & 0x80;
-      for (int i = a; i < b; i++, c <<= 2) {
-        int ci = (c >> 14) & 3;
-        if (!ci) continue;
-        int bc = behind ? color_at(p, y, i, winOn, wl) : 0;
-        out[i] = bc ? (p->bgp >> (bc * 2)) & 3 : (pal >> (ci * 2)) & 3;
-      }
-    }
-  }
+  if (lcdc & 0x02) sprites_words(p, y, p0, p1, winOn, wl);
+}
+
+/* for ppu_span_pie.c (GBRV-001), which draws the background and window with PIE and the sprites as the word
+ * renderer does: the window's line counter and the word renderer's sprite pass, as functions */
+int ppu_window_line(struct ppu *p, int y) { return window_line(p, y); }
+void ppu_span_sprites(struct ppu *p, int y, int p0, int p1, int winOn, int wl) {
+  sprites_words(p, y, p0, p1, winOn, wl);
 }
 
 #ifdef GBRV_BOOK_VECTOR_MODEL

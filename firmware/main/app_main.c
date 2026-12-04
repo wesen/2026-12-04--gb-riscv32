@@ -13,6 +13,8 @@
  *   run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY]   reset, then run unpaced with scripted input,
  *                                                    printing "#HASH frame hash" every EVERY frames
  *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot
+ *   pie test [N] [SEED] | pie bench [FRAMES]        (GBRV_PIE builds) the PIE renderer checked against words,
+ *                                                    and the renderers and PIE operations timed alone
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -351,7 +353,7 @@ static void command(char *line) {
   const char *c = argv[0];
   if (!strcmp(c, "help")) {
     puts("help | games | game N|NAME | reset | mode compiled|interp | keys SPEC|none | press SPEC FRAMES");
-    puts("stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear]");
+    puts("stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear] | pie test [N] [SEED] | pie bench [FRAMES]");
     puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot");
     puts("keys: arrows=D-pad X/K/L=A Z/J=B Enter=START Space=SELECT; F1-F3 game, F4 status bars, F5 mode,");
     puts("      F6 renderer, F7 SPI clock, F8 palette, F9 help+pause, Esc reset");
@@ -394,6 +396,14 @@ static void command(char *line) {
     uint32_t frames = (uint32_t)atoi(argv[1]), seed = 0, start = 0, every = argc > 4 ? (uint32_t)atoi(argv[4]) : 60;
     if (argc > 3) sscanf(argv[3], "%" SCNu32 ":%" SCNu32, &seed, &start);
     run_script(frames, argc > 2 && strcmp(argv[2], "-") ? argv[2] : "", seed, start, every);
+#ifdef GBRV_PIE
+  } else if (!strcmp(c, "pie") && argc > 1 && !strcmp(argv[1], "test")) {
+    /* pie test [CASES] [SEED]: the PIE operations, then random spans against ppu_span_words */
+    int bad = ppu_span_pie_selftest(argc > 3 ? (unsigned)strtoul(argv[3], NULL, 0) : 1, argc > 2 ? atoi(argv[2]) : 500);
+    printf("#PIE %s\n", bad ? "FAIL" : "PASS");
+  } else if (!strcmp(c, "pie") && argc > 1 && !strcmp(argv[1], "bench")) {
+    ppu_span_pie_bench(&G.ppu, argc > 2 ? atoi(argv[2]) : 200); /* pie bench [FRAMES]: the renderers alone */
+#endif
   } else if (!strcmp(c, "turbo") && argc > 1) {
     turbo = !strcmp(argv[1], "on");
   } else if (!strcmp(c, "status") && argc > 1) {
