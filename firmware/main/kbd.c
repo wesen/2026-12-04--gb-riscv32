@@ -3,7 +3,8 @@
  * bits 0-4; the FIFO 0x09 gives (state, code) pairs, state 1 down, 2 hold, 3 up. Never touch register 0x08.
  *
  * Game Boy keys: arrows = D-pad, X/K/L = A, Z/J = B, Enter = START, Space or Backspace = SELECT.
- * Function keys: F1-F3 choose a game, F5 switches compiled/interpreted, F6 cycles the renderer, Esc resets. */
+ * Function keys: F1-F3 choose a game, F5 switches compiled/interpreted, F6 cycles the renderer, F10 (0x90 in the
+ * keyboard firmware's keyboard.h) turns sound on and off, Esc resets. */
 #include "kbd.h"
 
 #include <ctype.h>
@@ -55,6 +56,7 @@ static void on_key(uint8_t state, uint8_t code) {
     case 0x87: pending_cmd = KBD_CMD_CLOCK; break;
     case 0x88: pending_cmd = KBD_CMD_PALETTE; break;
     case 0x89: pending_cmd = KBD_CMD_HELP; break;
+    case 0x90: pending_cmd = KBD_CMD_SOUND; break; /* F10 */
     case 0xb1: pending_cmd = KBD_CMD_RESET; break;
     }
   } else if (state == 3) {

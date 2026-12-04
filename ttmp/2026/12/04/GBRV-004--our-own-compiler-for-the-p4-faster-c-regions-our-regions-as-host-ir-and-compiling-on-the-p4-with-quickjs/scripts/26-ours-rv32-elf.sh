@@ -22,7 +22,7 @@ ARCH="-march=rv32im_zicsr_zifencei -mabi=ilp32"
 CC="$TC/riscv32-esp-elf-gcc $ARCH -O2 -std=gnu11 -ffreestanding -fno-tree-loop-distribute-patterns -Iruntime -w"
 o=build/ours/rv32elf/$g-$v
 rm -rf "$o"; mkdir -p "$o/obj"
-for f in runtime/gb_core.c runtime/gb_ppu.c runtime/gb_interp.c runtime/gb_run.c runtime/ppu_span.c hir/ours/rvmain.c; do
+for f in runtime/gb_core.c runtime/gb_ppu.c runtime/gb_interp.c runtime/gb_run.c runtime/ppu_span.c runtime/gb_apu.c hir/ours/rvmain.c; do # gb_apu.c: GBRV-005
   $CC -c "$f" -o "$o/obj/rt-$(basename "$f" .c).o" &
 done
 wait

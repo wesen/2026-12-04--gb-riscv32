@@ -1,8 +1,9 @@
 /* gbrv-p4 — Game Boy games recompiled to RV32, on the PicoCalc's ESP32-P4.
  *
  * Tasks:
- *   emu      core 1, prio 5   runs the machine (compiled blocks + interpreter), paced to 59.73 frames/s,
- *                             and executes every console command between frames
+ *   emu      core 1, prio 5   runs the machine (compiled blocks + interpreter), paced to 59.73 frames/s (by the
+ *                             esp_timer, or with sound on by the audio DMA: sound.c), and executes every console
+ *                             command between frames
  *   lcd      core 0, prio 4   draws the newest finished frame, 2x, on the ST7365P
  *   kbd      core 0, prio 5   polls the keyboard controller every 20 ms
  *   console  core 0, prio 3   reads command lines from UART0 and queues them for emu
@@ -16,6 +17,9 @@
  *                          same Host IR as C through gcc; GBRV-004: ours runs our own regions through the book's
  *                          RV32 backend (Stage 1), oursc the same regions printed as C for gcc (Stage 0))
  *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot
+ *   sound [on|off] | sound tone [HZ] [MS] | sound hash on|off | sound clear | volume N    (GBRV-005) the sound unit's
+ *                          samples on the PicoCalc's speakers; `sound` alone prints the state and the measured rate;
+ *                          with `sound hash on`, `run` prints "#SND frame hash cumulative-hash samples" beside #HASH
  *   pie test [N] [SEED] | pie bench [FRAMES]        (GBRV_PIE builds) the PIE renderer checked against words,
  *                                                    and the renderers and PIE operations timed alone
  *   cal info | cal list | cal run NAME [ITERS] [SIZE] [ARG] [MEM] | cal sweep NAME MEM | cal pipe
@@ -45,6 +49,7 @@
 #endif
 #include "kbd.h"
 #include "lcd.h"
+#include "sound.h"
 
 static const char *TAG = "gbrv";
 #define FRAME_US 16742.706 /* 70224 T-cycles at 4,194,304 Hz */
@@ -82,6 +87,16 @@ static volatile int show_status = 1, help_on, status_dirty = 1;
 static volatile uint32_t bar_load_x10, bar_fps_x10, bar_share;
 static const uint16_t BAR_BG = 0x0000, BAR_FG = 0xc618, BAR_GREEN = 0x07e0, BAR_ORANGE = 0xfc00, BAR_BLUE = 0x7dff;
 
+/* sound (GBRV-005): on = the unit makes samples and the I2S plays them (and paces the emulator); off = the unit keeps
+ * its state without samples (gb_apu mute), the channel is stopped, the esp_timer paces */
+static int snd_hash;                   /* `sound hash on`: run prints #SND lines */
+static uint64_t snd_clear_t;           /* when the sound statistics were cleared (for the measured rate) */
+static void apply_sound(int on) {
+  sound_enable(on);
+  G.snd.mute = !sound_enabled();
+  status_dirty = 1;
+}
+
 static const char *short_name(void) {
   if (cur_game < 0) return "-";
   const char *n = gbrv_games[cur_game].name;
@@ -105,15 +120,18 @@ static int two_sided(char *out, const char *left, const char *right) {
 
 static void draw_help(void) {
   char l[4][64];
-  snprintf(l[0], 64, "GAME  %s", short_name());
+  if (sound_enabled()) snprintf(l[0], 64, "GAME  %s  SOUND %d", short_name(), sound_volume());
+  else snprintf(l[0], 64, "GAME  %s  SOUND OFF", short_name());
   snprintf(l[1], 64, "MODE  %s %u%%", G.slice ? (engine_book == 2 ? "BOOK C" : "BOOK RV32") : G.use_blocks ? compiled_label() : "INTERP", (unsigned)bar_share);
-  snprintf(l[2], 64, "DRAW  %s  SPI %uMHZ", renderer_name, (unsigned)(lcd_actual_khz() / 1000));
+  snprintf(l[2], 64, "DRAW  %s SPI %u LCD %u", renderer_name, (unsigned)(lcd_actual_khz() / 1000),
+           (unsigned)(disp_fps_x10 / 10));
   snprintf(l[3], 64, "CPU   %u.%u%% OF CORE 1", (unsigned)(bar_load_x10 / 10), (unsigned)(bar_load_x10 % 10));
   const char *page[20] = {
       "GBRV ON THE PICOCALC", "",
-      "ARROWS     D-PAD", "X  K  L    A", "Z  J       B", "ENTER      START", "SPACE      SELECT", "",
+      "ARROWS     D-PAD", "X  K  L    A", "Z  J       B", "ENTER      START", "SPACE      SELECT",
       "F1 F2 F3   CHOOSE GAME", "F4         STATUS BARS", "F5         COMPILED/INTERP", "F6         RENDERER",
-      "F7         SPI 40/60/80MHZ", "F8         PALETTE", "F9         HELP AND PAUSE", "ESC        RESET GAME",
+      "F7         SPI 40/60/80MHZ", "F8         PALETTE", "F9         HELP AND PAUSE", "F10        SOUND ON/OFF",
+      "ESC        RESET GAME",
       l[0], l[1], l[2], l[3]};
   for (int i = 0; i < 20; i++)
     lcd_text_line(i * 16, page[i], i == 0 ? BAR_GREEN : BAR_FG, i >= 2 && i < 16 ? 11 : -1, 0xffff, BAR_BG);
@@ -140,7 +158,9 @@ static void draw_bars(void) {
   uint16_t topcol[26];
   for (int i = 0; i < 26; i++)
     topcol[i] = i < split ? BAR_FG : i < split + (int)strlen(mode) ? (compiled ? BAR_GREEN : BAR_ORANGE) : BAR_BLUE;
-  snprintf(right, sizeof right, "LCD %u", (unsigned)(disp_fps_x10 / 10));
+  /* GBRV-005: the sound's state where the LCD rate was (the LCD rate is on the help page) */
+  if (sound_enabled()) snprintf(right, sizeof right, "SND %d", sound_volume());
+  else snprintf(right, sizeof right, "SND OFF");
   char left[48];
   snprintf(left, sizeof left, "CPU %u%%  FPS %u.%u", (unsigned)((bar_load_x10 + 5) / 10), (unsigned)(bar_fps_x10 / 10),
            (unsigned)(bar_fps_x10 % 10));
@@ -258,6 +278,7 @@ static int load_game(int i) {
   }
   G.use_blocks = G.prog && use_blocks;
   G.on_miss = on_miss;
+  G.snd.mute = !sound_enabled(); /* gb_init cleared it */
   set_renderer(renderer_name);
   cur_game = i;
   apply_mode(use_blocks);
@@ -395,10 +416,19 @@ static void run_script(uint32_t frames, const char *keys, uint32_t seed, uint32_
   cal_perf p0, p1;
   cal_perf_read(&p0);
   uint64_t t0 = esp_timer_get_time();
+  uint32_t cum = GB_APU_HASH0;
   for (uint32_t f = 1; f <= frames; f++) {
     gb_set_keys(&G, gb_script_keys(&sc, f));
     gb_run_frame(&G);
-    if (every && f % every == 0) printf("#HASH %" PRIu32 " %08" PRIx32 " %" PRIu32 "\n", f, gb_frame_hash(&G), G.cyc);
+    uint32_t sn;
+    const uint32_t *sp = gb_apu_take(&G.snd, &sn);
+    sound_play(sp, sn, 0); /* unpaced: what the DMA has no room for is dropped (nothing when sound is off) */
+    if (snd_hash) cum = gb_apu_hash(cum, sp, sn);
+    if (every && f % every == 0) {
+      printf("#HASH %" PRIu32 " %08" PRIx32 " %" PRIu32 "\n", f, gb_frame_hash(&G), G.cyc);
+      if (snd_hash)
+        printf("#SND %" PRIu32 " %08" PRIx32 " %08" PRIx32 " %" PRIu32 "\n", f, gb_apu_hash(GB_APU_HASH0, sp, sn), cum, sn);
+    }
     if ((f & 31) == 0) offer_frame();
   }
   uint64_t us = esp_timer_get_time() - t0;
@@ -409,10 +439,12 @@ static void run_script(uint32_t frames, const char *keys, uint32_t seed, uint32_
   printf("#GBRV {\"ev\":\"run\",\"game\":\"%s\",\"mode\":\"%s\",\"renderer\":\"%s\",\"frames\":%" PRIu32
          ",\"us\":%" PRIu64 ",\"fps\":%.1f,\"us_per_frame\":%.1f,\"realtime_x\":%.2f,\"hash\":\"%08" PRIx32
          "\",\"cyc\":%" PRIu32 ",\"blocks_run\":%" PRIu64 ",\"compiled_share\":%.4f,\"interp_insns\":%" PRIu64
-         ",\"lookups\":%" PRIu64 ",\"lookup_misses\":%" PRIu64 ",\"irqs\":%" PRIu64 "}\n",
+         ",\"lookups\":%" PRIu64 ",\"lookup_misses\":%" PRIu64 ",\"irqs\":%" PRIu64 ",\"sound\":%d,\"scum\":\"%08" PRIx32
+         "\"}\n",
          gbrv_games[cur_game].name, mode_name(), renderer_name, frames, us,
          frames * 1e6 / (double)us, us / (double)frames, FRAME_US * frames / (double)us, gb_frame_hash(&G), G.cyc,
-         s->blocks_run, run > 0 ? s->block_cycles / run : 0, s->interp_insns, s->lookups, s->lookup_misses, s->irqs);
+         s->blocks_run, run > 0 ? s->block_cycles / run : 0, s->interp_insns, s->lookups, s->lookup_misses, s->irqs,
+         sound_enabled(), cum);
 }
 
 static void command(char *line) {
@@ -425,8 +457,9 @@ static void command(char *line) {
     puts("help | games | game N|NAME | reset | mode compiled|interp | keys SPEC|none | press SPEC FRAMES");
     puts("stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear] | pie test [N] [SEED] | pie bench [FRAMES]");
     puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot");
+    puts("sound [on|off] | sound tone [HZ] [MS] | sound hash on|off | sound clear | volume 0-16");
     puts("keys: arrows=D-pad X/K/L=A Z/J=B Enter=START Space=SELECT; F1-F3 game, F4 status bars, F5 mode,");
-    puts("      F6 renderer, F7 SPI clock, F8 palette, F9 help+pause, Esc reset");
+    puts("      F6 renderer, F7 SPI clock, F8 palette, F9 help+pause, F10 sound, Esc reset");
   } else if (!strcmp(c, "games")) {
     for (int i = 0; i < gbrv_ngames; i++)
       printf("%d %s \"%s\" rom=%u compiled=%s ours=%s oursc=%s%s\n", i, gbrv_games[i].name, gbrv_games[i].title,
@@ -486,6 +519,24 @@ static void command(char *line) {
                              (uint32_t)offsetof(gb_t, lcd_on), (uint32_t)offsetof(gb_t, cyc),
                              (uint32_t)offsetof(gb_t, frames)};
     cal_command(argc, argv, &ai);
+  } else if (!strcmp(c, "sound")) {
+    if (argc > 1 && (!strcmp(argv[1], "on") || !strcmp(argv[1], "off"))) apply_sound(!strcmp(argv[1], "on"));
+    else if (argc > 1 && !strcmp(argv[1], "tone")) sound_tone(argc > 2 ? atoi(argv[2]) : 440, argc > 3 ? atoi(argv[3]) : 1000);
+    else if (argc > 2 && !strcmp(argv[1], "hash")) snd_hash = !strcmp(argv[2], "on");
+    else if (argc > 1 && !strcmp(argv[1], "clear")) { sound_clear_stats(); G.snd.dropped = 0; snd_clear_t = esp_timer_get_time(); }
+    sound_stats_t st;
+    sound_get_stats(&st);
+    double secs = (esp_timer_get_time() - snd_clear_t) / 1e6;
+    printf("#SOUND {\"ready\":%d,\"on\":%d,\"volume\":%d,\"rate\":%" PRIu32 ",\"accepted\":%" PRIu32
+           ",\"dropped\":%" PRIu32 ",\"sent\":%" PRIu32 ",\"played_hz\":%.1f,\"underruns\":%" PRIu32
+           ",\"write_us_max\":%" PRIu32 ",\"unit_dropped\":%" PRIu32 ",\"mute\":%d,\"hash\":%d,\"secs\":%.1f}\n",
+           sound_ready(), sound_enabled(), sound_volume(), st.rate_hz, st.accepted, st.dropped, st.sent_bufs,
+           secs > 0 ? st.sent_bufs * (double)st.buf_frames / secs : 0, st.underruns, st.write_us_max, G.snd.dropped,
+           G.snd.mute, snd_hash, secs);
+  } else if (!strcmp(c, "volume") && argc > 1) {
+    sound_set_volume(atoi(argv[1]));
+    status_dirty = 1;
+    printf("volume %d\n", sound_volume());
   } else if (!strcmp(c, "turbo") && argc > 1) {
     turbo = !strcmp(argv[1], "on");
   } else if (!strcmp(c, "status") && argc > 1) {
@@ -562,6 +613,7 @@ static void emu_task(void *arg) {
       break;
     }
     case KBD_CMD_HELP: help_on = !help_on; xTaskNotifyGive(lcd_h); break;
+    case KBD_CMD_SOUND: apply_sound(!sound_enabled()); printf("sound %s\n", sound_enabled() ? "on" : "off"); break;
     case KBD_CMD_RESET: load_game(cur_game); break;
     default: break;
     }
@@ -595,6 +647,19 @@ static void emu_task(void *arg) {
       }
     }
     offer_frame();
+    { /* the frame's samples (GBRV-005). Sound on and not turbo: this write blocks while the DMA's 47 ms are full, so
+         the audio clock paces the game and the esp_timer pacing below is skipped */
+      uint32_t sn;
+      const uint32_t *sp = gb_apu_take(&G.snd, &sn);
+      if (sound_enabled()) {
+        sound_play(sp, sn, !turbo);
+        if (!turbo) {
+          deadline = (double)esp_timer_get_time();
+          if (t1 - last_report > 10000000) { print_stats("status"); last_report = t1; }
+          continue;
+        }
+      }
+    }
     if (t1 - last_report > 10000000) { print_stats("status"); last_report = t1; }
     /* pace to the Game Boy's 59.73 frames per second */
     deadline += FRAME_US;
@@ -611,6 +676,8 @@ void app_main(void) {
   ESP_LOGI(TAG, "gbrv-p4: %d games, gb_t %u bytes", gbrv_ngames, (unsigned)sizeof(gb_t));
   tb = heap_caps_calloc(3, PPU_W * PPU_H, MALLOC_CAP_SPIRAM);
   assert(tb);
+  if (sound_init() != 0) ESP_LOGW(TAG, "no sound"); /* on by default when it works (GBRV-005) */
+  snd_clear_t = esp_timer_get_time();
   kbd_start();
   xTaskCreatePinnedToCore(lcd_task, "lcd", 4096, NULL, 4, &lcd_h, 0);
   xTaskCreatePinnedToCore(emu_task, "emu", 16384, NULL, 5, NULL, 1);

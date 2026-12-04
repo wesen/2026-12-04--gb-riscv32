@@ -9,4 +9,4 @@ void kbd_hold(void);         /* stop polling between transactions (before a rese
 int kbd_ok(void);            /* 1 once the controller answered */
 
 enum { KBD_CMD_GAME1 = 1, KBD_CMD_GAME2, KBD_CMD_GAME3, KBD_CMD_MODE, KBD_CMD_RESET, KBD_CMD_RENDERER,
-       KBD_CMD_STATUS, KBD_CMD_CLOCK, KBD_CMD_PALETTE, KBD_CMD_HELP };
+       KBD_CMD_STATUS, KBD_CMD_CLOCK, KBD_CMD_PALETTE, KBD_CMD_HELP, KBD_CMD_SOUND };

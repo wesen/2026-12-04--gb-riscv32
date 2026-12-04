@@ -104,6 +104,12 @@ def monitor(seconds):
 
 def reset(seconds=6):
     s = open_port()
+    # Stop the firmware's keyboard polling first, as flash() does: a reset in the middle of an I2C transaction leaves
+    # the PicoCalc's keyboard controller wedged until a power cycle (GBRV-005 diary; GBRV-001's wedge).
+    try:
+        command(s, 'hold', timeout=3, echo=False)
+    except TimeoutError:
+        print('(no #OK hold: resetting anyway)')
     s.rts = True
     time.sleep(0.12)
     s.rts = False

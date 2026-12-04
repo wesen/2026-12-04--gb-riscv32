@@ -25,7 +25,7 @@ case $g in
   *) echo "unknown game $g" >&2; exit 2;;
 esac
 CF="-std=gnu11 -O2 -g -fno-pie -Iruntime"
-RT="runtime/gb_core.c runtime/gb_ppu.c runtime/gb_interp.c runtime/gb_run.c runtime/ppu_span.c runtime/gb_script.c"
+RT="runtime/gb_core.c runtime/gb_ppu.c runtime/gb_interp.c runtime/gb_run.c runtime/ppu_span.c runtime/gb_script.c runtime/gb_apu.c" # gb_apu.c: GBRV-005
 o=build/ours-obj/$g$sfx; mkdir -p "$o" build/host
 profs=(); for f in build/games/$g/prof/*.txt; do profs+=(--profile "$f"); done
 [ $genc = 1 ] && node recomp/gbrv-recomp.js --rom "$R" --name $g --out build/games/$g/gen --region-cap 32 "${profs[@]}" > /dev/null
