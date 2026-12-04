@@ -1,0 +1,323 @@
+{
+ "stats": {
+  "blocks_run": 182311,
+  "block_cycles": 45865032,
+  "interp_insns": 304252,
+  "irqs": 9018,
+  "lookups": 1905,
+  "lookup_misses": 473
+ },
+ "game": "sml",
+ "engine": "gcc",
+ "renderer": "none",
+ "frames": 3000,
+ "keys": "100:start:5",
+ "monkey": "77:500",
+ "elf": "build/cm/elf/v0-cal3.elf",
+ "params": "costmodel/params/p4-v1.json",
+ "l2": 262144,
+ "hashes": {
+  "checked": 3000,
+  "bad": null
+ },
+ "cycles": 219118472.23478281,
+ "instret": 147099402,
+ "us_per_frame": 202.88747429146557,
+ "cpi": 1.489594582000971,
+ "mispredicts": 2635408,
+ "condBranches": 24816256,
+ "stores": 15735560,
+ "mem": {
+  "l1iMiss": 2949256,
+  "l1dMiss": 21371,
+  "l2iHit": 2945140,
+  "l2iMiss": 4116,
+  "l2dHit": 10883,
+  "l2dMiss": 705,
+  "l1iAcc": 16355653,
+  "l1dAcc": 42589014,
+  "wb": 2158
+ },
+ "ev": {
+  "retire": 143744426,
+  "hz.load": 8982039,
+  "hz.mul": 9114,
+  "hz.div": 0,
+  "hz.other": 8319,
+  "br.hit0": 85526,
+  "br.hit1": 1363985,
+  "br.hit2": 5123382,
+  "br.nobtb": 5290572,
+  "br.mis": 2635408,
+  "ret.hit": 1436722,
+  "ret.miss": 345732,
+  "jalr": 640112,
+  "i.l2": 2945140,
+  "i.psram": 4116,
+  "i.flash": 0,
+  "i.sram": 0,
+  "d.l2": 2517,
+  "d.psram": 395,
+  "d.flash": 0,
+  "d.sram": 9085,
+  "s.l2": 0,
+  "s.psram": 0,
+  "s.flash": 0,
+  "s.sram": 698,
+  "wb": 2137,
+  "stub": 24331,
+  "fetch.straddle": 0,
+  "d.xl2": 8366,
+  "d.xpsram": 310
+ },
+ "cyc": {
+  "retire": 143744426,
+  "hz.load": 8982039,
+  "hz.mul": 9114,
+  "hz.div": 0,
+  "hz.other": 16638,
+  "br.hit0": 45499.83199994859,
+  "br.hit1": 1267142.0650046961,
+  "br.hit2": 25616.910000729655,
+  "br.nobtb": 10581144,
+  "br.mis": 9637687.055530572,
+  "ret.hit": 785886.934018149,
+  "ret.miss": 1431330.4799936062,
+  "jalr": 2210306.7359963027,
+  "i.l2": 35971939.962133616,
+  "i.psram": 675727.8359999341,
+  "i.flash": 0,
+  "i.sram": 0,
+  "d.l2": 20677.15500000032,
+  "d.psram": 60988.3949999998,
+  "d.flash": 0,
+  "d.sram": 81674.15000000455,
+  "s.l2": 0,
+  "s.psram": 0,
+  "s.flash": 0,
+  "s.sram": 4188,
+  "wb": 0,
+  "stub": 3446325.8900003787,
+  "fetch.straddle": 0,
+  "d.xl2": 75628.63999999836,
+  "d.xpsram": 47997.60999999966
+ },
+ "groups": {
+  "devices": {
+   "cycles": 66591152.53180392,
+   "instret": 51009261,
+   "stubs": {
+    "gb_service_interrupt": {
+     "calls": 9018,
+     "cycles": 137975.40000001233
+    },
+    "gb_write_slow": {
+     "calls": 2965,
+     "cycles": 2429154.890000135
+    },
+    "map_eram": {
+     "calls": 6174,
+     "cycles": 439606.8000000467
+    }
+   }
+  },
+  "dispatcher": {
+   "cycles": 27062182.88147273,
+   "instret": 19286357
+  },
+  "interpreter": {
+   "cycles": 15510272.001165017,
+   "instret": 8917197,
+   "stubs": {
+    "interp": {
+     "calls": 21,
+     "cycles": 1495.2000000000005
+    }
+   }
+  },
+  "gcc regions": {
+   "cycles": 108823100.63717483,
+   "instret": 63978518,
+   "stubs": {
+    "gbrv_sml_r17": {
+     "calls": 3079,
+     "cycles": 219224.80000001064
+    },
+    "gbrv_sml_r20": {
+     "calls": 3074,
+     "cycles": 218868.80000001058
+    }
+   }
+  },
+  "renderer": {
+   "cycles": 764574.8213166527,
+   "instret": 451154
+  },
+  "driver": {
+   "cycles": 279017.9969427033,
+   "instret": 87109
+  },
+  "other": {
+   "cycles": 52679.12598440796,
+   "instret": 14830
+  }
+ },
+ "top": [
+  {
+   "name": "gb_ppu_catch_up.part.0",
+   "cycles": 29113477.70704525,
+   "instret": 24613672
+  },
+  {
+   "name": "gb_run_frame",
+   "cycles": 27062182.88147273,
+   "instret": 19286357
+  },
+  {
+   "name": "interp",
+   "cycles": 13961688.353306789,
+   "instret": 8127019
+  },
+  {
+   "name": "gb_write_slow",
+   "cycles": 11830113.164566211,
+   "instret": 9928079
+  },
+  {
+   "name": "stat_update",
+   "cycles": 11121775.22840489,
+   "instret": 9149708
+  },
+  {
+   "name": "gbrv_sml_r0",
+   "cycles": 8481945.77120712,
+   "instret": 6150149
+  },
+  {
+   "name": "gbrv_sml_r8",
+   "cycles": 7498750.037623338,
+   "instret": 5106391
+  },
+  {
+   "name": "gbrv_sml_r10",
+   "cycles": 7268664.021794311,
+   "instret": 4339528
+  },
+  {
+   "name": "gbrv_sml_r3",
+   "cycles": 6132728.554045621,
+   "instret": 4575786
+  },
+  {
+   "name": "gbrv_sml_r5",
+   "cycles": 6086259.11154281,
+   "instret": 3790991
+  },
+  {
+   "name": "gbrv_sml_r9",
+   "cycles": 5959450.927498959,
+   "instret": 3026892
+  },
+  {
+   "name": "gbrv_sml_r1",
+   "cycles": 5142544.754109274,
+   "instret": 3378860
+  },
+  {
+   "name": "gbrv_sml_r22",
+   "cycles": 4522359.540619739,
+   "instret": 2160683
+  },
+  {
+   "name": "gbrv_sml_r12",
+   "cycles": 4295624.3246467635,
+   "instret": 2215389
+  },
+  {
+   "name": "gb_read_slow",
+   "cycles": 4208558.929540192,
+   "instret": 3087751
+  },
+  {
+   "name": "gbrv_sml_r16",
+   "cycles": 3665145.5247833338,
+   "instret": 1900886
+  },
+  {
+   "name": "gbrv_sml_r6",
+   "cycles": 3468264.2376301307,
+   "instret": 2106027
+  },
+  {
+   "name": "gbrv_sml_r24",
+   "cycles": 2810053.9995968994,
+   "instret": 1438408
+  },
+  {
+   "name": "gbrv_sml_r2",
+   "cycles": 2694515.789695455,
+   "instret": 1306910
+  },
+  {
+   "name": "memcpy@rom",
+   "cycles": 2430776.7449844256,
+   "instret": 0
+  },
+  {
+   "name": "gbrv_sml_r42",
+   "cycles": 2054353.2948330445,
+   "instret": 997661
+  },
+  {
+   "name": "gb_ppu_read",
+   "cycles": 1975294.4118144172,
+   "instret": 1437756
+  },
+  {
+   "name": "gbrv_sml_r19",
+   "cycles": 1952916.424824601,
+   "instret": 796676
+  },
+  {
+   "name": "gbrv_sml_r31",
+   "cycles": 1925175.4738781247,
+   "instret": 941606
+  },
+  {
+   "name": "gbrv_sml_r4",
+   "cycles": 1841007.6829017857,
+   "instret": 1225906
+  }
+ ],
+ "stubBy": {
+  "gb_service_interrupt": {
+   "calls": 9018,
+   "cycles": 137975.40000001233
+  },
+  "gb_write_slow": {
+   "calls": 2965,
+   "cycles": 2429154.890000135
+  },
+  "map_eram": {
+   "calls": 6174,
+   "cycles": 439606.8000000467
+  },
+  "gbrv_sml_r17": {
+   "calls": 3079,
+   "cycles": 219224.80000001064
+  },
+  "gbrv_sml_r20": {
+   "calls": 3074,
+   "cycles": 218868.80000001058
+  },
+  "interp": {
+   "calls": 21,
+   "cycles": 1495.2000000000005
+  }
+ },
+ "frame_us": {
+  "max": 1218.416519444736,
+  "min": 32.80419166638102
+ },
+ "host_s": 40.727
+}

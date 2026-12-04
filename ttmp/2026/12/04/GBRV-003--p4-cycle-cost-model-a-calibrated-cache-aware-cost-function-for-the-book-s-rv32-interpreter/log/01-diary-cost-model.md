@@ -623,3 +623,120 @@ confirmation on the chip.
 ### Technical details
 - Instruction residual board - model: 230-710 per frame across runs (ISRs on core 1 and offer_frame's notify; the
   LCD task runs on core 0).
+
+## Step 10: Confirmed on the chip — aligning HRAM takes 46.5 µs off bookc (model: 45.8)
+
+The `hram4` build (GB_HRAM_ALIGN=4, nothing else changed) ran on the board with the same script as V0. The model's
+prediction from Step 9 (committed in 25de25a before flashing) holds: the two book engines lose almost exactly what
+the model said, gcc and the interpreter do not move.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** part (7): confirm the most important attribution on the chip.
+**Inferred user intent:** a model-guided change that is real, measured, and the model's error on it known.
+**Commit (code):** with the next step
+
+### What I did
+- `python3 -I tools/gbrv.py flash build/cm/elf/hram4.bin` ("Hash of data verified"), then
+  `05-board-bench.py various/bench-hram4.jsonl hram4 sml:gcc sml:book sml:bookc sml:interp`, then
+  `tools/gbrv.py compare sml 3000 77:500 60`: "sml 77:500: 30 hashes compared, 0 differ".
+
+### What worked
+| SML, µs/frame | V0 board | hram4 board | board change | model change (predicted) |
+|---|---|---|---|---|
+| gcc | 208.1 | 208.2 | +0.1 | +0.2 |
+| book | 416.0 | 371.1 | -44.9 | -42.6 |
+| bookc | 337.6 | 291.1 | -46.5 | -45.8 |
+| interp | 630.8 | 630.8 | 0.0 | 0.0 |
+- Instructions per frame, bookc: 77,715 -> 60,979 on the board (-16,736); model 77,386 -> 60,680 (-16,706).
+- The bookc - gcc gap on the board: 129.5 -> 82.9 µs. 36 % of the gap was the byte-by-byte HRAM copy.
+
+### What didn't work
+- N/A
+
+### What I learned
+- A one-line layout change (an `aligned(4)` on one array) removed 14 % of bookc's frame time; the model found it
+  from an instruction-count mismatch, not from the book's own code.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- GB_HRAM_ALIGN changes gb_t's layout (offsets after hram move by 3); all three games' hashes stayed equal (SML
+  compared; Metroid II and SML2 not compared on hram4).
+
+### What should be done in the future
+- Make the alignment the default (a GBRV-002/004 decision, not this ticket's: it changes gb.h for everyone).
+
+### Code review instructions
+- `various/bench-hram4.jsonl`, `various/model-hram4pred-*.json`.
+
+### Technical details
+- N/A
+
+## Step 11: V2 (L2 128 KB) — right direction, too small; flash-XIP build calibrated
+
+The L2 128 KB build was predicted (commit 4e31733) and then measured. Every run that depends on the L2 got slower on
+the board, as the model said, but by much more than the model said: the model is 8-22 % too fast at 128 KB. The
+interpreter, which fits in the L1, is unchanged on both sides. Then the flash-XIP build (code and rodata in flash):
+the flash cost classes were fitted alone on that build's kernels before its game runs were predicted.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** validation V1/V2 (flash vs PSRAM, L2 128 vs 256) without refitting; misses reported.
+**Inferred user intent:** know where the model can be trusted and where not.
+**Commit (code):** 4e31733 (L2 prediction); flash prediction in the next commit
+
+### What I did
+- `07-fw-variant.sh l2-128 "CONFIG_CACHE_L2_CACHE_128KB=y;CONFIG_CACHE_L2_CACHE_256KB=n" ""` (partition table
+  identical); prediction `GBRUN_OPTS="--off build/cm/off-l2-128.json --l2 131072" 06-model-bench.sh l2-128pred ...`;
+  flash; `cal info` says `"l2_size":131072`; `05-board-bench.py various/bench-l2-128.jsonl l2-128 ...`; the same
+  with `--pre "lcd off"` (`various/bench-l2-128-lcdoff.jsonl`).
+- `scripts/11-l2-policy.sh`: the model with L2 replacement random / plru / fifo (exploration after the miss).
+- `07-fw-variant.sh flashxip "CONFIG_SPIRAM_XIP_FROM_PSRAM=n;CONFIG_SPIRAM_FETCH_INSTRUCTIONS=n;CONFIG_SPIRAM_RODATA=n"`
+  (text at 0x40000020, rodata 0x404b1000); flashed; `02-board-cal.py various/cal-flashxip.jsonl --flash` (cal info
+  per game, code and dstride rodata sweeps, chase psram, pipe); `fit.js --only i.flash,d.flash` ->
+  `costmodel/params/p4-v1-flash.json`.
+
+### What worked
+| L2 128 KB, µs/frame | board | model (predicted) | error | V0 board |
+|---|---|---|---|---|
+| SML gcc | 261.4 | 225.7 | -13.6 % | 208.1 |
+| SML book | 835.8 | 770.0 | -7.9 % | 416.0 |
+| SML bookc | 611.3 | 476.2 | -22.1 % | 337.6 |
+| SML interp | 631.5 | 626.9 | -0.7 % | 630.8 |
+| Metroid II gcc | 406.1 | 321.9 | -20.7 % | 259.8 |
+| SML2 gcc | 467.3 | 389.4 | -16.7 % | 320.6 |
+- Over V0 + hram4 + L2 128 (18 runs, 153 pairs, 6 ties): 144 of 147 pairs in the same order; 44 pairs with a ratio
+  error above 15 %, all involving an L2 128 KB run. V0 + hram4 alone: 63 of 64 in order, none above 15 % (worst 8.5 %).
+- Flash: an L2 miss to flash costs 1,397 cycles (code) / 1,390 (rodata) — DIO at 80 MHz: 64 bytes take 256 flash
+  clocks. Against 164 / 154 for PSRAM.
+
+### What didn't work
+- LCD off on the L2 128 KB build: SML gcc 261.4 -> 243.5, bookc 611.3 -> 592.2, Metroid II 406.1 -> 384.8: core 0's
+  LCD traffic is 18-21 µs of it, not the gap (model with LCD off would be about 223 / 473 / 320).
+- L2 replacement random: SML bookc at 128 KB 413.7 (LRU 476.2, board 611.3), so the policy moves the model away from
+  the board; LRU stays.
+- Flash kernels: `code` at 256 KB board 178,261 cycles per pass, model 129,558 (-27 %); `dstride rodata` 128-256 KB
+  -15..-19 %: at the L2's capacity the board misses more than an LRU cache holding only our lines would, the same
+  signature as the L2 128 KB miss.
+
+### What I learned
+- The model's L2 holds only what core 1 runs. The real L2 also serves core 0 (FreeRTOS, console, keyboard, the LCD
+  task's code and its PSRAM reads); the model overestimates the L2 hit rate when the working set is near the L2 size.
+  At 256 KB the games' working sets fit with room to spare, so V0 is unaffected.
+
+### What was tricky to build
+- Calibrating one class (flash) without disturbing the others: `fit.js --only`.
+
+### What warrants a second pair of eyes
+- Whether the L2's effective capacity for core 1 can be measured directly (a code sweep on the L2 128 KB build).
+
+### What should be done in the future
+- Model core 0's L2 footprint (an occupancy parameter calibrated by a code sweep while the LCD runs).
+
+### Code review instructions
+- `various/bench-l2-128*.jsonl`, `various/model-l2-128pred-*.json`, `scripts/11-l2-policy.sh`.
+
+### Technical details
+- p4-v1 was not changed after these results; `p4-v1-flash.json` adds only the two flash classes.

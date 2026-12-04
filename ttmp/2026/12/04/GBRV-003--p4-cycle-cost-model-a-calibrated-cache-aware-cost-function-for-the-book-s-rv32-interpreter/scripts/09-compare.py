@@ -29,16 +29,24 @@ def main(argv):
     errs = [abs(r['model'] / r['board'] - 1) for r in rows]
     if errs:
         print(f"absolute error: mean {100 * sum(errs) / len(errs):.1f}%, worst {100 * max(errs):.1f}%")
-    bad, worst, nr = [], 0, 0
+    # design doc 7.3: pairs whose board times differ by less than 2 % are ties, not counted for the ranking
+    bad, worst, nr, ties, wpair = [], 0, 0, 0, None
     for a, b in itertools.combinations(rows, 2):
-        if (a['board'] - b['board']) * (a['model'] - b['model']) < 0:
-            bad.append((a['key'], b['key']))
         e = (a['model'] / b['model']) / (a['board'] / b['board']) - 1
-        worst = max(worst, abs(e))
+        if abs(e) > worst:
+            worst, wpair = abs(e), (a['key'], b['key'], e)
         nr += 1
-    print(f"{nr} pairs: {nr - len(bad)} in the same order on both sides; worst ratio error {100 * worst:.1f}%")
-    for a, b in bad:
-        print(f"  order differs: {a} vs {b}")
+        if abs(a['board'] / b['board'] - 1) < 0.02:
+            ties += 1
+            continue
+        if (a['board'] - b['board']) * (a['model'] - b['model']) < 0:
+            bad.append((a['key'], b['key'], a['board'], b['board'], a['model'], b['model']))
+    print(f"{nr} pairs, {ties} ties (< 2 % apart on the board); of the other {nr - ties}, {nr - ties - len(bad)} in the "
+          f"same order on both sides; worst ratio error {100 * worst:.1f}% ({wpair[0]} / {wpair[1]})" if wpair else "no pairs")
+    over = [1 for a, b in itertools.combinations(rows, 2) if abs((a['model'] / b['model']) / (a['board'] / b['board']) - 1) > 0.15]
+    print(f"pairs with ratio error above 15 %: {len(over)} of {nr}")
+    for a, b, ba, bb, ma, mb in bad:
+        print(f"  order differs: {a} vs {b}: board {ba:.1f} / {bb:.1f}, model {ma:.1f} / {mb:.1f}")
 
 
 if __name__ == '__main__':
