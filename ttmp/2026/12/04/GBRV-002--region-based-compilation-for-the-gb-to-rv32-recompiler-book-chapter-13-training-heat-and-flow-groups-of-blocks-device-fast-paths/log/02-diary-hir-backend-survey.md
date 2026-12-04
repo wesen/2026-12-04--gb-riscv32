@@ -516,3 +516,177 @@ integration designs with evidence for how each can be verified (§4), an ordered
 ### Remaining requirements and next action
 Main agent: decide whether to keep the scratch tools (copy them to the ticket's `scripts/`). Phase two starts with
 plan step 1 (fork the selection into our tree with symbolic data addresses).
+
+## Step 9: New assignment, Phase B steps 1-3 (design (ii)), and the design decisions
+
+The main agent handed me Phase B steps 1-3 of my own recommendation. I continue in this diary (log/02). The work:
+fork the instruction selection so data addresses keep their symbols; a production `.S` printer; and the C glue
+that runs the book's `hosted()` regions against our C devices. That glue is checked on x86 against our runtime's
+per-frame hash lists.
+
+Reading our current runtime (HEAD `6dc0f19`) and the book's slice semantics settled the design before any code:
+
+- **Stop semantics match.** The book's `run` steps or runs a block only while T < horizon, and a block only if
+  T + max <= horizon (`engines.js:128-148, 640`). That is our dispatcher's rule (`gb_run.c:85-102`,
+  `gb_interp.c:34`) with horizon in M-cycles, provided the horizon is a multiple of 4 T-cycles.
+- **Writes.** The book ends a block after any store to a sync-class address (`specialize.js:106-112, 127-150`).
+  If the glue sets the image's horizon to 0 whenever our write sets `g->resync`, the slice stops at the same
+  instruction boundary our interpreter does (`gb_interp.c:34`, `recomp/emit.js:85`).
+- **HALT/STOP differ** (ours: no halt bug, `recomp/sm83.js:57,101`). So the image never runs them. Blocks end
+  before HALT/STOP/illegal opcodes, blocks starting at one are dropped, and the image's run loop **returns to C
+  instead of stepping the book's templates**. Every instruction outside a block runs in our interpreter, and the
+  templates, `step1`, OPS/CBS/LEN go away.
+- **Memory.** `host/main.c` keeps `gb_t` function-static (`static gb_t G;` in `main`), so the image cannot name it.
+  The image keeps its own `RAM` global (book layout: WRAM +0x4000, HRAM +0x7F80). The glue repoints our WRAM
+  pages `rmap/wmap[0xc0..0xfd]` into it; only `map_all` and `gb_reset` use `g->wram` directly
+  (`gb_core.c:41-42, 310`), and OAM DMA reads through `rmap` (`gb_core.c:220-226`). HRAM (127 bytes) is copied at
+  slice edges. IE stays in `g->hram[0x7f]`, reached through `dev_rd`/`dev_wr`.
+- **Registers and time.** These are copied per slice (book `st` layout kept), with T rebased to 0 per slice and
+  horizon = ceil((g->horizon - base) / 4). No 68-minute wrap.
+- **x86 check without `-m32`.** `toC()` assumes 32-bit pointers (`c.js:169-175`, tables of `void *` read with
+  `load.32`), and this host has no 32-bit libc headers: `gcc -m32` fails with `fatal error:
+  bits/libc-header-start.h: No such file or directory`. So I fork the C printer as a **flat-memory** backend:
+  every global in one `MEM` array at its layout address, and table words holding function indices dispatched
+  through a pointer table. That is the RV32 image's own address model, and it runs on x86-64.
+
+Code goes in a new top-level `hir/` (JS generator and C glue). Generated output goes in `build/games/<g>/hir/`.
+The host harness is `host/main.c` compiled with `-Dgb_run_frame=gbx_host_run_frame`, so I need no edits to the
+main agent's files.
+
+### Prompt Context
+**User prompt (verbatim):** (from the main agent) "New assignment from the main agent (the user chose \"C regions,
+then direct RV32\"; Phase A and the device fast paths are done: commits cb66424, 5b58576, 7384567). Please
+implement Phase B steps 1-3 of your own recommendation (design (ii): the book's CPU regions via hosted() calling
+OUR C devices): 1. Fork the book's instruction selection (and whatever else is needed) into OUR tree, not into
+imports/ [...] so data addresses keep their symbols (no baked `li` constants for data). 2. Turn your asm-proto
+[...] into a production printer: one GNU-assembler `.S` per game (plus a small header/table), RVC allowed,
+assembled by riscv32-esp-elf-gcc. Generated output goes under build/ [...]. 3. The C glue for design (ii): our
+runtime's devices behind dev_rd/dev_wr [...], the book's state/RAM layout mapped onto gb_t (or a documented
+remap), time rebased per slice [...], and a dispatcher entry so gb_run_frame can run the book's code for a game.
+Verify on x86 through toC(): the same per-frame hash lists as our runtime produces. [...] Rules: AGENTS.md;
+continue your diary [...]; every script into the GBRV-002 ticket's scripts/ with the next free number (21+);
+commit at validated boundaries [...] staging only your files [...]. Do NOT use the board or the serial port [...]
+If something blocks for more than ~30 minutes, report back with the exact failure [...] Final report (<= 350
+words) [...]" (bracketed ellipses elide repeated detail)
+**Assistant interpretation:** Build the generator, the RV32 `.S` path and the glue; prove the glue on x86 against
+the reference hash lists.
+**Inferred user intent:** Get to an on-chip A/B of the book's backend against gcc with a verified-equivalent engine.
+**Commit (code):** pending
+
+### What I did
+Saved the reference lists: `bash scripts/19-hash-lists.sh save build/hir/ref` (8,000 frames x 3 games x
+compiled/interp, 2.7 s); compiled and interp lists are identical for every game. Read `gb.h`, `gb_run.c`,
+`gb_interp.c`, `gb_core.c`, `host/main.c`, and the book's `sem.js`, `specialize.js` (block ends), `engines.js`
+(STEP/probe/runLoop), `c.js`.
+
+### Why
+Each decision above removes a source of divergence before any frame is compared.
+
+### What worked
+N/A yet.
+
+### What didn't work
+`gcc -m32` (exact error above).
+
+### What I learned
+`toC()` was only ever meant for 32-bit clang targets; my survey's "toC compiles for x86" (Step 7) proved
+compilation, not execution.
+
+### What was tricky to build
+N/A yet.
+
+### What warrants a second pair of eyes
+Repointing `rmap/wmap` pages after `gb_init` couples the glue to `map_all`'s current behaviour.
+
+### What should be done in the future
+A small hook in `gb_run.c` for the firmware (step 4) instead of the `-D` rename.
+
+### Code review instructions
+N/A yet.
+
+### Technical details
+Reference: `build/hir/ref/{sml,metroid2,sml2}-{compiled,interp}.txt`, with the binary snapshot
+`build/hir/ref/gbrv-host-sml`.
+
+## Step 10: The book's regions inside our runtime: identical on x86 for all three games
+
+I built the module generator, the flat-memory C printer and the C glue, and checked them against the reference
+lists of Step 9. All three games are identical to our runtime on every one of 8,000 frames (frame, FNV hash,
+cycle count, PC, bank, LCD state), with the standard keys and `--monkey 77:500`. SML matched on the first run;
+Metroid II and SML2 needed no changes either.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 9
+**Assistant interpretation:** Step 3 of the assignment: the glue and its x86 check.
+**Inferred user intent:** An engine whose equivalence with today's runtime is established before the board.
+**Commit (code):** see the next step's header (committed right after this entry)
+
+### What I did
+- `hir/module.js`: our profiles feed the book's discovery (L lines as entries). Blocks are the book's basic blocks,
+  ending before HALT/STOP/illegal opcodes; blocks that hold one are dropped. Groups come from `groupsOf` with our
+  H heat and with our F flow regrouped by source block. The module is `regions()` with the slice loop, whose
+  `step:` block (book's `step1`) is replaced by `jump done`. The far bus and the `dev_rd`/`dev_wr` stand-ins are
+  copied from `hosted.js`. `splitInts`, then pruning of what `run` cannot reach (templates, step1, OPS, CBS, LEN),
+  then O2.
+- `hir/cflat.js`: the module as C over one `MEM` array (layout addresses as in the RV32 image, FTAB indices for
+  function words).
+- `hir/gbx.h`, `hir/gbx.c`: the glue (`gbx_run_frame` = `gb_run_frame` with slices; `gbx_dev_rd/wr` over
+  `gb_read8/gb_write8`; horizon 0 after a resync write; WRAM pages pointed into the image's RAM; HRAM and
+  registers copied at slice edges; T rebased per slice).
+- `hir/host_hook.c` and `hir/build.js --flat`; ticket `scripts/21-hir-host-build.sh GAME` compiles `host/main.c`
+  with `-Dgb_run_frame=gbx_host_run_frame`.
+```
+node hir/build.js --rom "roms/Super Mario Land (World) (Rev 1).gb" --name sml --flat
+bash ttmp/.../scripts/21-hir-host-build.sh sml
+./build/host/gbrv-host-hir-sml "roms/..." --frames 8000 --keys 100:start:5 --monkey 77:500 --hash-every 1 \
+  | grep '^{"frame"' | cmp - build/hir/ref/sml-compiled.txt
+```
+
+### Why
+The C path checks the module and the glue on the host; the RV32 printer only changes how the same module becomes
+machine code.
+
+### What worked
+| Game | blocks / SM83 instrs | groups | Host IR before -> after O2 | O2 | flat C | build (gcc -O1) | 8,000 frames |
+|---|---|---|---|---|---|---|---|
+| SML | 2,178 / 9,385 | 385 | 452,156 -> 204,474 | 16.8 s | 19.7 MB | 20 s | identical |
+| Metroid II | 4,127 / 14,531 | 807 | 637,644 -> 283,882 | 25.8 s | 29.9 MB | 29 s | identical |
+| SML2 | 6,319 / 24,475 | 1,617 | 1,100,881 -> 515,369 | 45.7 s | 47.7 MB | 50 s | identical |
+
+Image use over the 8,000 frames:
+
+| Game | slices | empty | M-cycles |
+|---|---|---|---|
+| SML | 158,771 | 68,008 | 23,676,950 |
+| Metroid II | 137,386 | 39,897 | 32,990,907 |
+| SML2 | 190,517 | 40,198 | 49,598,854 |
+
+"Empty" means a call that ran nothing: no block at PC, or the block did not fit before the horizon.
+
+### What didn't work
+- The first build failed: `hir/gbx.h:26:47: error: expected identifier before ',' token`. The enum constant
+  `GBX_H` collided with the header guard `GBX_H`; the guard is now `GBX_GLUE_H`.
+
+### What I learned
+Our profiles find more code than the book's training run did (SML: 2,178 vs 2,154 blocks), and dropping
+HALT/STOP blocks costs little (1 / 18 / 22 blocks).
+
+### What was tricky to build
+The equivalence argument (gbx.c's header) rather than the code. The two details that matter are a horizon in whole
+M-cycles and horizon 0 after a resync write.
+
+### What warrants a second pair of eyes
+- 26-43 % of slices are empty. Each is a wasted call into the image, which matters on the P4; a C-side table of
+  PCs without a region would avoid them.
+- `gbx_run_frame` is a copy of `gb_run_frame`'s loop and must be kept in step with `gb_run.c`.
+
+### What should be done in the future
+A hook in `gb_run.c` (`g->engine`) instead of the copy, for the firmware.
+
+### Code review instructions
+Start at `hir/gbx.c` (the argument), then `hir/module.js` (`buildModule`), then `hir/cflat.js`. Reproduce with the
+commands above and ticket `scripts/19-hash-lists.sh save build/hir/ref`.
+
+### Technical details
+Generated: `build/games/<g>/hir/{<g>.flat.c,<g>.data.bin,<g>.data.S,<g>.prog.c,stats.json}`;
+binaries `build/host/gbrv-host-hir-<g>`; lists `build/hir/<g>-hir.txt`.
