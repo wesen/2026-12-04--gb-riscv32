@@ -14,6 +14,13 @@
  *     --misses FILE         write the (bank, pc) places where the dispatcher found no compiled block
  *     --monkey SEED:START   seeded random key segments from frame START on (for profiling runs)
  *     --sav FILE            load cartridge RAM from FILE if it exists, write it back at exit
+ *   sound (GBRV-005; the unit runs in every mode, these choose what is done with its samples):
+ *     --sound on|off        off: the unit keeps its state but makes no samples (default on)
+ *     --wav FILE            write every sample to FILE (16-bit stereo, 32,768 Hz), times --wav-gain (default 32)
+ *     --sound-hash          print {"sframe":F,"shash":H,"scum":C,"n":N}: FNV-1a of frame F's N samples, and of all
+ *                           samples so far (gb_apu_hash chained; the firmware's "#SND F H C N" lines)
+ *     --sound-trace PREFIX  write PREFIX.trace (every access the unit sees) and PREFIX.s16 (the samples), the
+ *                           format of GBRV-005 scripts/01-fullmachine-trace.js, for scripts/04-apu-replay.js
  * Output: JSON lines on stdout ({"frame":..,"hash":..} and a final {"stats":..}).
  */
 #include <stdio.h>
@@ -92,6 +99,63 @@ static int write_png(const char *path, const uint8_t *shades, int w, int h) {
 static gb_script script;
 static const char *keys_arg = "";
 static uint32_t monkey_seed, monkey_start;
+
+/* ------------------------------------------------------------------ sound (GBRV-005) */
+static FILE *wav_f, *trace_f, *s16_f;
+static int wav_gain = 32;
+static uint32_t wav_bytes;
+static uint64_t trace_t; /* the runtime's time, unwrapped */
+static uint32_t snd_cum = GB_APU_HASH0; /* the hash of every sample so far */
+static uint32_t trace_last;
+
+static uint64_t unwrap(uint32_t cyc) {
+  trace_t += (uint32_t)(cyc - trace_last);
+  trace_last = cyc;
+  return trace_t;
+}
+static void on_sound(gb_t *g, char kind, uint32_t cyc, uint16_t addr, uint8_t v) {
+  unsigned long long t = (unsigned long long)unwrap(cyc);
+  if (kind == 'D') fprintf(trace_f, "D %llu\n", t);
+  else fprintf(trace_f, "%c %llu %u %u\n", kind, t, (unsigned)addr, (unsigned)v);
+}
+static void put32le(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+static void wav_header(FILE *f, uint32_t data_bytes) {
+  uint8_t h[44] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 2, 0,
+                   0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 16, 0, 'd', 'a', 't', 'a', 0, 0, 0, 0};
+  put32le(h + 4, 36 + data_bytes);
+  put32le(h + 24, 32768);    /* samples a second */
+  put32le(h + 28, 32768 * 4); /* bytes a second */
+  put32le(h + 40, data_bytes);
+  fseek(f, 0, SEEK_SET);
+  fwrite(h, 1, sizeof h, f);
+  fseek(f, 0, SEEK_END);
+}
+/* the samples since the last take: to the WAV, the trace, the hash line */
+static void sound_frame(gb_t *g, uint32_t f, int hash) {
+  uint32_t n;
+  const uint32_t *s = gb_apu_take(&g->snd, &n);
+  /* the WAV only: a one-pole DC blocker (~10 Hz), as the DMG's output capacitor and the P4's PDM high-pass do; the
+   * unit's silent DACs sit at -15 each, a large negative level that would otherwise click at start and stop */
+  static double xl, xr, yl, yr;
+  if (wav_f)
+    for (uint32_t i = 0; i < n; i++) {
+      double xa = (int16_t)(s[i] & 0xffff), xb = (int16_t)(s[i] >> 16);
+      yl = xa - xl + 0.998 * yl, xl = xa;
+      yr = xb - xr + 0.998 * yr, xr = xb;
+      int32_t l = (int32_t)(yl * wav_gain), r = (int32_t)(yr * wav_gain);
+      l = l > 32767 ? 32767 : l < -32768 ? -32768 : l;
+      r = r > 32767 ? 32767 : r < -32768 ? -32768 : r;
+      uint8_t b[4] = {(uint8_t)l, (uint8_t)(l >> 8), (uint8_t)r, (uint8_t)(r >> 8)};
+      fwrite(b, 1, 4, wav_f);
+      wav_bytes += 4;
+    }
+  if (trace_f) {
+    fprintf(trace_f, "F %llu %u\n", (unsigned long long)unwrap(g->cyc), n);
+    fwrite(s, 4, n, s16_f); /* little-endian hosts: int16 left, right */
+  }
+  if (hash) snd_cum = gb_apu_hash(snd_cum, s, n); /* only when asked: it costs as much as making the samples */
+  if (hash) printf("{\"sframe\":%u,\"shash\":\"%08x\",\"scum\":\"%08x\",\"n\":%u}\n", f, gb_apu_hash(GB_APU_HASH0, s, n), snd_cum, n);
+}
 
 /* ------------------------------------------------------------------ profile: what the interpreter executed */
 static uint8_t *exec_bits, *lead_bits; /* one bit per (bank, offset) of the ROM; leaders: reached by a transfer */
@@ -272,9 +336,9 @@ static uint8_t *read_file(const char *path, uint32_t *n) {
 int main(int argc, char **argv) {
   if (argc < 2) { fprintf(stderr, "usage: gbrv-host ROM [options] (see host/main.c)\n"); return 2; }
   const char *rom_path = argv[1], *png_list = NULL, *png_dir = ".", *renderer = "words", *profile = NULL,
-             *misses = NULL, *sav = NULL, *block_stats = NULL;
+             *misses = NULL, *sav = NULL, *block_stats = NULL, *wav = NULL, *sound_trace = NULL;
   uint32_t frames = 600, hash_every = 60;
-  int no_blocks = 0, step = 0, lockstep = 0;
+  int no_blocks = 0, step = 0, lockstep = 0, sound_off = 0, sound_hash = 0;
   for (int i = 2; i < argc; i++) {
     const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
     if (!strcmp(a, "--frames") && v) { frames = (uint32_t)atoi(v); i++; }
@@ -291,6 +355,11 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--no-blocks")) no_blocks = 1;
     else if (!strcmp(a, "--step")) step = 1;
     else if (!strcmp(a, "--lockstep")) lockstep = 1;
+    else if (!strcmp(a, "--sound") && v) { sound_off = !strcmp(v, "off"); i++; }
+    else if (!strcmp(a, "--wav") && v) { wav = v; i++; }
+    else if (!strcmp(a, "--wav-gain") && v) { wav_gain = atoi(v); i++; }
+    else if (!strcmp(a, "--sound-hash")) sound_hash = 1;
+    else if (!strcmp(a, "--sound-trace") && v) { sound_trace = v; i++; }
     else { fprintf(stderr, "unknown option %s\n", a); return 2; }
   }
   uint32_t rom_n = 0;
@@ -333,6 +402,19 @@ int main(int argc, char **argv) {
     /* interrupt vectors and the entry are leaders */
   }
   if (misses) { miss_bits = calloc(rom_n / 8 + 1, 1); g->on_miss = on_miss; }
+  g->snd.mute = (uint8_t)sound_off;
+  if (wav && !(wav_f = fopen(wav, "wb"))) { fprintf(stderr, "cannot write %s\n", wav); return 1; }
+  if (wav_f) wav_header(wav_f, 0);
+  if (sound_trace) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s.trace", sound_trace);
+    trace_f = fopen(path, "w");
+    snprintf(path, sizeof path, "%s.s16", sound_trace);
+    s16_f = fopen(path, "wb");
+    if (!trace_f || !s16_f) { fprintf(stderr, "cannot write %s.trace/.s16\n", sound_trace); return 1; }
+    fprintf(trace_f, "P %u\n", g->snd.seq_at + g->snd.base); /* the first frame-sequencer step; time starts at 0 */
+    g->on_sound = on_sound;
+  }
   if (lockstep) { shadow = malloc(sizeof *shadow); g->on_block = on_block; }
   if (block_stats && !lockstep) { bs_tab = calloc(BS_N, sizeof *bs_tab); g->on_block = on_block_stats; }
 
@@ -352,9 +434,11 @@ int main(int argc, char **argv) {
     if (step) {
       uint32_t start = g->frames, limit = g->cyc + GB_CYCLES_PER_FRAME;
       while (g->frames == start && BEFORE(g->cyc, limit)) gb_interp_step(g);
+      gb_apu_run(&g->snd, g->cyc); /* as gb_run_frame does at its end */
     } else {
       gb_run_frame(g);
     }
+    sound_frame(g, f, sound_hash);
     done = f;
     if (hash_every && f % hash_every == 0)
       printf("{\"frame\":%u,\"hash\":\"%08x\",\"cyc\":%u,\"pc\":\"%04x\",\"bank\":%u,\"lcd\":%u}\n", f, gb_frame_hash(g),
@@ -397,6 +481,8 @@ int main(int argc, char **argv) {
       fclose(f);
     }
   }
+  if (wav_f) { wav_header(wav_f, wav_bytes); fclose(wav_f); }
+  if (trace_f) { fclose(trace_f); fclose(s16_f); }
   if (sav && g->eram_size && g->eram_dirty) {
     FILE *f = fopen(sav, "wb");
     if (f) { fwrite(g->eram, 1, g->eram_size, f); fclose(f); }

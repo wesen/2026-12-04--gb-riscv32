@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "gb_apu.h"
 #include "ppu_span.h"
 
 #ifdef __cplusplus
@@ -142,9 +143,6 @@ struct gb {
   uint8_t frame_done;
   void (*span)(struct ppu *p, int y, int p0, int p1); /* the renderer */
 
-  /* ---- sound registers (no sound is produced) */
-  uint8_t apu[0x30]; /* 0xFF10-0xFF3F */
-
   /* ---- compiled code */
   const gb_program *prog;
   struct { uint32_t key; const gb_block_ent *e; } lcache[GB_LOOKUP_CACHE];
@@ -162,6 +160,13 @@ struct gb {
   /* host test hook: called around each compiled block (lockstep checking) */
   void (*on_block)(gb_t *g, const gb_block_ent *b, int after);
   void *user;
+  /* host test hook (GBRV-005): every access the sound unit sees, before it sees it: kind 'W' a write to 0xFF10-0xFF3F,
+   * 'D' a write to DIV, 'R' a read of 0xFF10-0xFF3F (for 'R', v is the value read, and the hook runs after it) */
+  void (*on_sound)(gb_t *g, char kind, uint32_t cyc, uint16_t addr, uint8_t v);
+
+  /* ---- the sound unit (GBRV-005, gb_apu.c). Last, so that every field above keeps its offset except those that
+   * followed the old 0x30-byte register copy (hir/ours/gbt.js asserts the offsets its modules were made for). */
+  gb_apu snd;
 };
 
 /* ---- lifecycle */
@@ -170,7 +175,8 @@ void gb_reset(gb_t *g);
 
 /* ---- running */
 /* Runs until the next frame completes (VBlank begins) or one frame's worth of time passes with the LCD off.
- * Returns 1 if a new frame is in g->ppu.fb. */
+ * Returns 1 if a new frame is in g->ppu.fb. At its end the sound unit is brought up to g->cyc: the samples made since
+ * the last gb_apu_take(&g->snd, ...) are in g->snd. */
 int gb_run_frame(gb_t *g);
 void gb_set_keys(gb_t *g, uint8_t keys);
 /* Executes one instruction (or one HALT wait / interrupt dispatch) in the interpreter: the reference step. */
