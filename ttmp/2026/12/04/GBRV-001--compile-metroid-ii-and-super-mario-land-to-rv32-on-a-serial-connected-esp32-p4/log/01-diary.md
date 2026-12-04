@@ -574,7 +574,7 @@ the board (CPU only).
 too , btw"; "also is the renderer PIE optimized?"
 **Assistant interpretation:** Explain and fix compiled code being slower; show the renderer; say whether PIE is used.
 **Inferred user intent:** Compiled code should be the faster engine; the screen should show the configuration.
-**Commit (code):** see the commit after this entry — "Profiler: interrupt returns are not block leaders (SML's loops
+**Commit (code):** 269b431 — "Profiler: interrupt returns are not block leaders (SML's loops
 were one-instruction blocks); renderer in the status bar"
 
 ### What I did
@@ -634,3 +634,22 @@ were one-instruction blocks); renderer in the status bar"
 
 ### Technical details
 - Leaders per profile (seed 1, SML): old profiler 1,223 (half-speed frames) / 1,488 (full speed), fixed 698.
+
+## Step 10: Guide corrected and uploaded; vault report corrected
+
+The intern guide carried the half-speed numbers and the old block statistics; I corrected §1, §7.2-7.3, §8, §9, §10,
+§12, §14 and §15 with the measurements of Steps 7 and 9, uploaded it to reMarkable, and appended a dated correction to
+the vault report (append-only vault: the original sections stay).
+
+### Evidence and commits
+- `remarquee upload bundle ... --remote-dir /ai/2026/12/04/GBRV-001` → "OK: uploaded GBRV-001 Intern Guide - Game Boy
+  games recompiled to RV32 on the PicoCalc ESP32-P4.pdf -> /ai/2026/12/04/GBRV-001".
+- go-go-parc: "GBRV report: dated correction (half-speed frame loop, profiler leaders) and corrected measurements",
+  pushed `dc506f8..e279035  main -> main`.
+- Current code sizes: SML 392 KB, Metroid II 580 KB, SML2 931 KB of RV32 text; 35k / 63k / 85k lines of generated C.
+
+### Noteworthy decisions or failures
+- The vault note is corrected by an appended, dated section rather than by editing its sections.
+
+### Remaining requirements and next action
+- The user's next request: a new ticket for the updated book workspace's region/block optimisations (GBRV-002).

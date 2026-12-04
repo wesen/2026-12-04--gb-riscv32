@@ -28,7 +28,7 @@ RelatedFiles:
       Note: Host tool for the board (flash, shot, compare, bench)
 ExternalSources: []
 Summary: "How Metroid II, Super Mario Land and Super Mario Land 2 are compiled from their ROMs to RV32 machine code and run on the PicoCalc's ESP32-P4: the machine, the runtime, the recompiler, verification, the firmware and the tools, for a new intern."
-LastUpdated: 2026-12-04T02:00:00-05:00
+LastUpdated: 2026-12-04T09:00:00-05:00
 WhatFor: "Learning the whole GB -> RV32 -> ESP32-P4 system well enough to change any part of it."
 WhenToUse: "Read first when joining GBRV work; keep open as the API and file reference."
 ---
@@ -54,11 +54,14 @@ find ahead of time.
 
 The result today, measured on the board:
 
-| Game | ROM | Recompiled RV32 code | Real-time speed | Share of executed cycles in compiled code |
+| Game | ROM | Recompiled RV32 code | Board time per Game Boy frame (CPU + drawing) | Share of executed cycles in compiled code |
 |---|---|---|---|---|
-| Super Mario Land | 64 KB, MBC1 | 436 KB | 59.7 frames/s | ~95% |
-| Metroid II | 256 KB, MBC1 + 8 KB RAM | 583 KB | 59.7 frames/s, ~4% of one core | ~95% |
-| Super Mario Land 2 | 512 KB, MBC1 + 8 KB RAM | 907 KB | 59.7 frames/s | ~95% |
+| Super Mario Land | 64 KB, MBC1 | 392 KB | 1.41 ms of 16.74 ms (8%) | ~94% |
+| Metroid II | 256 KB, MBC1 + 8 KB RAM | 580 KB | 1.80 ms (11%) | ~95% |
+| Super Mario Land 2 | 512 KB, MBC1 + 8 KB RAM | 931 KB | 2.30 ms (14%) | ~94% |
+
+All three run at the Game Boy's own speed: measured against the development machine's clock, the board executes
+4.1935 million Game Boy cycles per second (the hardware's rate is 4,194,304).
 
 Every frame the board produced in a 6,000-frame scripted run has the same hash as the frame the x86 development
 machine produced from the same ROM and the same input, in both compiled and interpreted mode (§9.4). That equality is
@@ -454,6 +457,14 @@ L 3 4a3c     control arrived here by a transfer (a jump, call, return or interru
 Input comes from `--keys` (a script, `"300:start:5,400:start:5"`) and `--monkey SEED:START` (seeded random key segments,
 `runtime/gb_script.c`). `tools/recompile-game.sh` runs six seeds of 20,000 frames each.
 
+One kind of transfer is deliberately *not* recorded as a leader: the return from an interrupt handler. An interrupt
+can arrive before any instruction, so its `RETI` can land anywhere. The first profiler recorded those landing points,
+and in Super Mario Land's wait loops every single instruction became a block start: three one-instruction blocks were
+called about 443,000 times each per 20,000 frames, and compiled SML ran slower than the interpreter. Now the runtime
+reports each interrupt dispatch through the hook `on_irq(g, ret_pc)`, and the profiler skips the leader when a
+`RET`/`RETI` lands on a recorded `ret_pc`. When such a return lands in the middle of a block, the dispatcher finds no
+block there and interprets the few instructions up to the next transfer (diary Step 9).
+
 ### 7.3 Discovery and blocks (`recomp/discover.js`)
 
 ```
@@ -474,12 +485,12 @@ The numbers for the three games (one profile set of 6 x 20,000 frames):
 
 | | SML | Metroid II | SML2 |
 |---|---|---|---|
-| instructions the profile executed | 4,718 | 8,740 | 9,049 |
-| instructions discovery found | 6,690 | 12,505 | 16,259 |
-| blocks | 2,604 | 2,921 | 3,786 |
-| mean block length (instructions) | 2.57 | 4.28 | 4.29 |
-| generated C | 48k lines | 64k lines | 83k lines |
-| RV32 code on the P4 | 436 KB | 583 KB | 907 KB |
+| instructions the profile executed | 5,223 | 8,947 | 9,159 |
+| instructions discovery found | 6,833 | 12,437 | 16,636 |
+| blocks | 1,599 | 2,896 | 3,878 |
+| mean block length (instructions) | 4.27 | 4.29 | 4.29 |
+| generated C | 35k lines | 63k lines | 85k lines |
+| RV32 code on the P4 | 392 KB | 580 KB | 931 KB |
 
 ### 7.4 Emission (`recomp/emit.js`)
 
@@ -557,8 +568,9 @@ node recomp/gbrv-recomp.js --rom ROM --name sml --out build/games/sml/gen --prof
 
 ```
 limit = cyc + 70224
-while frame not done and cyc < limit:
-    if cyc >= next_event:  catch every device up to cyc; recompute next_event
+loop:
+    if cyc >= next_event:  catch every device up to cyc; recompute next_event; stop if VBlank began
+    if cyc >= limit:       stop                      (only after the events due now were serviced)
     if stopped:            skip time (STOP waits for a key; an illegal opcode locks up)
     if halted:             wake if IE & IF, else skip to min(next_event, limit)
     if ei_pending:         interpret one instruction, then IME = 1
@@ -568,6 +580,13 @@ while frame not done and cyc < limit:
     if block and cyc + block.maxcyc <= horizon:  PC = block.fn(g)
     else:                                         gb_interp_run(g, horizon)
 ```
+
+The order of the first two tests matters. The games halt until VBlank, so a frame ends exactly at VBlank time `V`,
+and the next frame's limit `V + 70224` is exactly the next VBlank. An earlier version tested the limit first: it
+stopped at the limit with VBlank not yet serviced, and the next call serviced VBlank and returned at once. Every Game
+Boy frame took two calls, and the board, paced at one call per 16.74 ms, ran the games at half speed until a
+measurement against the host's clock exposed it (diary Step 7). None of the verification layers of §9 could catch it,
+because each compares two runs of the same loop.
 
 `lookup` checks a 4096-entry direct-mapped cache keyed by `(bank, pc)`. On a cache miss it binary-searches the bank's
 sorted table, and a miss there is recorded through the `on_miss` hook. PCs at `0x8000` and above are always
@@ -583,7 +602,7 @@ Four checks, each catching a different class of mistake:
 | Check | Command | What it proves | Result |
 |---|---|---|---|
 | CPU oracle | `make cpu-test` | each instruction equals the book's specification, including access timing | 1,462,272 vectors, 0 mismatches |
-| Lockstep | `gbrv-host-GAME ROM --lockstep` | each compiled block leaves the machine exactly as the interpreter does | 0 mismatches in 0.45-1.8 M blocks per game |
+| Lockstep | `gbrv-host-GAME ROM --lockstep` | each compiled block leaves the machine exactly as the interpreter does | 0 mismatches in 1.0-3.6 M blocks per game |
 | Equivalence | `tools/recompile-game.sh GAME` | the whole run (dispatcher, interrupts, frame boundaries) is identical compiled and interpreted | every frame hash and cycle count equal over 8,000 frames |
 | Cross-machine | `tools/gbrv.py compare GAME 6000 compiled` | the P4 build equals the x86 build | 60 of 60 hashes equal per run, all games, both modes |
 
@@ -627,24 +646,33 @@ has to yield. Running every command on the `emu` task means nothing else ever to
 
 ### 10.2 The frame hand-off and the LCD
 
-After each frame `emu` calls `offer_frame()`. If the LCD task is idle, it copies the 23,040 shades into `disp_fb` and
-notifies the task; otherwise the frame is skipped on screen (never in the emulation). `lcd_draw_gb` maps shades
+After each frame `emu` calls `offer_frame()`, which hands the frame over through a triple buffer: `emu` copies the
+23,040 shades into its own buffer and swaps it with the middle buffer under a spinlock; the LCD task, when it is ready
+for a new picture, swaps the middle buffer with the one it draws from. The LCD therefore always draws the newest
+finished frame, neither task waits for the other, and frames are skipped on screen only, never in the emulation. `lcd_draw_gb` maps shades
 through a four-colour palette (default DMG green) into RGB565 big-endian, two panel pixels per Game Boy pixel and every
 line twice. It fills two 32 KB DMA-capable bounce buffers in internal RAM alternately while the other is on the wire,
 and sends only the Game Boy lines that changed since the last picture. ESP-IDF would copy a PSRAM buffer into a fresh
 internal one for every transaction, which is why the bounce buffers exist (`reference/01` §1.5).
 
-At 40 MHz a full 2x picture (184,320 bytes) takes 37.3 ms, so a fully changing screen refreshes at about 20 Hz while
-the game runs at 59.73. `lcd mhz 80` raises the clock at run time (80 MHz is the SPI peripheral's ceiling; a full
-picture then takes 18.9 ms). Whether the panel stays clean at 80 MHz must be checked by eye; ds-js-os saw ghosting
-once. §12 has the measurements.
+The SPI clock starts at 60 MHz, where a full 2x picture (184,320 bytes) takes 25.1 ms, so a fully changing screen is
+redrawn about 40 times per second while the game runs at 59.73; F7 or `lcd mhz 80` raises it to the SPI peripheral's
+ceiling (18.9 ms per picture, 53 pictures/s). 80 MHz once showed ghosting on this board and the cause was never found
+(`reference/03`), so it is not the default. §12 has the measurements.
+
+The strips above and below the picture (rows 0-15 and 304-319) hold two status bars drawn with a 5x7 font
+(`font5x7.h`, `lcd_text_colors`): the game, the mode (COMPILED in green, INTERP in orange) and the renderer at the top;
+`CPU n%` (emulation time per frame as a share of core 1), Game Boy frames per second and LCD pictures per second at
+the bottom. A bar is redrawn only when its text changes.
 
 ### 10.3 The keyboard
 
 Every register read is: write the register number, wait 2 ms, read (`kbd.c`, `read_reg`). Each 20 ms poll reads the
 status register `0x04` (FIFO count in bits 0-4), then that many FIFO entries from `0x09` (state 1 down, 3 up; key code).
-Mapping: arrows → D-pad, X/K/L → A, Z/J → B, Enter → START, Space/Backspace → SELECT, F1-F3 choose a game, F5 switches
-compiled/interpreted, F6 cycles the renderer, Esc resets.
+Mapping: arrows → D-pad, X/K/L → A, Z/J → B, Enter → START, Space/Backspace → SELECT. Function keys: F1-F3 choose a
+game, F4 shows or hides the status bars, F5 switches compiled/interpreted, F6 cycles the renderer, F7 cycles the SPI
+clock (40/60/80 MHz), F8 switches the palette, F9 shows a help page with every key and the current status (and pauses
+the game), Esc resets the game.
 
 Hazard: a P4 reset in the middle of an I2C transaction can leave the controller not acknowledging until the PicoCalc
 is power-cycled. The firmware's `hold` command stops polling between transactions; `tools/gbrv.py flash` sends it
@@ -665,6 +693,7 @@ One command per line; every reply ends with `#OK <command>`. Machine-readable li
 | `shot` | `#SHOT 160 144 2bpp frame=.. hash=..`, base64 lines of 5,760 bytes (2 bits per pixel), `#END crc32` |
 | `run FRAMES [KEYS\|-] [SEED:START] [EVERY]` | resets the game, runs unpaced, `#HASH` every EVERY frames, then `#GBRV {"ev":"run",...,"us_per_frame":..}` |
 | `renderer none\|ref\|span\|packed\|words`, `palette green\|gray`, `lcd on\|off`, `lcd mhz N`, `turbo on\|off` | |
+| `lcd full on\|off` (redraw every line, to measure), `lcd sync latest\|skip` (frame hand-off), `status on\|off` | |
 | `misses [clear]` | `M bank pc` lines: where the dispatcher found no block |
 | `hold`, `reboot` | |
 
@@ -731,48 +760,51 @@ python3 -I tools/gbrv.py bench metroid2,sml,sml2 3000 words,none
 
 ## 12. Measurements
 
-All numbers from the commits named in the diary.
+All numbers are from the commits named in the diary (Steps 6, 7 and 9); a real-time Game Boy frame is 16,742 µs.
 
-**Host (x86, gcc -O2).** Interpreter alone: 35,000-60,000 frames/s (the games halt most of each frame). Lockstep runs
-at 400-1,500 frames/s.
+**Host (x86, gcc -O2), 20,000 frames with scripted input, best of three.** Compiled / interpreted: Super Mario Land
+0.479 s / 0.498 s, Metroid II 0.571 s / 0.718 s, Super Mario Land 2 0.578 s / 0.720 s; that is 35,000 frames per second
+and more, because the games halt for most of each frame.
 
-**Board, real time.** Metroid II paced at 59.73 frames/s: 0.64-0.69 ms of emulation per 16.74 ms frame (3.8-4.1% of
-core 1); LCD 19.9 frames/s at 40 MHz.
+**Board, real time.** Measured against the host's clock: 4.1935 M Game Boy cycles per second (hardware: 4.1943 M).
 
-**Board, unpaced runs: CPU versus drawing.** `tools/gbrv.py bench` runs 3,000 frames of scripted input per row.
-The renderer `none` draws nothing, so its column is the cost of the CPU, the devices and the dispatcher alone;
-`words` is the default renderer and `ref` the book's pixel-at-a-time reference. Microseconds per frame (a real-time
-frame is 16,742 µs):
+**Board, unpaced runs: CPU versus drawing.** `tools/gbrv.py bench` runs 3,000 frames of scripted input per row. The
+renderer `none` draws nothing, so its column is the cost of the CPU, the devices and the dispatcher alone; `words` is
+the default renderer. Microseconds per Game Boy frame:
 
-| Game | words: compiled / interp | none (CPU only): compiled / interp | ref: compiled / interp |
-|---|---|---|---|
-| Metroid II | 910.7 / 990.2 | 305.2 / 457.5 | 2,333.6 / 2,433.6 |
-| Super Mario Land | 947.8 / 803.1 | 414.6 / 323.9 | 2,233.6 / 2,104.2 |
-| Super Mario Land 2 | 1,172.8 / 1,138.6 | 585.6 / 645.2 | 2,494.2 / 2,491.6 |
+| Game | none (CPU only): compiled / interp | words: compiled / interp |
+|---|---|---|
+| Metroid II | 588.1 / 945.2 (−38%) | 1,795.1 / 1,996.7 |
+| Super Mario Land | 419.6 / 698.0 (−40%) | 1,409.4 / 1,650.4 |
+| Super Mario Land 2 | 1,183.2 / 1,333.3 (−11%) | 2,298.0 / 2,288.0 |
 
-Three conclusions follow from the table:
+What the table says:
 
-- **Drawing is the largest single cost.** The `words` renderer adds about 500-600 µs per frame, as much as the whole
-  CPU emulation or more. A faster renderer (PIE, §14) helps every game.
-- **Compiled code beats the interpreter on CPU time for Metroid II (-33%) and SML2 (-9%), not for SML (+28%).** SML
-  has the shortest blocks (2.57 instructions on average), which points at the per-block dispatch cost (§14).
-- **Everything is far inside real time.** Even the slowest row uses 15% of one core.
+- **Compiled code is faster than the interpreter for every game**, by 11-40% of CPU time. SML2 gains least; its
+  frames spend more time in code the profile did not reach and in cartridge-RAM accesses (its stack is in cartridge
+  RAM, which takes the slow path on every push).
+- **Drawing costs about 1.0-1.2 ms per frame**, more than the whole CPU emulation of SML or Metroid II. The
+  renderers are the book's scalar C; a PIE renderer (§14) would help every game.
+- **Everything is far inside real time**: the slowest row uses 14% of one core.
 
 **The panel.** With `lcd full on` every line of every picture is sent; the table gives the time to send one 2x picture
-(320x288 pixels, 184,320 bytes):
+(320x288 pixels, 184,320 bytes) and, with the newest-frame hand-off, the pictures per second for a fully changing
+screen:
 
-| SPI clock (actual) | time per picture | wire time alone | LCD pictures/s |
+| SPI clock (actual) | time per picture | wire time alone | pictures/s |
 |---|---|---|---|
-| 40 MHz | 37.3 ms | 36.9 ms | 19.8 |
-| 48 MHz | 31.2 ms | 30.7 ms | 29.8 |
-| 60 MHz | 25.1 ms | 24.6 ms | 29.9 |
-| 80 MHz | 18.9 ms | 18.4 ms | 29.8 |
+| 40 MHz | 37.3 ms | 36.9 ms | 26.9 |
+| 48 MHz | 31.2 ms | 30.7 ms | — |
+| 60 MHz (default) | 25.1 ms | 24.6 ms | 39.7 |
+| 80 MHz | 18.9 ms | 18.4 ms | 52.9 |
 
-The software adds only about 0.5 ms per picture; the clock is the limit. Above 40 MHz the rate stops at about 30
-because a picture that takes longer than one frame (16.7 ms) makes the LCD task miss every other frame it is offered.
-In normal play the firmware sends only changed lines, so a static screen costs nothing and a scrolling one costs up to
-a full picture. The SPI clock comes from a 480 MHz PLL through an integer divider, so 80, 60, 48 and 40 MHz are the
-reachable steps; 80 MHz is the ceiling of the SPI peripheral.
+The software adds only about 0.5 ms per picture; the clock is the limit. In normal play only changed lines are sent,
+so a static screen costs nothing. The SPI clock comes from a 480 MHz PLL through an integer divider, so 80, 60, 48 and
+40 MHz are the reachable steps.
+
+**Two bugs found by measuring.** Both were invisible to the equivalence checks, because both engines and both
+machines shared them: the frame loop that ran the games at half speed (§8), found by timing the board against the
+host's clock, and the profiler that made one-instruction blocks (§7.2), found by counting calls per block.
 
 ## 13. Relation to the book "One Machine, Many Targets"
 
@@ -798,13 +830,12 @@ while this project measures microseconds on the chip.
 
 Ranked by value:
 
-1. **Make compiled code faster on the board than the interpreter, for every game.** Suspects:
-   - recompiled code (0.4-0.9 MB) runs from flash through the cache, while the 37 KB interpreter stays hot; try
-     `CONFIG_SPIRAM_XIP_FROM_PSRAM` (copy the image to PSRAM at boot);
-   - short blocks (mean 2.6-4.3 instructions) pay the dispatcher on every block. Chain blocks with statically known
-     successors (the book's goto linkage) and build superblocks across conditional branches;
-   - every block reloads and stores registers.
-   Use `tools/gbrv.py bench` with `renderer none` to separate CPU time from drawing.
+1. **Make compiled code faster still.** It now beats the interpreter for every game (§12), but blocks are short
+   (mean 4.3 instructions) and each pays the dispatcher and a register load/store. Chain blocks with statically known
+   successors and compile whole regions (loops, multi-block functions) as one function; the updated book workspace
+   describes region- and block-based optimisations, studied in ticket GBRV-002. Also try
+   `CONFIG_SPIRAM_XIP_FROM_PSRAM`: recompiled code (0.4-0.9 MB) runs from flash through the cache. Use
+   `tools/gbrv.py bench` with `renderer none` to measure CPU time alone.
 2. **A faster panel.** `lcd mhz 80` checked by eye, dirty-line updates (done), and the prior measurements collected
    in the LCD survey reference.
 3. **PIE renderer.** Port `ppu_span_vec`'s eleven model operations to real PIE instructions (`esp.vld.l.64.ip`,
@@ -833,7 +864,7 @@ Ranked by value:
 | `void gb_catch_up(gb_t *g, uint32_t t)`, `void gb_reschedule(gb_t *g)` | devices to time t; recompute `next_event` |
 | `uint32_t gb_frame_hash(const gb_t *g)`, `uint32_t gb_crc32(p, n)` | FNV-1a of the frame; CRC-32 |
 | `gb_program`, `gb_bank_blocks`, `gb_block_ent {pc, maxcyc, fn}` | what the recompiler generates |
-| hooks `on_miss`, `on_insn` (`GB_PROFILE`), `on_block` | hybrid feedback, profiling, lockstep |
+| hooks `on_miss`, `on_insn` (`GB_PROFILE`), `on_irq`, `on_block` | hybrid feedback, profiling (instructions, interrupt return points), lockstep and block statistics |
 
 `runtime/gb_script.h`: `gb_script_init(s, "F:KEYS:D,...", seed, start)`, `gb_script_keys(s, frame)`,
 `gb_key_bits("a+right")`.
@@ -855,7 +886,7 @@ Ranked by value:
 
 `--frames N`, `--keys SCRIPT`, `--monkey SEED:START`, `--hash-every K`, `--png F1,F2 --png-dir D`,
 `--renderer ref|span|packed|words`, `--no-blocks`, `--step`, `--lockstep`, `--profile FILE`, `--misses FILE`,
-`--sav FILE`. Output: JSON lines.
+`--block-stats FILE` (calls, cycles and usual successor per block, most-called first), `--sav FILE`. Output: JSON lines.
 
 ### 15.4 Files
 
