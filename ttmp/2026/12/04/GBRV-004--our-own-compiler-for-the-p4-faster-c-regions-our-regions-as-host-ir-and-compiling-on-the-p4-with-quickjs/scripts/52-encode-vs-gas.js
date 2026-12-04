@@ -45,7 +45,8 @@ let bad = 0;
 for (const k of list) {
   const tag = `${rec.name}_p4`;
   const r = compileRegion(rom, rec.regions[k], k, { L, tag });
-  const e = encodeModule(r.m, r.mfs, { base, syms });
+  // rvc: false since GBRV-006 phase 1 made rvc + relaxation the encoder's default (GBRV-006 scripts/01 checks that)
+  const e = encodeModule(r.m, r.mfs, { base, syms, rvc: false });
   const { S } = toAsmOurs(r.m, { file: `${tag}${k}`, rvc: false });
   const f = (x) => path.join(out, `r${k}.${x}`);
   fs.writeFileSync(f('S'), S);
