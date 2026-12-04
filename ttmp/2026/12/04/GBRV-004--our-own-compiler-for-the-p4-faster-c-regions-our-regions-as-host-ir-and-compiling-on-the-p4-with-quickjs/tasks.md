@@ -23,10 +23,12 @@
 - [x] Track B / B2.1: Stage 2 as built in our backend (not in C): chaining by tail calls (T2), run-time targets via the dispatcher's lcache (T3), entry routine instead of callee-saved saves (T4a), shrinkWrap:false; gate on three games; BOARD (ours beats gcc 4.6-7.7%, all hash lists equal; design-doc/02 §9) <!-- t:2aan -->
 - [ ] Track B / B2.2: T4b pinned guest registers across regions (needs a fork of the book's allocator), near calls to the slow paths, direct block entries (design-doc/02 §9.5) <!-- t:sxif -->
 - [ ] Track B / B3.1: QuickJS guard (scripts/14-node-vs-qjs.sh) for all three games <!-- t:ej12 -->
-- [ ] Track B / B3.2: per-region records from the host; compile one region from its record under host QuickJS within a heap and time budget <!-- t:041r -->
+- [x] Track B / B3.2: per-region records from the host; compile one region from its record under host QuickJS within a heap and time budget (hir/p4/records.js, compile.js; all 265 SML regions: host qjs median 91 ms, max 1.8 s, heap 6-25 MB; node = qjs bytes) <!-- t:041r -->
 - [ ] Track B / B3.3: bit-set liveness in the allocator; a trimmed bundle <!-- t:o457 -->
-- [ ] Track B / B3.4: a machine-code encoder checked byte for byte against GNU as <!-- t:x9sc -->
-- [ ] Track B / B3.5: firmware with QuickJS linked (build only): size, heap after boot <!-- t:2zmf -->
-- [ ] Track B / B3.6 BOARD: executable memory test (ret in PSRAM with protection off, a .text slot with an MMU alias, internal RAM) <!-- t:ip62 -->
-- [ ] Track B / B3.7 BOARD: calibrate, compile a region on the chip, compile while playing, swap it in, hash list identical <!-- t:am9x -->
+- [x] Track B / B3.4: a machine-code encoder checked byte for byte against GNU as (hir/p4/encode.js; scripts/52: 265/265 SML regions identical to as + ld, norvc) <!-- t:x9sc -->
+- [x] Track B / B3.5: firmware with QuickJS linked (build only): size, heap after boot (-D GBRV_P4JIT=1, scripts/56: 3.6 MB, 57% of the partition free; JS heap limit 24 MB of 27 MB free PSRAM) <!-- t:2zmf -->
+- [x] Track B / B3.6 BOARD: executable memory test (an esp_mmu_map alias of PSRAM at 0x4a000000, above PMP entry 10: writable and executable with protection on; xmem f1/f2/rewrite/16 KB all pass; internal EXEC malloc returns NULL) <!-- t:ip62 -->
+- [x] Track B / B3.7 BOARD: calibrate, compile a region on the chip, compile while playing, swap it in, hash list identical (bundle 2.4 s; region 0 53 s = device bytes; hot set 0-19 in 12.3 min, 71% compiled share, 8,000 frames identical; background compile with installs mid-run identical; compiler costs the emulator 9.5%) <!-- t:am9x -->
+- [ ] Track B / B3.8: all of SML compiled on the chip (about 65 min at today's 50-70 s per hot region): a faster compile (fold and gvn are 76% of O2 on the chip; bit-set liveness), or one long board session; then the 8,000-frame hash list and bench with every region from the chip <!-- t:54oq -->
+- [ ] Track B / B3.9: RVC in hir/p4/encode.js (device code is 771 KB without it, ours 486 KB with it) and Metroid II / SML2 records <!-- t:0jgv -->
 - [x] Track B / B2.3 BOARD: Metroid II and SML2 on engine ours in one firmware within 8 MB (fw-3g, 15% free; oursc for SML only, no book image) <!-- t:l2et -->
