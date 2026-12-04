@@ -629,3 +629,84 @@ N/A
 
 ### Technical details
 N/A
+
+## Step 9: Board session 2: QuickJS in IRAM (no gain), compiling while playing, installs during a run
+
+Lease 13:40:40-14:06:33. The IRAM variant first boot-looped (internal RAM), then compiled region 0 no faster. The
+background compiler then ran while the game played. Regions were installed between frames of running hash-list runs,
+and every run matched the reference. The compiler costs the emulator 9.5% of its frame time. A bug of mine in the
+stop handling hung the console at the end; I fixed it and reflashed, and the keyboard survived.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Step (d): "ahead of play or on demand"; the on-demand half, and the IRAM experiment.
+**Inferred user intent:** As step 1.
+**Commit (code):** see the commit after this step
+
+### What I did
+- `python3 -I tools/gbrv.py flash build/fw-p4-iram/gbrv-p4.bin`; `57 ... board-s2.log stats "p4 compile 0"`.
+- After the boot-loop fix (below): `57 ... board-s2b.log "p4 compile 0"`.
+- `57 ... board-s2c.log "renderer none" "engine gcc" "mode interp" "run 3000 100:start:5 77:500 0" "p4 bg" "sleep:3"
+  "run 3000 100:start:5 77:500 0" "renderer pie"`, then GBRV-002 `24-board-hash-list.py sml p4 compiled ... 8000`.
+- Five times: `57 "p4 cache"`, `24 ... 8000`, `57 "p4 cache"` (an installed count that rises across a run means regions
+  were inserted between that run's frames).
+- `57 ... board-s2e.log "engine p4" "mode compiled" "sleep:480" "p4 cache"` (the game plays, paced, while the compiler
+  works), `24 ... 8000` again, then `57 ... board-s2f.log "p4 stop" "p4 status" ...`.
+
+### Why
+The compile of the whole game does not fit a session; compiling in the background while playing is the policy the
+design recommends for actual play, and it tests installation mid-run.
+
+### What worked
+- IRAM variant, after the fix: `{"ev":"task","ok":1,"stack":81920,"where":"psram","internal_free":96803}`; region 0:
+  `"ms":{"build":618.3,"o2":26111.3,"post":10944.3,"alloc":15097,"encode":600.6,"place":0.9},"totalMs":53403.2`
+  (session 1: 52,578-53,244 ms). Per pass on the chip: `"fold":13181,"gvn":6546,"ssa":1738,"dce":1015,"cfg":924,
+  "cases":588,"dse":533,"promote":351,"licm":259,"splitbr":130,"devirt":75,"inline":55` ms: fold and gvn are 76% of O2.
+- Interference (CPU only, interpreter, 3,000 frames): idle 741.2 µs/frame, with the compiler running on core 0 811.9
+  (+9.5%). (Session 1 measured 624.4 idle: this firmware has main's sound unit, on by default.)
+- Installs during runs: run 1 "installed":1 before and after, 8,000 frames, 0 differ, share 0.0825; run 2 1 -> 2,
+  "7999 frames compared ... 0 differ", share 0.1571; run 3 2 -> 2, 0 differ, 0.1670; run 4 2 -> 3, 7,999 compared,
+  0 differ, 0.1673; run 5 3 -> 3, 0 differ, 0.1766. Every run ends at the reference's hash `e62ce667`.
+- Playing while compiling (8 minutes, engine p4, no keys: the title/demo loop): status lines
+  `"fps":59.75,"emu_us":751,...,"load":0.045,"compiled_share":0.1898` and `"fps":59.71,"emu_us":845,...,"load":0.050`.
+  Regions compiled in this session in order (k:src:ms): 0:list:53,403; 8:miss:61,929; 22:miss:69,415; 12:miss:73,868;
+  46:miss:55,916; 19:miss:60,391; 45:miss:10,871; 34:miss:23,124; 18:miss:1,569; 3:miss:57,688; 37:miss:31,214;
+  24:miss:61,299: after the first, every region came from the dispatcher's misses. `{"ev":"cache",...,"used":176640,
+  "installed":14,"blocks":345,...}`.
+- The hash list after that: "8000 frames compared ..., 0 differ (21 s)" with `"compiled_share":0.4755`.
+
+### What didn't work
+- First boot of the IRAM variant: a boot loop, `assert failed: lcd_init lcd.c:100 (bounce[i])` (backtrace
+  `lcd_init lcd.c:100` <- `lcd_task app_main.c:313`), 18 boots in 20 s. IRAM grew by 59 KB, main's sound unit takes
+  internal RAM, and the p4c task's 80 KB stack was taken at boot before the LCD task's DMA buffers. My first
+  `p4 compile 0` "timed out" because of this (`TIMEOUT: no "#OK p4" within 240.0 s`). Fix: the task is created on
+  first use, its stack internal only if 32 KB of internal heap remain, else PSRAM.
+- Two lost `#HASH` lines ("7999 frames compared"): the p4c task's `#P4` line and the emulator's `#HASH` line went to the
+  UART at the same time. The other 7,999 frames and the final hash match.
+- The console hung at the end: `p4 status` right after `p4 stop` cleared the stop flag (`p4_command` reset it for every
+  `p4` job), so the background job went on, and the emu task waited for the status job queued behind it
+  (`TIMEOUT: no "#OK p4" within 120.0 s`, then `p4 cache` timed out too). Fixed: only `compile` and `bg` clear the flag,
+  and only `p4 compile` makes the emulator wait. Recovered by flashing the fixed build (`hold` could not be served, so
+  the reset hit the keyboard polling; the keyboard survived: `"frames":360,"kbd":1`).
+- The like-for-like bench (`p4 base ours`) did not run in this session.
+
+### What I learned
+- QuickJS's hot code in internal RAM does not speed the compile up (with the stack moved to PSRAM by the lack of
+  internal RAM; the two effects are not separated). Instruction fetch is not what makes the chip slow here.
+- The miss policy follows what is running, not the training: in the title loop it picked the regions the demo uses.
+
+### What was tricky to build
+Command flow: synchronous jobs block the emulator, so anything queued behind a long background job blocks it too.
+
+### What warrants a second pair of eyes
+The miss counter counts distinct missed blocks per lookup-cache lifetime, not cycles; the region it picks is the most
+frequently missed, not necessarily the one with the most interpreted cycles.
+
+### What should be done in the future
+Like-for-like bench (`p4 base ours`) with the hot regions compiled.
+
+### Code review instructions
+`build/p4/board-s2*.log`.
+
+### Technical details
+N/A

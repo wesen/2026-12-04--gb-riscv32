@@ -622,15 +622,27 @@ void p4_start(void) {
          (unsigned)CC_BYTES, cc_base, cc_back, (uint32_t)cc_paddr);
   jobq = xQueueCreate(4, sizeof(job_t));
   job_done = xSemaphoreCreateBinary();
+}
+
+/* The p4c task is created on first use, not at boot: the LCD's DMA buffers and the sound unit's take internal RAM
+ * after app_main returns (with QuickJS's hot code in IRAM, GBRV_QJS_IRAM, an 80 KB stack taken at boot left the LCD
+ * without its buffers: "assert failed: lcd_init lcd.c:100 (bounce[i])", a boot loop). The stack is internal if that
+ * leaves 32 KB of internal heap, else in PSRAM. */
+static void p4c_ensure(void) {
+  static int started;
+  if (started) return;
+  started = 1;
   /* the JS interpreter recurses in C; 56 KB of JS stack (JS_SetMaxStackSize) plus the host functions' frames */
   const uint32_t stack = 80 * 1024;
-  BaseType_t ok = xTaskCreatePinnedToCore(p4c_task, "p4c", stack, NULL, 2, NULL, 0);
+  BaseType_t ok = pdFAIL;
   const char *where = "internal";
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= stack + 32 * 1024)
+    ok = xTaskCreatePinnedToCore(p4c_task, "p4c", stack, NULL, 2, NULL, 0);
   if (ok != pdPASS) {
     ok = xTaskCreatePinnedToCoreWithCaps(p4c_task, "p4c", stack, NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     where = "psram";
   }
-  printf("p4jit: p4c task %s (stack %u bytes, %s); internal heap free %u\n", ok == pdPASS ? "started" : "FAILED",
+  printf("#P4 {\"ev\":\"task\",\"ok\":%d,\"stack\":%u,\"where\":\"%s\",\"internal_free\":%u}\n", ok == pdPASS,
          (unsigned)stack, where, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
 
@@ -674,12 +686,12 @@ void p4_command(int argc, char **argv) {
   int n = 0;
   for (int i = 0; i < argc && n < (int)sizeof j.line - 2; i++)
     n += snprintf(j.line + n, sizeof j.line - n, "%s%s", i ? " " : "", argv[i]);
-  if (!strcmp(argv[0], "p4") && argc > 1 && !strcmp(argv[1], "bg")) {
-    p4_stop = 0;
-    j.wait = 0; /* the background compiler: the emulator keeps running and installs regions between frames */
-  } else if (!strcmp(argv[0], "p4")) {
-    p4_stop = 0;
-  }
+  /* Only a new compile clears the stop flag (a "p4 status" right after "p4 stop" once cleared it, so the background
+   * job ran on while the emulator waited for the status job queued behind it: the console hung). Jobs other than
+   * "p4 compile" (ahead of play) do not make the emulator wait: their output arrives when the p4c task gets to them. */
+  if (!strcmp(argv[0], "p4") && argc > 1 && (!strcmp(argv[1], "bg") || !strcmp(argv[1], "compile"))) p4_stop = 0;
+  if (!strcmp(argv[0], "p4") && !(argc > 1 && !strcmp(argv[1], "compile"))) j.wait = 0;
+  p4c_ensure();
   xQueueSend(jobq, &j, portMAX_DELAY);
   if (j.wait) xSemaphoreTake(job_done, portMAX_DELAY);
 }
