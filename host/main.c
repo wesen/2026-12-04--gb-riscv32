@@ -12,6 +12,7 @@
  *     --profile FILE        (GB_PROFILE builds) write the ROM instructions executed and the control-flow
  *                           targets reached, for the recompiler's discovery
  *     --misses FILE         write the (bank, pc) places where the dispatcher found no compiled block
+ *     --monkey SEED:START   seeded random key segments from frame START on (for profiling runs)
  *     --sav FILE            load cartridge RAM from FILE if it exists, write it back at exit
  * Output: JSON lines on stdout ({"frame":..,"hash":..} and a final {"stats":..}).
  */
@@ -112,8 +113,27 @@ static void parse_keys(const char *script) {
   }
   free(s);
 }
+/* --monkey SEED:START: from frame START on, seeded random key segments of 4 to 60 frames */
+static uint32_t monkey_seed, monkey_start, monkey_on;
+static uint8_t *monkey_keys;
+static void monkey_init(uint32_t frames) {
+  static const uint8_t CHOICES[] = {GB_RIGHT, GB_RIGHT | GB_A, GB_RIGHT | GB_B, GB_RIGHT | GB_A | GB_B, GB_LEFT,
+                                    GB_LEFT | GB_A, GB_A, GB_B, GB_UP, GB_DOWN, GB_UP | GB_B, GB_DOWN | GB_B, 0,
+                                    0, GB_RIGHT, GB_START, GB_SELECT, GB_A | GB_UP, GB_RIGHT | GB_DOWN};
+  monkey_keys = calloc(frames + 2, 1);
+  uint32_t x = monkey_seed ? monkey_seed : 1, f = monkey_start;
+  while (f <= frames) {
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    uint8_t k = CHOICES[x % sizeof CHOICES];
+    if (k == GB_START || k == GB_SELECT) x ^= 0x5bd1e995; /* rarer */
+    uint32_t len = 4 + (x >> 8) % 57;
+    if (k == GB_START || k == GB_SELECT) len = 3;
+    for (uint32_t i = 0; i < len && f <= frames; i++, f++) monkey_keys[f] = k;
+  }
+}
 static uint8_t keys_at(uint32_t frame) {
   uint8_t k = 0;
+  if (monkey_on && frame >= monkey_start) k |= monkey_keys[frame];
   for (int i = 0; i < npresses; i++)
     if (frame >= presses[i].frame && frame < presses[i].frame + presses[i].dur) k |= presses[i].keys;
   return k;
@@ -185,7 +205,7 @@ static void on_block(gb_t *g, const gb_block_ent *b, int after) {
   lockstep_blocks++;
   /* run the interpreter on the copy for as long as the block ran */
   int guard = 0;
-  while (BEFORE(shadow->cyc, g->cyc) && guard++ < 10000) {
+  while (BEFORE(shadow->cyc, g->cyc) && guard++ < 50000000) {
     void gb_interp_one(gb_t *);
     gb_interp_one(shadow);
     shadow->resync = 0;
@@ -239,6 +259,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--profile") && v) { profile = v; i++; }
     else if (!strcmp(a, "--misses") && v) { misses = v; i++; }
     else if (!strcmp(a, "--sav") && v) { sav = v; i++; }
+    else if (!strcmp(a, "--monkey") && v) { sscanf(v, "%u:%u", &monkey_seed, &monkey_start); monkey_on = 1; i++; }
     else if (!strcmp(a, "--no-blocks")) no_blocks = 1;
     else if (!strcmp(a, "--step")) step = 1;
     else if (!strcmp(a, "--lockstep")) lockstep = 1;
@@ -267,6 +288,7 @@ int main(int argc, char **argv) {
   }
   crc_init();
   len_init();
+  if (monkey_on) monkey_init(frames);
   if (profile) {
 #ifndef GB_PROFILE
     fprintf(stderr, "--profile needs a GB_PROFILE build (make host-profile)\n");

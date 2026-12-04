@@ -72,6 +72,7 @@ struct gb {
   uint8_t ime, ei_pending, halted, stopped;
   uint32_t cyc;        /* now */
   uint32_t next_event; /* the earliest time a device may next raise an enabled interrupt (or VBlank) */
+  uint32_t horizon;    /* min(next_event, the end of the frame's time budget): blocks must end by it */
   volatile uint8_t resync; /* set by slow-path writes that change events or the ROM bank */
 
   /* ---- memory map: 256-byte pages; NULL = slow path (gb_read_slow / gb_write_slow) */
@@ -150,6 +151,8 @@ int gb_run_frame(gb_t *g);
 void gb_set_keys(gb_t *g, uint8_t keys);
 /* Executes one instruction (or one HALT wait / interrupt dispatch) in the interpreter: the reference step. */
 void gb_interp_step(gb_t *g);
+/* Interprets exactly one instruction: no interrupt check, no HALT wait, no EI bookkeeping (gb_interp.c). */
+void gb_interp_one(gb_t *g);
 /* Interprets instructions until a control transfer completes, an event is due, or a write asks to resync. */
 void gb_interp_run(gb_t *g, uint32_t horizon);
 

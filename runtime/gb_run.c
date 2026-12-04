@@ -7,7 +7,8 @@
  *     if EI just ran:         run one more instruction, then IME = 1
  *     if IME and IE & IF:     dispatch the interrupt
  *     block = lookup(bank, PC)
- *     if block and now + block.maxcyc <= next_event:   PC = block(g)
+ *     horizon = min(next_event, end of this frame's time budget)
+ *     if block and now + block.maxcyc <= horizon:      PC = block(g)
  *     else:                                             interpret up to the next control transfer
  */
 #include "gb.h"
@@ -76,10 +77,12 @@ int gb_run_frame(gb_t *g) {
       gb_service_interrupt(g);
       continue;
     }
+    /* nothing may run past the next event, nor past the frame's time budget (which matters with the LCD off) */
+    g->horizon = BEFORE(limit, g->next_event) ? limit : g->next_event;
     if (g->use_blocks) {
       const gb_block_ent *b = lookup(g, g->pc);
       if (b) {
-        if (!BEFORE(g->next_event, g->cyc + b->maxcyc)) {
+        if (!BEFORE(g->horizon, g->cyc + b->maxcyc)) {
           uint32_t c0 = g->cyc;
           if (g->on_block) g->on_block(g, b, 0);
           g->pc = b->fn(g);
@@ -92,7 +95,7 @@ int gb_run_frame(gb_t *g) {
         g->stats.horizon_refusals++;
       }
     }
-    gb_interp_run(g, g->next_event);
+    gb_interp_run(g, g->horizon);
     g->resync = 0;
   }
   return g->frame_done;
