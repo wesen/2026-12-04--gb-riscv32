@@ -21,6 +21,38 @@ extern "C" {
 #define GB_APU_OUT_MAX 1100u /* samples held until taken: two frames' worth */
 #endif
 
+/* What the unit does with time (a->mute). PLAY: samples. MUTE: every piece of state kept, the channels' timers clocked,
+ * no samples (sound off). LAZY (GBRV-008): only what a read can see (registers, the channels' on flags, length
+ * counters, sweep, envelopes), the frame sequencer run only when an access needs it, no timers: the emulator core's
+ * access unit when another unit makes the samples from its log. A LAZY unit cannot become a full one by changing mute;
+ * copy a full unit's state into it instead. */
+#define GB_APU_PLAY 0
+#define GB_APU_MUTE 1
+#define GB_APU_LAZY 2
+
+/* ---- the log (GBRV-008 design doc §9.1): every call that moves sound time, with the runtime time it was given, so that
+ * another unit (on core 0) replays exactly the same calls. op 0x00-0x2f: a write of v to 0xFF10 + op. */
+enum { GB_APU_EV_DIV = 0x30, /* DIV written */
+       GB_APU_EV_READ,       /* NR52 read: the only read that brings the unit up to its time */
+       GB_APU_EV_RUN,        /* frame end (gb_apu_run); v = the log's run_v: what the replaying side does with the samples */
+       GB_APU_EV_RESET,      /* gb_apu_reset with first_seq = cyc (appended by the application) */
+       GB_APU_EV_MUTE };     /* a->mute = v from here on (appended by the application) */
+typedef struct {
+  uint32_t cyc;
+  uint32_t opv; /* op in bits 0-7, v in bits 8-15 */
+} gb_apu_ev;
+typedef struct gb_apu_log {
+  gb_apu_ev *p, *end;                 /* the next event goes to *p; at p == end, full() is called first */
+  void (*full)(struct gb_apu_log *l); /* hand the events before p over and set p and end to new room */
+  uint32_t run_v;                     /* v of the RUN events appended from now on */
+} gb_apu_log;
+static inline void gb_apu_log_put(gb_apu_log *l, uint32_t cyc, uint32_t op, uint32_t v) {
+  if (l->p == l->end) l->full(l);
+  gb_apu_ev *e = l->p++;
+  e->cyc = cyc;
+  e->opv = op | v << 8;
+}
+
 struct gb_apu_chan {
   uint32_t next; /* time of the timer's next clock */
   uint32_t len;  /* the length counter */
@@ -37,10 +69,11 @@ typedef struct gb_apu {
   uint32_t lfsr;                      /* channel 4's shift register */
   /* ---- ours */
   uint32_t base;    /* the runtime time of the unit's time 0; moved forward so unit times stay below 2^30 + a frame */
-  uint8_t mute;     /* 1: keep every piece of state, make no samples (sound off) */
+  uint8_t mute;     /* GB_APU_PLAY, GB_APU_MUTE (sound off: state kept, no samples) or GB_APU_LAZY (above) */
   uint32_t n;       /* samples in out[] */
   uint32_t dropped; /* samples discarded because nobody took them before out[] filled */
   uint32_t out[GB_APU_OUT_MAX];
+  gb_apu_log *log;  /* (GBRV-008) non-NULL: every call that moves time is appended here. After out: a reset keeps it */
 } gb_apu;
 
 /* the state the DMG boot ROM leaves; first_seq: the runtime time of the first frame-sequencer step */
@@ -55,6 +88,9 @@ static inline const uint32_t *gb_apu_take(gb_apu *a, uint32_t *n) {
   a->n = 0;
   return a->out;
 }
+/* (GBRV-008) the call that event e records, made on a (which has no log); returns 1 for RUN: a frame's samples are in
+ * a->out, to be taken */
+int gb_apu_apply(gb_apu *a, const gb_apu_ev *e);
 /* FNV-1a of the samples as little-endian bytes, continuing from h (GB_APU_HASH0 to start): chain it over frames */
 #define GB_APU_HASH0 2166136261u
 uint32_t gb_apu_hash(uint32_t h, const uint32_t *s, uint32_t n);

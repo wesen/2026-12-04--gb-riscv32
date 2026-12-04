@@ -21,6 +21,12 @@
  *      store nothing. The state, and so what the CPU reads, is the same with sound on or off.
  *   6. Dropped: apu_start/apu_log/LOG (the compiled machine's write log; we call the unit at write time) and the
  *      __builtin_trap of stage 1's sample(). APU_STAGE is GB_APU_STAGE, APU_COUNT is GB_APU_COUNT.
+ *   7. (GBRV-008) A log again, of our own: with a->log set, every call that moves time is appended to it with the
+ *      runtime time it was given (gb_apu_write, gb_apu_div, gb_apu_read of NR52, gb_apu_run), and gb_apu_apply makes
+ *      the same call on another unit, so that unit's samples are this one's. And a LAZY mode for the unit that only
+ *      answers reads: catching up runs the frame sequencer's steps alone (seq_to), never the spans, which only clock
+ *      the timers that shape samples; a frame end does nothing unless the sequencer fell 32 steps behind or a rebase
+ *      is due. What a read sees (registers, on flags, length, sweep) changes only at accesses and sequencer steps.
  *
  * The book's own description follows.
  *
@@ -544,8 +550,21 @@ static void advance(apu_t *a, uint32_t T) {
 #endif
 
 /* ------------------------------------------------- (ours) time and the buffer */
+/* (GBRV-008) a LAZY unit brought to T: the frame sequencer's steps before T, as advance() takes them, and no spans */
+static void seq_to(apu_t *a, uint32_t T) {
+  while (a->seq_at < T) {
+    if (a->r[NR52]) sequence(a);
+    a->seq_at += SEQ;
+  }
+  if (T > a->now) a->now = T;
+}
+
 /* advance(T) in pieces that fit out[]: when a piece fills it, the buffer's samples are dropped (nobody took them) */
 static void catch_up(apu_t *a, uint32_t T) {
+  if (a->mute == GB_APU_LAZY) {
+    seq_to(a, T);
+    return;
+  }
   for (;;) {
     uint32_t room = OUT_MAX - a->n;
     uint32_t need = (a->mute || T <= a->sample_at) ? 0 : (T - 1 - a->sample_at) / SAMPLE + 1;
@@ -594,6 +613,7 @@ uint8_t gb_apu_read(gb_apu *a, uint32_t cyc, uint16_t addr) {
   uint32_t i = addr - 0xff10u;
   if (i >= 0x20) return a->r[i];
   if (i == NR52) {
+    if (a->log) gb_apu_log_put(a->log, cyc, GB_APU_EV_READ, 0);
     catch_up(a, T);
     uint32_t v = 0x70 | a->r[NR52];
     for (int k = 0; k < 4; k++)
@@ -606,6 +626,7 @@ uint8_t gb_apu_read(gb_apu *a, uint32_t cyc, uint16_t addr) {
 void gb_apu_write(gb_apu *a, uint32_t cyc, uint16_t addr, uint8_t v) {
   uint32_t T = unit_time(a, cyc);
   uint32_t i = addr - 0xff10u;
+  if (a->log) gb_apu_log_put(a->log, cyc, i, v);
   catch_up(a, T);
   if (i >= 0x20) {
     a->r[i] = v;
@@ -644,6 +665,7 @@ void gb_apu_write(gb_apu *a, uint32_t cyc, uint16_t addr, uint8_t v) {
 /* a write to DIV at T: a frame-sequencer step if DIV's bit 4 was set */
 void gb_apu_div(gb_apu *a, uint32_t cyc) {
   uint32_t T = unit_time(a, cyc);
+  if (a->log) gb_apu_log_put(a->log, cyc, GB_APU_EV_DIV, 0);
   catch_up(a, T);
   uint32_t d = a->seq_at - T;
   if (d >= 1 && d <= SEQ / 2 && a->r[NR52]) sequence(a);
@@ -651,12 +673,32 @@ void gb_apu_div(gb_apu *a, uint32_t cyc) {
 }
 
 void gb_apu_run(gb_apu *a, uint32_t cyc) {
-  catch_up(a, unit_time(a, cyc));
+  if (a->log) gb_apu_log_put(a->log, cyc, GB_APU_EV_RUN, a->log->run_v);
+  uint32_t T = unit_time(a, cyc);
+  if (a->mute == GB_APU_LAZY) {
+    /* (GBRV-008) nothing to make: the sequencer runs at the next access, unless it fell 32 steps behind (so that no
+     * single access pays for minutes of steps) or the rebase is due (it moves seq_at, which must be current) */
+    if (T < GB_APU_REBASE && (int32_t)(T - a->seq_at) < (int32_t)(32 * SEQ)) return;
+    seq_to(a, T);
+  } else {
+    catch_up(a, T);
+  }
   if (a->now >= GB_APU_REBASE) { /* (ours) keep unit times far below 2^32: move time 0 forward */
     uint32_t d = a->now & ~(SAMPLE - 1);
     a->base += d, a->now -= d, a->seq_at -= d, a->sample_at -= d;
     for (int i = 0; i < 4; i++) a->ch[i].next -= d; /* read only while a channel is on */
   }
+}
+
+int gb_apu_apply(gb_apu *a, const gb_apu_ev *e) {
+  uint32_t op = e->opv & 0xff, v = (e->opv >> 8) & 0xff;
+  if (op < 0x30) gb_apu_write(a, e->cyc, (uint16_t)(0xff10 + op), (uint8_t)v);
+  else if (op == GB_APU_EV_DIV) gb_apu_div(a, e->cyc);
+  else if (op == GB_APU_EV_READ) (void)gb_apu_read(a, e->cyc, 0xff26);
+  else if (op == GB_APU_EV_RUN) { gb_apu_run(a, e->cyc); return 1; }
+  else if (op == GB_APU_EV_RESET) gb_apu_reset(a, e->cyc);
+  else if (op == GB_APU_EV_MUTE) a->mute = (uint8_t)v;
+  return 0;
 }
 
 uint32_t gb_apu_hash(uint32_t h, const uint32_t *s, uint32_t n) {

@@ -167,3 +167,89 @@ per sample) and folding the volume into the tables (lever 3) remain worthwhile f
 core.
 
 The firmware gained `sound synth` for this measurement: the unit makes samples while the driver is off.
+
+## 9. Implementation design: levers 1 and 5 (phases 3-4)
+
+Written before the code (log/02, Step 2). Two units exist from now on: the **access unit** on core 1, which answers the
+game's reads and logs what it is told, and the **sound unit** on core 0, which replays the log and makes the samples.
+
+### 9.1 The log
+
+Every call the access unit receives that moves sound time is appended as an 8-byte event `{cyc, op, v}`, `cyc` being
+the runtime's time as the call received it:
+
+| op | event | replayed as |
+|---|---|---|
+| 0x00-0x2f | write of `v` to 0xFF10 + op | `gb_apu_write` |
+| `DIV` | DIV written | `gb_apu_div` |
+| `READ` | NR52 read (the only read that catches the unit up) | `gb_apu_read(0xFF26)` |
+| `RUN` | frame end; `v` = what to do with the frame's samples | `gb_apu_run`, then take the samples |
+| `RESET` | the machine was reset; `cyc` = the first frame-sequencer step | `gb_apu_reset` |
+| `MUTE` | from here on the sound unit makes samples (`v` = 0) or only keeps its state (`v` = 1) | `a->mute = v` |
+
+`runtime/gb_apu.c` appends the first four itself (`gb_apu_write`, `gb_apu_div`, `gb_apu_read` of NR52, `gb_apu_run`)
+when the unit has a log attached (`a->log`); the application appends `RESET` and `MUTE`. The log is portable: a pair
+of pointers (`p`, `end`) into room the owner provides and a callback that hands a full stretch over and provides new
+room. `gb_apu_apply(a, ev)` replays one event. **The replayed unit receives exactly the calls, with exactly the times,
+that the logging unit received**, so its samples are today's samples: no reasoning about laziness is needed for that.
+(Only NR52 reads are logged among reads; other reads do not touch the unit's time.)
+
+### 9.2 The access unit (lever 5)
+
+A new mode `GB_APU_LAZY` (`a->mute = 2`). It keeps what reads can see: the registers, the channels' `on` flags, the
+length counters, the sweep and the envelopes, all of which change only at accesses and frame-sequencer steps. It keeps
+no timers (`next`, `pos`, the noise register, the wave buffer): they only shape samples. So:
+
+- catching up to T is running the frame sequencer's steps before T (`sequence`), no spans;
+- a frame end does nothing, except a catch-up when the sequencer is more than 32 steps behind (so that no single access
+  pays for minutes of steps) and the rebase near 2^30 (as today);
+- per write: the steps since the last access, the register bookkeeping and triggers, and the log append.
+
+The muted mode of today (`a->mute = 1`, timers clocked) stays for the sound unit when sound is off. The claim that the
+lazy unit reads the same values as the full one is checked on the host for every read (§9.6).
+
+### 9.3 The ring
+
+Core 1 writes events straight into a slot of a ring in internal RAM: 8 slots of 127 events (8 KB), single producer
+(core 1), single consumer (core 0). Counters: slots published and consumed, frames published and finished, each written
+by one side (release) and read by the other (acquire). The P4 has one L1 data cache for both cores, so ordering is all
+the ring needs. A frame normally fills part of one slot (1-3 writes and a `RUN`); at frame end the slot is published
+even if not full; a slot that fills mid-frame is published as it is and the frame goes on in the next slot.
+
+### 9.4 Core 0's task, pacing and wake-ups
+
+The `snd` task, pinned to core 0 at priority 6 (above kbd 5, lcd 4, console 3, the P4 compiler 2), takes published
+slots in order and replays them into the sound unit (internal RAM). At each `RUN`: the frame's samples are hashed if
+asked (`#SND` lines are printed by core 0), handed to `sound_play` (waiting or not, as the frame says) or dropped
+(`sound synth`), and the frame counts as finished.
+
+- **Pacing stays audio-driven.** After publishing a paced frame (sound on, not turbo), core 1 waits until at most one
+  frame is in flight (the one core 0 is writing): core 0's `i2s_channel_write` blocks on the audio clock, and core 1
+  waits on core 0. That adds at most one frame (16.7 ms) of latency to today's 47 ms of DMA buffers.
+- **Unpaced runs** (`run`, turbo, sound off) wait only when the ring is full, which the bench reports (count and µs).
+- **Wake-ups.** Core 0 sleeps on a task notification with a 2 ms timeout when the ring is empty; core 1 notifies it
+  only if it sleeps and the frame is paced, or half the ring is in flight, or core 1 itself waits. Core 0 notifies
+  core 1 only when core 1 waits. Both use the flag-then-fence-then-check order so no wake-up is lost.
+
+### 9.5 Failure modes and commands
+
+- **Ring full:** core 1 blocks until core 0 frees a slot; events are never dropped, so samples stay identical.
+- **Sound off / on / synth mid-run:** a `MUTE` event in the stream; the sound unit stays muted in today's muted mode
+  while off, so turning it on resumes with the state an always-on unit would have, as today. The driver is enabled or
+  disabled only after core 1 has drained the ring (core 0 idle), so core 0 is never inside `i2s_channel_write` then.
+- **Game switch, reset, `run`:** `gb_init` clears the access unit (its log pointer too); `load_game` attaches the log
+  again and appends `RESET`. Core 0 plays the old game's frames still in flight, then resets its unit, its frame count
+  and its chained hash.
+- **`sound tone`:** drains first, then writes to the driver from core 1 as before.
+- **`sound path 1`** (A/B and fallback): the old path, synthesis on core 1. Switching drains the ring and copies the
+  full unit's state across (core 0's unit into the access unit, or the reverse), so no sample is lost or changed.
+- **Engines:** the book engine (`hir/gbx.c`) and the step mode call `gb_apu_run` like `gb_run_frame`: same `RUN`.
+- **Host `--lockstep`:** the copy of the machine gets no log (its accesses are replays of the real ones).
+
+### 9.6 Checks
+
+- **Host:** `--sound-split` runs the access unit lazy with a log and replays it into a second unit at frame end, as
+  core 0 does; its `--sound-hash` lists must equal today's (GBRV-005 script 05's references). `--sound-split-check`
+  also replays the log up to every read and compares the value the lazy unit returned with the full unit's.
+- **Board:** `#SND` from core 0 against the host (GBRV-005 script 06), frame hash lists (GBRV-002 script 24), the modes
+  bench with core 0's own time per frame, and a 10-minute paced play test reading sound.c's underrun counter.
