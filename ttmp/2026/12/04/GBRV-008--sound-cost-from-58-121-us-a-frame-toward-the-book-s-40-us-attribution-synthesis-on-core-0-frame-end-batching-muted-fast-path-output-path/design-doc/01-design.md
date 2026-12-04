@@ -158,6 +158,10 @@ How to read it:
   `i2s_channel_write`'s copy.
 - **It is instructions, not misses.** The added cycles per added instruction are about 1.24. L1 I-misses rise by 600-1,900
   per frame and L2 misses by 40-140: small at 12-160 cycles each.
+  *Correction (main agent, after GBRV-007 item 3, design doc §3.1 there):* the P4's cache "miss" counters count stall
+  cycles, not misses, and they saturate at 2^32 instead of wrapping. The 600-1,900 and 40-140 above are cycles per
+  frame, not misses. That makes cache effects even smaller than stated, so the conclusion (instructions, not misses)
+  stands. The firmware now clears the counters before each run.
 - **Muted state-keeping costs about 14 µs** against the runtime before the sound unit (SML gcc 188.3 µs).
 
 **Decision** (§4's rule). Synthesis is most of it and the driver is a constant 20 µs. Lever 1 takes both off the
