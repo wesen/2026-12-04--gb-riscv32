@@ -49,8 +49,12 @@ static void on_key(uint8_t state, uint8_t code) {
     case 0x81: pending_cmd = KBD_CMD_GAME1; break;
     case 0x82: pending_cmd = KBD_CMD_GAME2; break;
     case 0x83: pending_cmd = KBD_CMD_GAME3; break;
+    case 0x84: pending_cmd = KBD_CMD_STATUS; break;
     case 0x85: pending_cmd = KBD_CMD_MODE; break;
     case 0x86: pending_cmd = KBD_CMD_RENDERER; break;
+    case 0x87: pending_cmd = KBD_CMD_CLOCK; break;
+    case 0x88: pending_cmd = KBD_CMD_PALETTE; break;
+    case 0x89: pending_cmd = KBD_CMD_HELP; break;
     case 0xb1: pending_cmd = KBD_CMD_RESET; break;
     }
   } else if (state == 3) {

@@ -4,6 +4,9 @@
  * Pixels go out of two DMA-capable internal bounce buffers, filled by the CPU while the other is on the wire. */
 #include "lcd.h"
 
+#include <ctype.h>
+#include "font5x7.h"
+
 #include <string.h>
 
 #include "driver/gpio.h"
@@ -140,6 +143,28 @@ void lcd_fill(uint16_t c) {
     spi_transaction_t *r;
     spi_device_get_trans_result(dev, &r, portMAX_DELAY);
   }
+}
+
+void lcd_text_line(int y, const char *s, uint16_t fg, int split, uint16_t fg2, uint16_t bg) {
+  uint16_t *px = (uint16_t *)bounce[0]; /* 320 x 16, big-endian RGB565 */
+  uint16_t bgw = (uint16_t)((bg >> 8) | (bg << 8));
+  for (int i = 0; i < 320 * 16; i++) px[i] = bgw;
+  for (int i = 0; s[i] && i < 26; i++) {
+    int c = toupper((unsigned char)s[i]);
+    if (c < 32 || c > 95) c = '?';
+    uint16_t col = split >= 0 && i >= split ? fg2 : fg;
+    uint16_t w = (uint16_t)((col >> 8) | (col << 8));
+    const uint8_t *g = font5x7[c - 32];
+    int x0 = 4 + i * 12;
+    for (int gx = 0; gx < 5; gx++)
+      for (int gy = 0; gy < 7; gy++)
+        if (g[gx] >> gy & 1)
+          for (int d = 0; d < 4; d++) px[(1 + gy * 2 + (d >> 1)) * 320 + x0 + gx * 2 + (d & 1)] = w;
+  }
+  window(0, y, 319, y + 15);
+  spi_transaction_t t, *r;
+  queue(&t, 0, 320 * 16 * 2); /* 10240 bytes: whole cache lines */
+  spi_device_get_trans_result(dev, &r, portMAX_DELAY);
 }
 
 static uint8_t last[160 * 144]; /* the picture on the panel */

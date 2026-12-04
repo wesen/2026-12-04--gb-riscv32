@@ -533,3 +533,29 @@ speed); newest-frame LCD hand-off"
 - The survey (log/05, reference/03) also traced the 80 MHz ghosting to one user report in esp32-s3-m5 ticket 0102
   (commit 263323f, 2026-06-25) on this same board; it was never reproduced or explained, and 80 MHz had passed
   visual pattern checks three weeks earlier (ticket 0099).
+
+## Step 8: Status bars, a help page, and more function keys
+
+The user asked: "can i have a status screen or so to see which mode is running ? you say F5, are there other speecial
+keys? how can I see how much CPU % are used?" The 2x picture leaves 16-pixel strips above and below it; the firmware
+now draws a status bar in each, with a small 5x7 font, and F9 shows a help page that lists every key and pauses the game.
+
+### Evidence and commits
+- Top bar: game on the left, `COMPILED` (green) or `INTERP` (orange) on the right. Bottom bar: `CPU n%` (emulation
+  time per frame over 16.74 ms, i.e. the share of core 1, averaged over 30 frames), `FPS` (Game Boy frames per second),
+  `LCD` (pictures drawn per second over the last 0.5 s). A bar is redrawn only when its text changes, at most twice a
+  second (10,240 bytes per bar).
+- New keys: F4 status bars on/off, F7 SPI clock 40 → 60 → 80 MHz, F8 palette green/gray, F9 help page and pause.
+  Existing: F1-F3 game, F5 compiled/interpreted, F6 renderer (the cycle no longer includes `pie`, which is not built),
+  Esc reset. Console: `status on|off`.
+- `firmware/main/font5x7.h` (ASCII 32-95), `lcd_text_line` in `lcd.c`; font checked by rendering it to a PNG on the host.
+- Build: first attempt failed with "error: '%u' directive output may be truncated writing between 1 and 9 bytes into a
+  region of size between 0 and 8 [-Werror=format-truncation=]" (and the same for " OF CORE 1"); widened the buffers.
+- Flashed; `stats` after boot: `"fps":59.03,"load":0.074,"compiled_share":0.9626,"lcd_fps":52.1,"kbd":1`.
+- Commit: see the next commit, "Firmware: status bars, help page (F9), F4/F7/F8 keys".
+
+### Noteworthy decisions or failures
+- `shot` captures only the Game Boy picture, so the bars were checked by the user, not by me.
+
+### Remaining requirements and next action
+- User to confirm the bars on the panel; then the post-fix bench, guide correction, vault correction, reMarkable upload.

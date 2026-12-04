@@ -9,6 +9,9 @@ void lcd_fill(uint16_t rgb565);
  * palette change). Returns the number of Game Boy lines sent. */
 int lcd_draw_gb(const uint8_t *shades, const uint16_t palette[4]);
 void lcd_invalidate(void);
+/* One 320x16 strip of text at panel row y: up to 26 characters of the 5x7 font at scale 2 (12x16 per character).
+ * Characters from index `split` on use fg2 (pass split = -1 for one colour). */
+void lcd_text_line(int y, const char *s, uint16_t fg, int split, uint16_t fg2, uint16_t bg);
 /* Changes the SPI clock (re-adds the device); returns the actual clock in kHz. */
 uint32_t lcd_set_hz(int hz);
 uint32_t lcd_actual_khz(void);

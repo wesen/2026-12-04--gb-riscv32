@@ -8,4 +8,5 @@ int kbd_take_command(void);  /* a function key pressed since the last call (KBD_
 void kbd_hold(void);         /* stop polling between transactions (before a reset or a flash) */
 int kbd_ok(void);            /* 1 once the controller answered */
 
-enum { KBD_CMD_GAME1 = 1, KBD_CMD_GAME2, KBD_CMD_GAME3, KBD_CMD_MODE, KBD_CMD_RESET, KBD_CMD_RENDERER };
+enum { KBD_CMD_GAME1 = 1, KBD_CMD_GAME2, KBD_CMD_GAME3, KBD_CMD_MODE, KBD_CMD_RESET, KBD_CMD_RENDERER,
+       KBD_CMD_STATUS, KBD_CMD_CLOCK, KBD_CMD_PALETTE, KBD_CMD_HELP };

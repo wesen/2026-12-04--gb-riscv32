@@ -12,7 +12,7 @@
  *   stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear]
  *   run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY]   reset, then run unpaced with scripted input,
  *                                                    printing "#HASH frame hash" every EVERY frames
- *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | hold | reboot
+ *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -43,7 +43,6 @@ static uint8_t *miss_bits;   /* (bank, pc) where the dispatcher found no block, 
 static uint32_t miss_bits_n;
 static QueueHandle_t cmdq;
 
-/* the display hand-off: emu copies a finished frame here when the lcd task is idle */
 /* Frame hand-off, a triple buffer: emu writes tb[tb_back] and swaps it with tb_mid; the lcd task swaps tb_mid with
  * tb_front when a newer frame is there and draws tb_front. The lcd task always draws the newest finished frame, and
  * neither side waits for the other. ("lcd sync skip" restores the old rule: offer a frame only when the lcd is idle.) */
@@ -53,8 +52,83 @@ static volatile int tb_fresh, disp_busy, lcd_enabled = 1, lcd_skip;
 static portMUX_TYPE tb_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t disp_frames, disp_lines, disp_us, lcd_req_hz;
 static volatile int lcd_full; /* lcd full on: redraw every line of every picture (to measure the panel) */
+static volatile uint32_t disp_fps_x10; /* pictures per second over the last half second, for the status bar */
 static TaskHandle_t lcd_h;
 static uint16_t palette[4] = {0xe7da, 0x8e0e, 0x334a, 0x08c4}; /* DMG green */
+
+static const char *renderer_name;
+
+/* On-screen status: two text bars in the free strips above (rows 0-15) and below (304-319) the 2x picture, and a help
+ * page. emu publishes its numbers every 30 frames; the lcd task redraws a bar only when its text changed. */
+static volatile int show_status = 1, help_on, status_dirty = 1;
+static volatile uint32_t bar_load_x10, bar_fps_x10, bar_share;
+static const uint16_t BAR_BG = 0x0000, BAR_FG = 0xc618, BAR_GREEN = 0x07e0, BAR_ORANGE = 0xfc00;
+
+static const char *short_name(void) {
+  if (cur_game < 0) return "-";
+  const char *n = gbrv_games[cur_game].name;
+  if (!strcmp(n, "metroid2")) return "METROID II";
+  if (!strcmp(n, "sml")) return "SUPER MARIO LAND";
+  if (!strcmp(n, "sml2")) return "MARIO LAND 2";
+  return n;
+}
+
+/* "LEFT ... RIGHT" padded to 26 columns; returns the index where RIGHT starts */
+static int two_sided(char *out, const char *left, const char *right) {
+  int l = (int)strlen(left), r = (int)strlen(right);
+  if (l + 1 + r > 26) l = 26 - 1 - r;
+  if (l < 0) l = 0;
+  memset(out, ' ', 26);
+  memcpy(out, left, (size_t)l);
+  memcpy(out + 26 - r, right, (size_t)r);
+  out[26] = 0;
+  return 26 - r;
+}
+
+static void draw_help(void) {
+  char l[4][64];
+  snprintf(l[0], 64, "GAME  %s", short_name());
+  snprintf(l[1], 64, "MODE  %s %u%%", G.use_blocks ? "COMPILED" : "INTERP", (unsigned)bar_share);
+  snprintf(l[2], 64, "DRAW  %s  SPI %uMHZ", renderer_name, (unsigned)(lcd_actual_khz() / 1000));
+  snprintf(l[3], 64, "CPU   %u.%u%% OF CORE 1", (unsigned)(bar_load_x10 / 10), (unsigned)(bar_load_x10 % 10));
+  const char *page[20] = {
+      "GBRV ON THE PICOCALC", "",
+      "ARROWS     D-PAD", "X  K  L    A", "Z  J       B", "ENTER      START", "SPACE      SELECT", "",
+      "F1 F2 F3   CHOOSE GAME", "F4         STATUS BARS", "F5         COMPILED/INTERP", "F6         RENDERER",
+      "F7         SPI 40/60/80MHZ", "F8         PALETTE", "F9         HELP AND PAUSE", "ESC        RESET GAME",
+      l[0], l[1], l[2], l[3]};
+  for (int i = 0; i < 20; i++)
+    lcd_text_line(i * 16, page[i], i == 0 ? BAR_GREEN : BAR_FG, i >= 2 && i < 16 ? 11 : -1, 0xffff, BAR_BG);
+}
+
+static void draw_bars(void) {
+  static char last_top[27], last_bot[27];
+  char top[27], bot[27], right[32];
+  if (!show_status) {
+    if (last_top[0] || last_bot[0]) {
+      lcd_text_line(0, "", BAR_FG, -1, BAR_FG, BAR_BG);
+      lcd_text_line(304, "", BAR_FG, -1, BAR_FG, BAR_BG);
+      last_top[0] = last_bot[0] = 0;
+    }
+    return;
+  }
+  int compiled = G.use_blocks;
+  int split = two_sided(top, short_name(), compiled ? "COMPILED" : "INTERP");
+  snprintf(right, sizeof right, "LCD %u", (unsigned)(disp_fps_x10 / 10));
+  char left[48];
+  snprintf(left, sizeof left, "CPU %u%%  FPS %u.%u", (unsigned)((bar_load_x10 + 5) / 10), (unsigned)(bar_fps_x10 / 10),
+           (unsigned)(bar_fps_x10 % 10));
+  two_sided(bot, left, right);
+  if (status_dirty || strcmp(top, last_top)) {
+    lcd_text_line(0, top, BAR_FG, split, compiled ? BAR_GREEN : BAR_ORANGE, BAR_BG);
+    strcpy(last_top, top);
+  }
+  if (status_dirty || strcmp(bot, last_bot)) {
+    lcd_text_line(304, bot, BAR_FG, -1, BAR_FG, BAR_BG);
+    strcpy(last_bot, bot);
+  }
+  status_dirty = 0;
+}
 
 /* run state */
 static uint8_t con_keys, turbo;
@@ -123,12 +197,33 @@ static int load_game(int i) {
 static void lcd_task(void *arg) {
   lcd_init(60000000); /* 80 MHz is faster but once showed ghosting on this board (GBRV-001 reference/03 §ghosting) */
   lcd_fill(0x0000);
+  int help_shown = 0;
+  uint32_t pics = 0;
+  int64_t bar_t = esp_timer_get_time();
   for (;;) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(250));
     if (lcd_req_hz) {
       lcd_set_hz((int)lcd_req_hz);
       lcd_req_hz = 0;
       lcd_invalidate();
+      status_dirty = 1;
+    }
+    if (help_on) {
+      if (!help_shown) { draw_help(); help_shown = 1; }
+      continue;
+    }
+    if (help_shown) { /* back from the help page: everything must be redrawn */
+      help_shown = 0;
+      lcd_fill(0x0000);
+      lcd_invalidate();
+      status_dirty = 1;
+    }
+    int64_t now = esp_timer_get_time();
+    if (status_dirty || now - bar_t >= 500000) {
+      disp_fps_x10 = (uint32_t)(pics * 10000000ull / (uint64_t)(now - bar_t));
+      pics = 0;
+      bar_t = now;
+      draw_bars();
     }
     if (lcd_full) lcd_invalidate();
     int64_t t0 = esp_timer_get_time();
@@ -140,6 +235,7 @@ static void lcd_task(void *arg) {
     disp_lines += (uint32_t)lcd_draw_gb(tb[tb_front], palette);
     disp_us += (uint32_t)(esp_timer_get_time() - t0);
     disp_frames++;
+    pics++;
     disp_busy = 0;
   }
 }
@@ -249,8 +345,9 @@ static void command(char *line) {
   if (!strcmp(c, "help")) {
     puts("help | games | game N|NAME | reset | mode compiled|interp | keys SPEC|none | press SPEC FRAMES");
     puts("stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear]");
-    puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | hold | reboot");
-    puts("keys: arrows=D-pad X/K/L=A Z/J=B Enter=START Space=SELECT; F1-F3 game, F5 mode, F6 renderer, Esc reset");
+    puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot");
+    puts("keys: arrows=D-pad X/K/L=A Z/J=B Enter=START Space=SELECT; F1-F3 game, F4 status bars, F5 mode,");
+    puts("      F6 renderer, F7 SPI clock, F8 palette, F9 help+pause, Esc reset");
   } else if (!strcmp(c, "games")) {
     for (int i = 0; i < gbrv_ngames; i++)
       printf("%d %s \"%s\" rom=%u compiled=%s%s\n", i, gbrv_games[i].name, gbrv_games[i].title,
@@ -292,6 +389,9 @@ static void command(char *line) {
     run_script(frames, argc > 2 && strcmp(argv[2], "-") ? argv[2] : "", seed, start, every);
   } else if (!strcmp(c, "turbo") && argc > 1) {
     turbo = !strcmp(argv[1], "on");
+  } else if (!strcmp(c, "status") && argc > 1) {
+    show_status = !strcmp(argv[1], "on");
+    status_dirty = 1;
   } else if (!strcmp(c, "lcd") && argc > 2 && !strcmp(argv[1], "sync")) {
     lcd_skip = !strcmp(argv[2], "skip");
   } else if (!strcmp(c, "lcd") && argc > 2 && !strcmp(argv[1], "full")) {
@@ -336,17 +436,39 @@ static void emu_task(void *arg) {
     case KBD_CMD_GAME1: load_game(0); break;
     case KBD_CMD_GAME2: load_game(1); break;
     case KBD_CMD_GAME3: load_game(2); break;
-    case KBD_CMD_MODE: G.use_blocks = G.prog && !G.use_blocks; print_stats("mode"); break;
+    case KBD_CMD_MODE: G.use_blocks = G.prog && !G.use_blocks; status_dirty = 1; print_stats("mode"); break;
     case KBD_CMD_RENDERER: {
+#ifdef GBRV_PIE
       static const char *R[] = {"words", "packed", "span", "ref", "pie"};
+#else
+      static const char *R[] = {"words", "packed", "span", "ref"};
+#endif
+      const int nr = (int)(sizeof R / sizeof R[0]);
       int k = 0;
-      while (k < 5 && strcmp(R[k], renderer_name)) k++;
-      set_renderer(R[(k + 1) % 5]);
+      while (k < nr && strcmp(R[k], renderer_name)) k++;
+      set_renderer(R[(k + 1) % nr]);
       print_stats("renderer");
       break;
     }
+    case KBD_CMD_STATUS: show_status = !show_status; status_dirty = 1; break;
+    case KBD_CMD_CLOCK: {
+      uint32_t k = lcd_actual_khz();
+      lcd_req_hz = k < 50000 ? 60000000u : k < 70000 ? 80000000u : 40000000u;
+      break;
+    }
+    case KBD_CMD_PALETTE: {
+      static const uint16_t green[4] = {0xe7da, 0x8e0e, 0x334a, 0x08c4}, gray[4] = {0xffff, 0xad55, 0x52aa, 0x0000};
+      memcpy(palette, palette[0] == green[0] ? gray : green, sizeof palette);
+      break;
+    }
+    case KBD_CMD_HELP: help_on = !help_on; xTaskNotifyGive(lcd_h); break;
     case KBD_CMD_RESET: load_game(cur_game); break;
     default: break;
+    }
+    if (help_on) { /* paused: keep pacing and taking commands */
+      deadline = (double)esp_timer_get_time();
+      vTaskDelay(pdMS_TO_TICKS(20));
+      continue;
     }
     uint8_t keys = kbd_gb_keys() | con_keys;
     if (press_left) { keys |= press_keys; press_left--; }
@@ -358,6 +480,20 @@ static void emu_task(void *arg) {
     win.frames++;
     win.emu_us += us;
     if (us > win.emu_us_max) win.emu_us_max = us;
+    { /* the status bar's numbers, every 30 frames */
+      static uint32_t n, sum_us;
+      static uint64_t t_start, bc0, ic0;
+      if (n == 0) { t_start = t0; bc0 = G.stats.block_cycles; ic0 = G.stats.interp_cycles; }
+      sum_us += us;
+      if (++n == 30) {
+        double bc = (double)(G.stats.block_cycles - bc0), ic = (double)(G.stats.interp_cycles - ic0);
+        bar_load_x10 = (uint32_t)(sum_us * 1000.0 / (30 * FRAME_US));
+        bar_fps_x10 = (uint32_t)(30 * 1e7 / (double)(t1 - t_start + FRAME_US - us));
+        bar_share = bc + ic > 0 ? (uint32_t)(100 * bc / (bc + ic)) : 0;
+        n = 0;
+        sum_us = 0;
+      }
+    }
     offer_frame();
     if (t1 - last_report > 10000000) { print_stats("status"); last_report = t1; }
     /* pace to the Game Boy's 59.73 frames per second */
