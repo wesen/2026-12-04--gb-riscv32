@@ -1,7 +1,8 @@
 # The firmware component: the portable runtime (../../runtime), the PicoCalc drivers, and the games.
 # For each game in GBRV_GAMES it embeds the ROM (from ../../roms, never committed) and links the recompiled
 # blocks from ../../build/games/GAME/gen when they exist; build/gbrv_games.c lists what was embedded.
-set(GBRV_REQUIRES esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_gpio esp_timer esp_psram heap esp_mm vfs hal esp_hw_support)
+set(GBRV_REQUIRES esp_driver_spi esp_driver_i2c esp_driver_uart esp_driver_gpio esp_timer esp_psram heap esp_mm vfs hal esp_hw_support
+    quickjs)
 if(CMAKE_BUILD_EARLY_EXPANSION)
   # ESP-IDF first runs this file in script mode only to learn the requirements
   idf_component_register(PRIV_REQUIRES ${GBRV_REQUIRES})
@@ -109,6 +110,44 @@ if(hir_any)
 else()
   set(hir_inc "")
 endif()
+# GBRV-004 Stage 3 (-D GBRV_P4JIT=1): QuickJS (components/quickjs), our compiler as a JS bundle (hir/p4/bundle.js
+# writes build/p4/p4c.js), the micro-benchmark (hir/p4/bench.js) and each game's region records (hir/p4/records.js
+# writes build/games/GAME/p4/regions.json, derived from the ROM: never committed), embedded as NUL-terminated text;
+# p4_embed.c lists them for firmware/main/p4jit.c.
+set(p4txt "")
+if(GBRV_P4JIT)
+  list(APPEND srcs p4jit.c "${CMAKE_BINARY_DIR}/p4_embed.c")
+  if(NOT DEFINED GBRV_P4_BUNDLE)
+    set(GBRV_P4_BUNDLE "${GBRV_ROOT}/build/p4/p4c.js")
+  endif()
+  set(p4decl "#include <stddef.h>\ntypedef struct { const char *name, *json; } p4_records_t;\n")
+  set(p4tab "")
+  foreach(pair "bundle_js:p4c.js=${GBRV_P4_BUNDLE}" "bench_js:p4bench.js=${GBRV_ROOT}/hir/p4/bench.js")
+    string(REGEX REPLACE ":.*" "" pvar "${pair}")
+    string(REGEX REPLACE "^[^:]*:([^=]*)=.*" "\\1" pname "${pair}")
+    string(REGEX REPLACE "^[^=]*=" "" ppath "${pair}")
+    string(REGEX REPLACE "[^A-Za-z0-9]" "_" psym "${pname}")
+    if(EXISTS "${ppath}")
+      configure_file("${ppath}" "${CMAKE_BINARY_DIR}/${pname}" COPYONLY)
+      list(APPEND p4txt "${CMAKE_BINARY_DIR}/${pname}")
+      string(APPEND p4decl "extern const char _binary_${psym}_start[];\nconst char *const p4_${pvar} = _binary_${psym}_start;\n")
+    else()
+      message(WARNING "gbrv: no ${ppath}; the P4 compiler firmware will not have ${pname}")
+      string(APPEND p4decl "const char *const p4_${pvar} = NULL;\n")
+    endif()
+  endforeach()
+  foreach(g ${GBRV_GAMES})
+    if(EXISTS "${GBRV_GAMES_DIR}/${g}/p4/regions.json")
+      configure_file("${GBRV_GAMES_DIR}/${g}/p4/regions.json" "${CMAKE_BINARY_DIR}/p4_${g}_regions.json" COPYONLY)
+      list(APPEND p4txt "${CMAKE_BINARY_DIR}/p4_${g}_regions.json")
+      string(APPEND p4decl "extern const char _binary_p4_${g}_regions_json_start[];\n")
+      string(APPEND p4tab "  {\"${g}\", _binary_p4_${g}_regions_json_start},\n")
+    endif()
+  endforeach()
+  file(WRITE "${CMAKE_BINARY_DIR}/p4_embed.c.in"
+    "/* written by firmware/main/CMakeLists.txt (GBRV_P4JIT) */\n${p4decl}const p4_records_t p4_records_tab[] = {\n${p4tab}  {0, 0}};\n")
+  configure_file("${CMAKE_BINARY_DIR}/p4_embed.c.in" "${CMAKE_BINARY_DIR}/p4_embed.c" COPYONLY)
+endif()
 file(WRITE "${CMAKE_BINARY_DIR}/gbrv_games.c.in"
   "/* written by firmware/main/CMakeLists.txt */\n#include \"gbrv_games.h\"\n${hir_inc}${decls}const gbrv_game gbrv_games[] = {\n${entries}  {0, 0, 0, 0, 0, 0, 0, 0, 0}};\nconst int gbrv_ngames = ${n};\n")
 configure_file("${CMAKE_BINARY_DIR}/gbrv_games.c.in" "${CMAKE_BINARY_DIR}/gbrv_games.c" COPYONLY)
@@ -117,7 +156,11 @@ list(APPEND srcs "${CMAKE_BINARY_DIR}/gbrv_games.c")
 idf_component_register(SRCS ${srcs}
                        INCLUDE_DIRS "." "${RT}" "${GBRV_ROOT}/hir"
                        EMBED_FILES ${roms}
+                       EMBED_TXTFILES ${p4txt}
                        PRIV_REQUIRES ${GBRV_REQUIRES})
+if(GBRV_P4JIT)
+  target_compile_definitions(${COMPONENT_LIB} PRIVATE GBRV_P4JIT)
+endif()
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-label)
 if(hir_any)
   target_compile_definitions(${COMPONENT_LIB} PRIVATE GBRV_HIR)

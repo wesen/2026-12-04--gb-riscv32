@@ -14,9 +14,11 @@
 // compiler (firmware/main/p4jit.c), on the host from hir/ours/gbt.js.
 //
 //   blocksOf(rom, rec) -> [block]                 rec = [[bank, pc, n], ...] (hir/p4/records.js)
-//   compileRegion(rom, rec, k, { L, tag, verify = true, clock }) -> { m, mfs, stats, ms }
+//   compileRegion(rom, rec, k, { L, tag, verify = true, clock }) -> { m, mfs, group, stats, ms }
 //       m: the optimised module (the region function and the two host functions); mfs: its allocated machine
-//       functions, in module order; ms: milliseconds per phase (build, o2, post, alloc) by clock() (default Date.now)
+//       functions, in module order; group: the decoded blocks (bank, pc, insns, maxcyc), in record order, which is
+//       the entry order of the region's switch (a dispatcher table entry for group[i] has entry i); ms: milliseconds
+//       per phase (build, o2, post, alloc) by clock() (default Date.now)
 const S = require('../../recomp/sm83.js');
 const D = require('../../recomp/discover.js');
 const R = require('../../recomp/regions.js');
@@ -75,7 +77,7 @@ function compileRegion(rom, rec, k, { L, tag, verify = true, clock = Date.now, p
   lap('post');
   const mfs = allocateModule(o, { layout: layout(o), verify });
   lap('alloc');
-  return { m: o, mfs, stats, ms };
+  return { m: o, mfs, group, stats, ms };
 }
 
 module.exports = { blocksOf, compileRegion };

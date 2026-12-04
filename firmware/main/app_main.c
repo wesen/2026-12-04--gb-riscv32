@@ -21,6 +21,11 @@
  *   cal info | cal list | cal run NAME [ITERS] [SIZE] [ARG] [MEM] | cal sweep NAME MEM | cal pipe
  *                                                    (GBRV-003) micro-benchmarks and counters for the cost model;
  *                                                    `run` also prints "#PERF {...}": core 1's counters over the run
+ *   (GBRV_P4JIT builds, GBRV-004 Stage 3, firmware/main/p4jit.c)
+ *   xmem [heap|iram]                                 generated code in the code cache, called (step a)
+ *   js bench | js eval CODE | js gc                  QuickJS in the p4c task (core 0)
+ *   p4 load | p4 compile K|A-B|all | p4 bg [SEL] | p4 status | p4 stop | p4 cache
+ *                                                    our compiler on the chip; engine p4 runs what it compiled
  */
 #include <inttypes.h>
 #include <stddef.h>
@@ -45,16 +50,21 @@
 #endif
 #include "kbd.h"
 #include "lcd.h"
+#ifdef GBRV_P4JIT
+#include "p4jit.h"
+#endif
 
 static const char *TAG = "gbrv";
 #define FRAME_US 16742.706 /* 70224 T-cycles at 4,194,304 Hz */
 
 static gb_t G; /* internal SRAM: the machine is hot */
-static int engine_book; /* compiled-code engine: 0 gcc, 1 book (RV32 image), 2 bookc, 3 ours, 4 oursc (apply_mode) */
-static const char *const engine_names[] = {"gcc", "book", "bookc", "ours", "oursc"};
+static int engine_book; /* compiled-code engine: 0 gcc, 1 book (RV32 image), 2 bookc, 3 ours, 4 oursc, 5 p4 (apply_mode) */
+static const char *const engine_names[] = {"gcc", "book", "bookc", "ours", "oursc", "p4"};
 static uint32_t cur_crc; /* the running ROM's CRC-32, which a program must match */
 /* the status line's name for compiled mode under the program engines (0 gcc, 3 ours, 4 oursc) */
-static const char *compiled_label(void) { return engine_book == 3 ? "OURS" : engine_book == 4 ? "OURS C" : "COMPILED"; }
+static const char *compiled_label(void) {
+  return engine_book == 3 ? "OURS" : engine_book == 4 ? "OURS C" : engine_book == 5 ? "P4" : "COMPILED";
+}
 static int cur_game = -1;
 static uint8_t *rom_copy;    /* the ROM in PSRAM */
 static uint8_t *miss_bits;   /* (bank, pc) where the dispatcher found no block, for hybrid recompilation */
@@ -177,6 +187,9 @@ static struct {
 static void on_miss(gb_t *g, uint32_t bank, uint16_t pc) {
   uint32_t off = bank * 0x4000u + (pc & 0x3fffu);
   if (miss_bits && off / 8 < miss_bits_n) miss_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
+#ifdef GBRV_P4JIT
+  p4_on_miss(bank, pc); /* the background compiler takes missed regions first */
+#endif
 }
 
 static void span_none(struct ppu *p, int y, int p0, int p1) {} /* for timing the CPU alone */
@@ -207,6 +220,9 @@ static const char *mode_name(void) {
  * lookup cache, whose entries point into the old program's tables (as gb_init leaves it). */
 static const gb_program *engine_program(const gbrv_game *gm) {
   if (!gm) return NULL;
+#ifdef GBRV_P4JIT
+  if (engine_book == 5) return p4_program(cur_crc); /* GBRV-004 Stage 3: the regions compiled on the chip */
+#endif
   const gb_program *p = engine_book == 3 ? gm->ours : engine_book == 4 ? gm->oursc : gm->prog;
   return p && p->rom_crc32 == cur_crc ? p : NULL;
 }
@@ -252,6 +268,9 @@ static int load_game(int i) {
   int rc = gb_init(&G, rom_copy, n, gm->prog);
   if (rc) { printf("gb_init failed: %d\n", rc); return rc; }
   cur_crc = gb_crc32(rom_copy, n);
+#ifdef GBRV_P4JIT
+  p4_set_game(gm->name, gm->rom_start, n, cur_crc);
+#endif
   if (gm->prog && gm->prog->rom_crc32 != gb_crc32(rom_copy, n)) {
     printf("program %s does not match its ROM; interpreting\n", gm->name);
     G.prog = NULL;
@@ -397,6 +416,9 @@ static void run_script(uint32_t frames, const char *keys, uint32_t seed, uint32_
   uint64_t t0 = esp_timer_get_time();
   for (uint32_t f = 1; f <= frames; f++) {
     gb_set_keys(&G, gb_script_keys(&sc, f));
+#ifdef GBRV_P4JIT
+    p4_drain(&G); /* regions the compiler finished meanwhile (p4 bg): installed between frames */
+#endif
     gb_run_frame(&G);
     if (every && f % every == 0) printf("#HASH %" PRIu32 " %08" PRIx32 " %" PRIu32 "\n", f, gb_frame_hash(&G), G.cyc);
     if ((f & 31) == 0) offer_frame();
@@ -441,7 +463,7 @@ static void command(char *line) {
     printf("mode %s\n", mode_name());
   } else if (!strcmp(c, "engine") && argc > 1) {
     engine_book = !strcmp(argv[1], "book") ? 1 : !strcmp(argv[1], "bookc") ? 2 : !strcmp(argv[1], "ours") ? 3
-                : !strcmp(argv[1], "oursc") ? 4 : 0;
+                : !strcmp(argv[1], "oursc") ? 4 : !strcmp(argv[1], "p4") ? 5 : 0;
     apply_mode(G.use_blocks || G.slice != NULL);
     printf("engine %s, mode %s\n", engine_names[engine_book], mode_name());
   } else if (!strcmp(c, "keys") && argc > 1) {
@@ -502,6 +524,11 @@ static void command(char *line) {
   } else if (!strcmp(c, "hold")) {
     kbd_hold();
     puts("i2c0 held between transactions; reboot or flash now");
+#ifdef GBRV_P4JIT
+  } else if (!strcmp(c, "xmem") || !strcmp(c, "js") || !strcmp(c, "p4")) {
+    p4_command(argc, argv);
+    p4_drain(&G);
+#endif
   } else if (!strcmp(c, "reboot")) {
     kbd_hold();
     printf("#OK reboot\n");
@@ -573,6 +600,9 @@ static void emu_task(void *arg) {
     uint8_t keys = kbd_gb_keys() | con_keys;
     if (press_left) { keys |= press_keys; press_left--; }
     gb_set_keys(&G, keys);
+#ifdef GBRV_P4JIT
+    if (p4_drain(&G)) status_dirty = 1;
+#endif
     uint64_t t0 = esp_timer_get_time();
     gb_run_frame(&G);
     uint64_t t1 = esp_timer_get_time();
@@ -612,6 +642,9 @@ void app_main(void) {
   tb = heap_caps_calloc(3, PPU_W * PPU_H, MALLOC_CAP_SPIRAM);
   assert(tb);
   kbd_start();
+#ifdef GBRV_P4JIT
+  p4_start();
+#endif
   xTaskCreatePinnedToCore(lcd_task, "lcd", 4096, NULL, 4, &lcd_h, 0);
   xTaskCreatePinnedToCore(emu_task, "emu", 16384, NULL, 5, NULL, 1);
 }
