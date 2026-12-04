@@ -17,3 +17,9 @@
   emit.js on random states. Against Track A's C path: +2.5% to +3.1% host instructions per frame and +6.7% to +7.1%
   RV32 text with narrow register locals; +5.0% to +6.7% and +22% to +28% printed after O2 (8-bit masks gcc cannot
   see through). B0.5 (the board) is open.
+- Track B Stage 1 on the host (hir/ours/asm.js, hir/ours/bits.js, hir/ours/rvmain.c, scripts 25-29): our regions
+  through the book's RV32 backend. The whole emulator runs as RV32IM in the book's interpreter: 8,000 frames identical
+  to our lists for SML, Metroid II and SML2. Region code runs +6.5% / +10.4% / +4.8% RV32 instructions against gcc's
+  C path, after four Host IR clean-ups (threading, add folding, known bits, sinking) and split offsets; the masks were a
+  small part. Text is +36% to +41% (saves around cold calls). Firmware engines `ours`/`oursc` for SML: built, not
+  flashed (B0.5, B1.3 open).

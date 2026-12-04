@@ -17,8 +17,8 @@
 - [x] Track B / B0.3: hir/ours/sem.js (lowering fork) and hir/ours/module.js (generator); unit test against emit.js on sample blocks <!-- t:t8se -->
 - [x] Track B / B0.4: hir/ours/print.js (toC + linkage) and tables; whole games: hash lists, lockstep, cachegrind +-5%, text +-10% <!-- t:l8lx -->
 - [ ] Track B / B0.5 BOARD: engine oursc: 8,000-frame hash list, bench (about 207 us for SML) <!-- t:6pzq -->
-- [ ] Track B / B1.1: hir/asm.js and hir/rv32 for our module: host-function map, global region symbols, jump tables only <!-- t:l0kq -->
-- [ ] Track B / B1.2: host check: runtime + Stage 1 code (rv32imf, no RVC) in the book's RV32 interpreter, 300 frames identical <!-- t:74lq -->
+- [x] Track B / B1.1: hir/asm.js and hir/rv32 for our module: host-function map, global region symbols, jump tables only <!-- t:l0kq -->
+- [x] Track B / B1.2: host check: runtime + Stage 1 code (rv32imf, no RVC) in the book's RV32 interpreter, 300 frames identical <!-- t:74lq -->
 - [ ] Track B / B1.3 BOARD: engine ours: hash list, bench, text size <!-- t:6i7x -->
 - [ ] Track B / B2.1: Stage 2a in C: global register variables, sibling-call chaining, an inline cache for RET; host and BOARD <!-- t:2aan -->
 - [ ] Track B / B2.2: if 2a pays: pinned registers, cross-region jtail and inline caches in our backend fork; GBRV-003 model; BOARD <!-- t:sxif -->

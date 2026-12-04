@@ -631,3 +631,221 @@ Rebuilt all three games in both printings (`15-ours-host-build.sh GAME`, then `-
 
 ### Remaining requirements and next action
 - Stage 1: hir/ours/asm.js (the book's backend for our module), the interpreter check, the 8-bit masks, firmware prep.
+
+## Step 10: Stage 1 — our module through the book's RV32 backend, checked in the book's RV32 interpreter
+
+The main agent asked for Stage 1 (guide §7.2, B1.1-B1.3, host only). I wrote a printer for our module through Phase
+B's allocation driver, a bare-metal build of our whole emulator for the book's RV32 interpreter, and a runner that
+compares every frame's hash line with our reference lists. SML's Stage 1 code passed at the first run: 300 frames,
+then all 8,000, identical, with the interpreter's calling-convention checks on. The book's backend runs about 22% more
+RV32 instructions in the regions than gcc's C path; 8-bit masks are a small part of that.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1. The main agent's message: "Please continue with Stage 1 (your §7.2,
+B1.1-B1.3), host only. [...] Wire the book's backend to our module [...] Produce a .S per game that assembles with
+riscv32-esp-elf-gcc (sizes, undefined symbols = only our runtime's). B1.2: the host check of the printed RV32 in the
+book's RV32 interpreter, against our hash lists or FullMachine [...] Remove the 8-bit masks, either with known-bits
+tracking in the backend or by narrow types. Report which you chose and why, with the size and instruction-count
+effect. Prepare, but do not flash, the firmware integration for SML as an `engine ours` [...] scripts from 25"
+**Assistant interpretation:** Print Stage 1 assembler, check it by running it, deal with the masks, prepare the board.
+**Inferred user intent:** Know whether our own backend path works and what it costs before any board time.
+**Commit (code):** pending
+
+### What I did
+- `hir/ours/asm.js`: `toAsmOurs` — `hir/rv32/index.js allocateModule` (the book's selection with symbols kept, its
+  allocator and clean-up), printed like `hir/asm.js` but with each region function global in `.text.<name>`, host
+  functions mapped to `gb_read_slow`/`gb_write_slow`, no data globals, jump tables in `.rodata.<file>.jt`.
+- `hir/ours/build.js --backend book [--norvc]`; `hir/ours/bits.js` (`--post fold,bits`, default for the book backend):
+  constant add chains folded, `and`s removed where known bits make them copies (forward analysis, OR-join, fixpoint).
+- `hir/ours/rvmain.c`: `rv_main(frames, no_blocks)` over the runtime, the ROM and per-frame keys in memory, hash
+  fields into `rv_out`; `memcpy`/`memset`/`memmove`/`memcmp` as byte loops (`-fno-tree-loop-distribute-patterns`).
+- Scripts: 25 (joypad bytes from `gb_script.c` natively), 26 (the RV32IM program: runtime + driver + tables + regions as
+  `ours`, `c` or `interp`; rv32i libgcc for `__ctzsi2`; text from 0x100, data after; checks for RVC), 27 (run in
+  `tools/host/rv32-interp.js` with `checks: true`, compare with `build/hir/ref`, instruction counts by part and, with
+  `mix`, the regions' dynamic mnemonic mix).
+
+### Why
+- The book's interpreter has no system calls and separate code and data spaces; a self-contained program that writes
+  its results to memory needs nothing but `run()`.
+- Known bits rather than narrow types: the book's IR has no types; adding them would change its IR and every pass.
+
+### What worked
+- `sml interp` 60 frames identical (29,614,742 RV32 instructions, 637 ms); `sml c` 300 frames identical; `sml ours`
+  300 frames identical, then 8,000: `sml ours: 8000 frames identical to the reference; 3041570473 RV32 instructions
+  (380196/frame: ... regions 19275)`; `sml c` 8,000 identical, regions 15,805/frame (+22.0% for Stage 1).
+- The first Stage 1 file assembles with the P4's flags; undefined: `gb_read_slow`, `gb_write_slow`.
+- Dynamic region mix, SML 300 frames, C vs Stage 1 per frame: addi 3,145 / 7,510, lw 2,282 / 3,694, sw 1,159 / 2,519,
+  lui 742 / 1,826, j 850 / 1,482, mv 1,062 / 1,473, zext.b 1,146 / 1,299.
+- fold + bits on SML (300 frames): regions 35,411 -> 34,117/frame (-3.7%), text 824,000 -> 812,372 bytes (rv32im);
+  statically on 2 files bits removes 87 `and`s (8 of them `andi 255`): -0.15%; fold collapses 4,845 add links: -1.2%.
+
+### What didn't work
+- First link: `undefined reference to '__ctzsi2'` (from `gb_service_interrupt`); no rv32im multilib exists, so the
+  link uses the rv32i libgcc (`-print-libgcc-file-name` with `-march=rv32i_zicsr_zifencei -mabi=ilp32`).
+- An edit command with CMake `${...}` text was refused by the worktree guard; done with the Edit tool.
+
+### What I learned
+- The masks are not Stage 1's problem: the book's backend inserts no zero-extensions of its own (gcc did, at joins), and
+  few of the IR's masks are redundant. The excess is elsewhere: tick additions computed on the fast path (they feed only
+  the slow calls), large `gb_t` offsets rebuilt per access (`li t3, 43123; add t3, a0, t3; lbu t3, 0(t3)`), no jump
+  threading of the constant npc after a conditional jump (`li s4, 16125; ... li t1, 16121; beq s4, t1, ...`), edge
+  copies printed as `addi rd, rs, 0`, and spills.
+
+### What was tricky to build
+- The interpreter's code space starts at 0: text is linked from 0x100 so no function pointer is NULL.
+
+### What warrants a second pair of eyes
+- `rvmain.c`'s memory routines are byte loops; `gb_init`'s `memset` of `gb_t` is slower than libc's but only counted
+  under `libc` (856 instructions per frame on average).
+
+### What should be done in the future
+- Stage 2 candidates, measured above: sink pure values into the one successor that uses them, split large offsets into
+  a shared upper part, thread constant block parameters through compare-only joins.
+
+### Code review instructions
+- `hir/ours/asm.js` against `hir/asm.js`; `hir/ours/bits.js` transfer functions; scripts 26 and 27.
+
+### Technical details
+- Interpreter speed: about 57-60 M instructions/s (3.04 G in 51.5 s), with checks and counts on.
+
+## Step 11: all three games pass B1.2; four cheap clean-ups take 15% off the region code; firmware engines ours/oursc
+
+With folding and known bits, Stage 1 ran all three games for 8,000 frames in the book's interpreter, identical to our
+lists. I then tried the cheap fixes Step 10 pointed at, measuring each on SML (300 frames, dynamic RV32 instructions
+in the regions), and kept all four. Split large `gb_t` offsets: 34,117 -> 32,855. Sink values into the only successor
+that uses them: -> 31,884. Thread edges whose constant arguments decide the next branch: -> 30,102. Against the C
+path's 25,980 that is +15.9%, down from +36.3% with no clean-up. I also prepared the firmware (engines `ours` and
+`oursc` for SML) and built it without flashing.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 10.
+**Assistant interpretation:** As Step 10.
+**Inferred user intent:** As Step 10.
+**Commit (code):** see the commit after this step ("GBRV-004 Stage 1: ...").
+
+### What I did
+- `hir/ours/module.js` `machineOf` `at()`: with `L.split12` (set by build.js for the book backend only) an offset
+  beyond 12 bits becomes `add %g, upper` (4 KB multiple) plus a 12-bit offset in the access; C output unchanged
+  (regenerated SML Stage 0 C: no difference).
+- `hir/ours/bits.js`: `sink` (pure values used only in one successor with one predecessor move there, repeatedly) and
+  `thread` (edges into compare-only blocks decided by constant arguments go past them); default for the book backend
+  `thread,fold,bits,sink`, then the book's `cfg`, `gvn`, `dce`.
+- Firmware: `gbrv_games.h` fields `ours`/`oursc`; `main/CMakeLists.txt` `GBRV_OURS_GAMES` (default sml) links
+  `build/games/GAME/{ours,oursc}-fw/` (region code, bank tables, `layout_check.c`); `app_main.c` engines `ours`, `oursc`
+  (same dispatcher, another `gb_program`; `use_program` empties the lookup cache; programs must match the ROM's CRC).
+- `hir/ours/gbt.js` `defines` and `layoutCheck` (static asserts of every offset); build.js `--tag`, `--defines`.
+- Scripts 28 (prepare `ours-fw`/`oursc-fw` with the firmware's `GBRV_DEFS`, optionally build into `build/fw` with
+  sdkconfig there), 29 (B1.1 sizes and undefined symbols per game).
+
+### Why
+- Each clean-up attacks a measured excess from Step 10's mix; each is a Host IR to Host IR pass, so it serves the
+  book's backend and needs no change to the book.
+
+### What worked
+- 8,000 frames, fold+bits (before the last three clean-ups), all identical:
+  - SML: ours 19,275 vs c 15,805 region instructions/frame (+22.0%);
+  - Metroid II: 23,675 vs 18,255 (+29.7%);
+  - SML2: 33,414 vs 29,151 (+14.6%).
+- SML 300 frames after each clean-up: split12 32,855 (text 790,632); sink 31,884 (782,588); thread 30,102
+  (775,552); all identical.
+- Firmware (`28-ours-firmware-prep.sh sml --build`, fold+bits configuration): `gbrv-p4.bin binary size 0x4abf30
+  bytes ... 0x3540d0 bytes (42%) free`; linked region text gcc 353,722, oursc 388,458, ours 515,304 bytes.
+
+### What didn't work
+- Threading at first broke SSA: `Error: Host IR: 2305 error(s) gbrv_sml_ours_r0/join78: br uses %2892 before its
+  definition`. The new edge made the skipped block stop dominating blocks that still used its values; fixed with a
+  reachability check (no block reachable from the target without passing the skipped block may use its values).
+
+### What I learned
+- After the clean-ups the remaining excess is mostly spills (SML 300 frames, per frame: lw 3,719 vs 2,282, sw 2,544 vs
+  1,159): register allocation over our large region functions, Stage 2's subject.
+- The firmware's region code is compiled with ESP-IDF's flags: oursc is +9.8% text there, against +6.9% at -O2.
+
+### What was tricky to build
+- Threading's safety condition (above). Values defined outside the skipped block can be passed on unchanged: they
+  dominate it, hence every predecessor.
+
+### What warrants a second pair of eyes
+- `app_main.c` swaps `G.prog` at run time; `gb_run_frame` must not keep anything else derived from the program.
+
+### What should be done in the future
+- Board (GBRV-003 owns it now): flash `build/fw` (app only), `engine gcc|oursc|ours`, 8,000-frame hash lists and
+  the bench for SML.
+
+### Code review instructions
+- `hir/ours/bits.js` (four passes), `hir/ours/module.js` `at()`, `firmware/main/app_main.c` `engine_program`.
+
+### Technical details
+- Final 8,000-frame numbers and per-game sizes: Step 12.
+
+## Step 12: final Stage 1 numbers — B1.1 and B1.2 pass on all three games
+
+With the final pipeline, the same checks ran on all three games: the RV32IM build (26), 8,000 frames in the book's
+interpreter (27), and per-game assembler for the firmware (29, RVC and relaxation). Every game is identical to our
+reference list, and the only undefined symbols are the runtime's two slow paths. The pipeline is the book's O2, then
+`thread,fold,bits,sink`, then the book's cfg/gvn/dce, with split offsets. Region code runs 4.8% to 10.4% more RV32
+instructions than gcc's, but its text is 36% to 41% larger: saves and copies around the slow-path calls, which rarely
+run.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 10.
+**Assistant interpretation:** As Step 10.
+**Inferred user intent:** As Step 10.
+**Commit (code):** see the commit after this step ("GBRV-004 Stage 1: ...").
+
+### What I did
+- `26-ours-rv32-elf.sh GAME ours` and `27-ours-rv32-check.js GAME ours 8000 mix` for the three games (the C path's runs
+  from Step 11 are unchanged: same runtime, same tables); `29-ours-asm-size.sh` after re-running 06 for the C sizes
+  (after b07076b); `22-ours-insn-mix.sh sml 265 book` (now takes a variant).
+- Merged main (GBRV-003 documents only: no code).
+
+### Why
+- B1.1 asks for a `.S` per game that assembles, with sizes and undefined symbols; B1.2 for the interpreter check.
+
+### What worked
+- 8,000 frames, all identical. Region RV32 instructions per frame, Stage 1 against C (fold+bits only, Step 11):
+  - SML 16,837 vs 15,805: +6.5% (was +22.0%);
+  - Metroid II 20,155 vs 18,255: +10.4% (was +29.7%);
+  - SML2 30,540 vs 29,151: +4.8% (was +14.6%).
+- Whole program per frame (runtime, PPU, hash and all), Stage 1 against C: SML 377,759 vs 376,727; Metroid II 406,971
+  vs 405,070; SML2 403,961 vs 402,572.
+- `29-ours-asm-size.sh`, region text with RVC before linking:
+  - SML 488,564 vs 358,230 bytes (+36.4%), jump tables 63,656 bytes, generated in 13 s;
+  - Metroid II 744,596 vs 533,890 (+39.5%), jump tables 85,760, 18 s;
+  - SML2 1,228,600 vs 872,402 (+40.8%), jump tables 106,048, 27 s.
+  - Undefined in every game: `gb_read_slow gb_write_slow`.
+
+### What didn't work
+- N/A
+
+### What I learned
+- Static mix, SML, all 265 regions: C 124,164 instructions, Stage 1 176,248; sw +20,047, lw +18,737, mv +11,214
+  (50,000 of the 52,084 extra). Dynamically lw/sw differ by about 1,100 per frame, so the extra text is mostly saves,
+  restores and copies around the slow calls. The book's allocator puts values that cross rare calls in caller-saved
+  registers and stores them around each call; gcc keeps the guest registers in callee-saved ones.
+- Jump tables (the `again` switch and the entry switch) are 13-17% on top of the text; gcc's tables are in `.rodata`
+  too and are not counted on its side either.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- The board will show whether +36-41% text costs more than the +5-10% instructions save; the P4's 16 KB I-cache makes
+  text size matter.
+
+### What should be done in the future
+- Stage 2: the allocator's choice for values that cross cold calls (callee-saved, or one save at the cold block's
+  entry), the jump tables' size, then the board.
+
+### Code review instructions
+- `build/ours/rv32elf/GAME-ours/summary.json` holds every number above (perFrame, mix).
+
+### Technical details
+- Interpreter runs: 44-48 s per 8,000 frames (about 65-70 M RV32 instructions/s).
+- Firmware rebuilt with the final pipeline (`28-ours-firmware-prep.sh sml --build`, not flashed): image 4,869,680
+  bytes; linked (relaxed) SML region text gcc 353,722, oursc 388,458 (+9.8%), ours 486,336 bytes (+37.5%).
+- For the board (B0.5, B1.3), once GBRV-003 releases it: flash `build/fw` (app only, partition table unchanged); on
+  the console `engine ours` (or `oursc`, `gcc`); GBRV-002 `scripts/24-board-hash-list.py sml ours compiled
+  build/hir/ref/sml-compiled.txt 8000`; `tools/gbrv.py bench` keeps the engine set on the console. If that firmware
+  is built with GBRV_DEFS (GBRV-003 uses GB_HRAM_ALIGN=4), run 28 with the same GBRV_DEFS: `layout_check.c` fails the
+  build otherwise.

@@ -1054,6 +1054,18 @@ selection, allocation and printing end to end, including every call between our 
 **BOARD.** `engine ours` (the backend's image) next to `gcc` and `oursc`, all on one firmware: hash list, bench, text
 size. **Expectation:** probably slower than gcc, as on the book's module; how much slower is the measurement.
 
+> **As built (host; diary `log/02` Steps 10-11).** `hir/ours/asm.js` prints the module through Phase B's allocation
+> driver; `hir/ours/build.js --backend book`. The host check runs the *whole* emulator in the interpreter instead of
+> loading segments beside the book's FullMachine: runtime, `hir/ours/rvmain.c`, tables and regions as one RV32IM
+> program (`-march=rv32im`, no F needed; rv32i libgcc), every frame's hash line written to memory and compared with
+> our reference lists (scripts 25-27). It also counts executed instructions per part of the program, which makes it a
+> host-side measure of the backend. All three games: 8,000 frames identical. Region code runs +6.5% (SML), +10.4%
+> (Metroid II), +4.8% (SML2) RV32 instructions against gcc's, after four Host IR clean-ups in `hir/ours/bits.js`
+> (threading constant npc past compare-only joins, folding tick chains, known-bits mask removal, sinking slow-path
+> values) and split large `gb_t` offsets; without them +22-30%. The 8-bit masks were a small part. Text is +36-41%:
+> saves and copies around the cold slow-path calls (Steps 11-12). The firmware has `engine ours` and `engine oursc`
+> for SML (scripts/28; built, not flashed).
+
 ### 7.3 Stage 2: backend work — pinned registers, chaining, inline caches
 
 **Why only here can an own compiler win.** gcc compiles one region function at a time. Between functions it must

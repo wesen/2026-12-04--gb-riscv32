@@ -114,8 +114,22 @@ function regionsModule(rom, groups, firstIndex, byKey, L, name) {
 // specialize() for constant WRAM/HRAM addresses), and the specification's locations (registers in locals).
 function machineOf(fb, g, L, fname) {
   const K = (k) => fb.const(k);
-  const ld = (w, r, off) => fb.load(w, r, g, { off });
-  const st = (w, r, off, v) => fb.store(w, r, g, v, { off });
+  // L.split12 (set for the book's backend): an offset beyond a 12-bit immediate is written as %g + upper (a multiple
+  // of 4 KB: one lui, and one add the passes can share) and a 12-bit lower part in the access itself; the book's
+  // selection otherwise builds the whole offset (lui, addi, add) at every access. gcc does this itself.
+  const at = (off) => {
+    if (!L.split12 || (off >= -2048 && off < 2048)) return [g, off];
+    const hi = ((off + 0x800) & ~0xfff) >>> 0;
+    return [fb.add(g, K(hi)), off - hi];
+  };
+  const ld = (w, r, off) => {
+    const [b, o] = at(off);
+    return fb.load(w, r, b, { off: o });
+  };
+  const st = (w, r, off, v) => {
+    const [b, o] = at(off);
+    return fb.store(w, r, b, v, { off: o });
+  };
   const ptrShift = L.ptr === 8 ? 3 : 2;
   const guarded = (table, a) => {
     // the page's pointer: its low 32 bits (on the host the whole pointer: every guest memory lies below 4 GB)
