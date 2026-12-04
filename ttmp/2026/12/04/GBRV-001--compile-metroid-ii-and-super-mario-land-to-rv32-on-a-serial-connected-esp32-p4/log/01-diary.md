@@ -374,3 +374,83 @@ controller.
 ### Technical details
 - unpaced 6000-frame runs (µs/frame, compiled vs interp): metroid2 876.5 / 955.9; sml 907.6 / 788.0;
   sml2 1308.5 / 1115.7. Final hashes equal across modes and machines: 8765ecc5, f788b9ff, 7aac6b31.
+
+## Step 6: Where the time goes on the board, and how fast the panel can be fed
+
+The user asked whether the board runs in real time, whether it draws to the display, and whether SPI can be
+faster. I added a renderer that draws nothing, to separate CPU time from drawing time, and LCD measurement modes:
+the SPI clock can be changed at run time, only changed lines are sent, and a forced full redraw measures the panel's
+ceiling.
+
+The CPU split changed the picture of the earlier "compiled is slower" result: the book's `words` span renderer costs
+about 500-600 µs per frame on the P4, as much as or more than the whole CPU emulation. Feeding the panel, by
+contrast, is limited only by the SPI clock: a full 2x picture takes 37.3 ms at 40 MHz and 18.9 ms at 80 MHz.
+
+### Prompt Context
+**User prompt (verbatim):** "is this supposed to be realtime, or are you just jumping around?"; "is it sending to
+the display?"; "it looks good, can SPI be faster?"; "yes, look at I think otpimization work in ds-js-os or
+potentially /home/manuel/workspaces/2025-12-21/echo-base-documentation/esp32-s3-m5"; "or writeups in
+~/code/wesen/go-go-golems/go-go-parc"
+**Assistant interpretation:** Explain pacing, confirm the LCD path, make the panel faster using prior measurements.
+**Inferred user intent:** Smooth, full-rate picture on the PicoCalc.
+**Commit (code):** 72c06d9 — "Firmware: dirty-line LCD updates, run-time SPI clock, measurement modes; bench tool"
+
+### What I did
+- Answers: normal play is paced to 59.73 Hz (`fps` 59.5-59.7 in every status line); the `run`/`compare`
+  commands run unpaced (12-21x real time), and during those the LCD shows every 32nd frame, which looks like
+  jumping. `stats` showed `lcd_fps` 19.9, so the display is being fed.
+- `renderer none` (a span function that draws nothing), `tools/gbrv.py bench GAMES FRAMES RENDERERS`.
+- `lcd.c`: `lcd_draw_gb` compares each Game Boy line with the last picture and sends runs of changed lines (gaps of
+  up to 3 unchanged lines merged into the run); `lcd_set_hz` removes and re-adds the SPI device.
+- `app_main.c`: `lcd mhz N`, `lcd full on|off`; stats gained `lcd_lines`, `lcd_khz`, `lcd_us`.
+- Subagent `lcd-speed-survey` (log/05) reads the prior P4/PicoCalc display work in esp32-s3-m5, ds-js-os and the
+  go-go-parc vault.
+- A fork writes the vault report (log/06).
+
+### Why
+- Without separating CPU and drawing, compiled-vs-interpreted comparisons on the board mix two costs.
+
+### What worked
+- bench, 3000 frames, seed 77 (µs/frame; compiled / interp):
+
+  | game | words | none (CPU only) | ref |
+  |---|---|---|---|
+  | metroid2 | 910.7 / 990.2 | 305.2 / 457.5 | 2333.6 / 2433.6 |
+  | sml | 947.8 / 803.1 | 414.6 / 323.9 | 2233.6 / 2104.2 |
+  | sml2 | 1172.8 / 1138.6 | 585.6 / 645.2 | 2494.2 / 2491.6 |
+
+  Hashes equal between compiled and interp in every row (`none` gives the blank-frame hash ba80e5c5).
+- Full redraw (`lcd full on`), paced Metroid II title: 40 MHz 37,344 µs per picture (19.8 fps); requested 53 →
+  actual 48 MHz 31,194 µs; 60 MHz 25,058 µs; 80 MHz 18,907 µs. Wire time for 184,320 bytes is 36.9 / 30.7 / 24.6 /
+  18.4 ms, so the overhead is about 0.5 ms per picture. Above 40 MHz the LCD rate sits at ~29.8 fps because a
+  picture longer than one frame (16.7 ms) makes the LCD task skip every other offered frame.
+
+### What didn't work
+- The first bench reported `renderer` names as garbage after the first row: `set_renderer` stored a pointer to the
+  console line buffer (`renderer_name = name`), which the next command overwrote. Fixed with string constants.
+- My first scrolling measurement was noise: Mario died during the 6 s window (shot showed MARIO x02), so the scene
+  scrolled only part of the time (`lcd_lines` 3-16).
+
+### What I learned
+- CPU-only, compiled code beats the interpreter on Metroid II (-33%) and SML2 (-9%) but loses on SML (+28%). SML has
+  the shortest blocks (mean 2.57 instructions), consistent with dispatch overhead per block.
+- The `words` renderer costs ~500-600 µs per frame on the P4; drawing is now the largest single cost. A PIE
+  renderer is the most valuable CPU optimisation.
+- The SPI clock is derived from the 480 MHz SPLL by an integer divider: 80, 60, 48, 40 MHz are reachable.
+
+### What was tricky to build
+- Measuring the panel's ceiling needs every line to change; `lcd full on` invalidates the cached picture first.
+
+### What warrants a second pair of eyes
+- 80 MHz picture quality must be checked by eye (ds-js-os once saw ghosting at 80 MHz). The board was left at
+  80 MHz running SML for the user to look at.
+
+### What should be done in the future
+- 60 fps with full 2x redraws needs < 16.7 ms per picture: at 80 MHz that is 167,000 bytes, so either fewer bytes
+  (RGB444 if the ST7365P accepts COLMOD 12-bit, or fewer doubled lines) or rely on dirty lines.
+
+### Code review instructions
+- `firmware/main/lcd.c` `lcd_draw_gb`, `send_lines`; `python3 -I tools/gbrv.py cmd lcd full on` then `stats`.
+
+### Technical details
+- Board state left: firmware 72c06d9, `lcd mhz 80`, game sml.
