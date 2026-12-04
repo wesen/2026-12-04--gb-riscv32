@@ -15,7 +15,8 @@
  *     --monkey SEED:START   seeded random key segments from frame START on (for profiling runs)
  *     --sav FILE            load cartridge RAM from FILE if it exists, write it back at exit
  *   sound (GBRV-005; the unit runs in every mode, these choose what is done with its samples):
- *     --sound on|off        off: the unit keeps its state but makes no samples (default on)
+ *     --sound on|off|lazy|none  off: the unit keeps its state but makes no samples (default on); lazy (GBRV-008): the
+ *                           LAZY access unit alone, no log, no samples; none: no unit (GB_APU_NONE), a measurement
  *     --wav FILE            write every sample to FILE (16-bit stereo, 32,768 Hz), times --wav-gain (default 32)
  *     --sound-hash          print {"sframe":F,"shash":H,"scum":C,"n":N}: FNV-1a of frame F's N samples, and of all
  *                           samples so far (gb_apu_hash chained; the firmware's "#SND F H C N" lines)
@@ -145,6 +146,12 @@ static void split_probe(gb_t *g) {
     split_probes++;
     if (x != y) split_differs("probe", g->cyc, addr, x, y);
   }
+  /* the NR52 read brought both copies to g->cyc: everything the LAZY unit keeps must be the full unit's (not the
+   * envelopes or the timers, which it does not keep) */
+  int same = !memcmp(a.r, b.r, sizeof a.r) && a.step == b.step && a.seq_at == b.seq_at && a.base == b.base &&
+             a.sweep_t == b.sweep_t && a.sweep_on == b.sweep_on && a.shadow == b.shadow;
+  for (int i = 0; i < 4; i++) same = same && a.ch[i].on == b.ch[i].on && a.ch[i].len == b.ch[i].len;
+  if (!same) split_differs("state", g->cyc, 0, a.step, b.step);
 }
 
 static void on_sound(gb_t *g, char kind, uint32_t cyc, uint16_t addr, uint8_t v) {
@@ -398,7 +405,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--no-blocks")) no_blocks = 1;
     else if (!strcmp(a, "--step")) step = 1;
     else if (!strcmp(a, "--lockstep")) lockstep = 1;
-    else if (!strcmp(a, "--sound") && v) { sound_off = !strcmp(v, "off"); i++; }
+    else if (!strcmp(a, "--sound") && v) { sound_off = !strcmp(v, "off") ? GB_APU_MUTE : !strcmp(v, "lazy") ? GB_APU_LAZY : !strcmp(v, "none") ? GB_APU_NONE : GB_APU_PLAY; i++; }
     else if (!strcmp(a, "--wav") && v) { wav = v; i++; }
     else if (!strcmp(a, "--wav-gain") && v) { wav_gain = atoi(v); i++; }
     else if (!strcmp(a, "--sound-hash")) sound_hash = 1;
@@ -469,7 +476,7 @@ int main(int argc, char **argv) {
     g->snd.mute = GB_APU_LAZY;
     g->snd.log = &split_log;
     gb_apu_log_put(&split_log, g->snd.seq_at, GB_APU_EV_RESET, 0); /* right after gb_reset: unit time = runtime time */
-    gb_apu_log_put(&split_log, g->cyc, GB_APU_EV_MUTE, sound_off ? GB_APU_MUTE : GB_APU_PLAY);
+    gb_apu_log_put(&split_log, g->cyc, GB_APU_EV_MUTE, sound_off == GB_APU_PLAY ? GB_APU_PLAY : GB_APU_MUTE);
     if (split_check) g->on_sound = on_sound;
   }
   if (lockstep) { shadow = malloc(sizeof *shadow); g->on_block = on_block; }

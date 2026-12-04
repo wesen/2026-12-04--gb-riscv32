@@ -7,7 +7,8 @@
  *
  * Buffers: 6 DMA buffers of 256 stereo samples (6 KB internal RAM), 47 ms. A waiting write blocks while all are full,
  * which paces the emulator by the audio clock; on_sent counts the buffers the hardware finished (the true rate),
- * on_send_q_ovf the times it found none written (an underrun: with auto_clear it plays zeros).
+ * on_send_q_ovf the times it found none written (an underrun: with auto_clear it plays zeros). Since GBRV-008 the
+ * writer is the snd task on core 0 (snd0.c), and the emulator waits on it; with `sound path 1`, the emulator itself.
  */
 #include "sound.h"
 
@@ -30,7 +31,9 @@ static i2s_chan_handle_t tx;
 static int ready, enabled, volume = 8;
 static volatile uint32_t sent_bufs, underruns;
 static uint32_t accepted, dropped, write_us_max;
+static uint64_t conv_cyc, write_cyc; /* (GBRV-008) the calling core's cycles converting, and in i2s_channel_write */
 static int16_t pcm[2 * CHUNK]; /* internal RAM: the driver copies it into the DMA buffers */
+static inline uint32_t rd_cycle(void) { uint32_t v; __asm__ volatile("csrr %0, mcycle" : "=r"(v)); return v; }
 
 static bool IRAM_ATTR on_sent(i2s_chan_handle_t h, i2s_event_data_t *e, void *u) {
   sent_bufs++;
@@ -88,6 +91,7 @@ uint32_t sound_play(const uint32_t *s, uint32_t n, int wait) {
   uint32_t done = 0;
   while (done < n) {
     uint32_t k = n - done < CHUNK ? n - done : CHUNK;
+    uint32_t c0 = rd_cycle();
     for (uint32_t i = 0; i < k; i++) { /* -480..480 x 64 at most: no clipping */
       uint32_t w = s[done + i];
       pcm[2 * i] = (int16_t)((int16_t)(w & 0xffff) * gain);
@@ -95,7 +99,11 @@ uint32_t sound_play(const uint32_t *s, uint32_t n, int wait) {
     }
     size_t bytes = 0;
     int64_t t0 = wait ? esp_timer_get_time() : 0;
+    uint32_t c1 = rd_cycle();
     i2s_channel_write(tx, pcm, 4 * k, &bytes, wait ? 200 : 0);
+    uint32_t c2 = rd_cycle();
+    conv_cyc += c1 - c0;
+    write_cyc += c2 - c1; /* waiting included when wait is set */
     if (wait) {
       uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
       if (us > write_us_max) write_us_max = us;
@@ -136,9 +144,12 @@ void sound_get_stats(sound_stats_t *st) {
   st->buf_frames = DMA_FRAMES;
   st->underruns = underruns;
   st->write_us_max = write_us_max;
+  st->conv_cyc = conv_cyc;
+  st->write_cyc = write_cyc;
 }
 
 void sound_clear_stats(void) {
   accepted = dropped = write_us_max = 0;
   sent_bufs = underruns = 0;
+  conv_cyc = write_cyc = 0;
 }

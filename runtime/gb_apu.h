@@ -29,6 +29,9 @@ extern "C" {
 #define GB_APU_PLAY 0
 #define GB_APU_MUTE 1
 #define GB_APU_LAZY 2
+/* NONE (GBRV-008, a measurement only: the cost floor of any unit): writes stored, nothing else; NR52 reads show no
+ * channel on, so a game that reads it may run differently. Leave it by a reset (gb_init). */
+#define GB_APU_NONE 3
 
 /* ---- the log (GBRV-008 design doc §9.1): every call that moves sound time, with the runtime time it was given, so that
  * another unit (on core 0) replays exactly the same calls. op 0x00-0x2f: a write of v to 0xFF10 + op. */

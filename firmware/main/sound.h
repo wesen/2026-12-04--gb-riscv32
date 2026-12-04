@@ -26,6 +26,8 @@ typedef struct {
   uint32_t sent_bufs, buf_frames; /* DMA buffers the hardware finished, samples per buffer */
   uint32_t underruns;          /* times the hardware ran out of written buffers (it then plays zeros) */
   uint32_t write_us_max;       /* the longest a waiting write blocked */
+  uint64_t conv_cyc, write_cyc; /* (GBRV-008) cycles of the calling core converting, and in i2s_channel_write (copy,
+                                   and waiting for room when the write waits) */
 } sound_stats_t;
 void sound_get_stats(sound_stats_t *st);
 void sound_clear_stats(void);

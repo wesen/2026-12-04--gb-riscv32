@@ -42,7 +42,7 @@ set(GBRV_TITLE_metroid2 "Metroid II - Return of Samus")
 set(GBRV_TITLE_sml "Super Mario Land")
 set(GBRV_TITLE_sml2 "Super Mario Land 2 - 6 Golden Coins")
 
-set(srcs app_main.c lcd.c kbd.c sound.c console.c calibrate.c calibrate_k.S
+set(srcs app_main.c lcd.c kbd.c sound.c snd0.c console.c calibrate.c calibrate_k.S
     ${RT}/gb_core.c ${RT}/gb_ppu.c ${RT}/gb_interp.c ${RT}/gb_run.c ${RT}/ppu_span.c ${RT}/gb_script.c
     ${RT}/gb_apu.c)
 if(EXISTS "${RT}/ppu_span_pie.c")
