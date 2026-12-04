@@ -75,3 +75,11 @@ Routine, successful checkpoints (a publish, a validation with no surprises) may 
   `agentstore`, `files` FAT) so the user's `/files` data survives; flash only the app when possible
   (`idf.py app-flash`). Never pass `--force` to override a chip-revision mismatch.
 - Only one process may open the serial port at a time. Close monitors before flashing.
+
+## Sharing the board between agents
+
+Several agents may work at once (each in its own git worktree), but there is one PicoCalc. Before any use of the
+serial port or flashing, take the lease: `tools/board-lock.sh acquire <your-role>`; when the session is over (at most
+about 30 minutes), `tools/board-lock.sh release <your-role>`. Flash your own firmware at the start of each session;
+never assume the board still runs what you left on it. Do not hold the lease while doing host-only work. If the
+keyboard wedges (I2C NACKs) the PicoCalc needs a power cycle by the user: release the lease and report it.

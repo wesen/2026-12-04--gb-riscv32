@@ -20,14 +20,21 @@ const { OFF, WIDTH } = require('./runtime.js');
 const PRIVATE = (machine, a, dir) =>
   S.effectOf(machine, a, dir).cls === 'private';
 
+// fb.locAt(name): the address of a location given as a value, for code that
+// is told which register it works on (lib/hir/compact.js); fb.constAt: a map
+// from constant nodes to the values that stand for them
 function emitExpr(fb, e) {
   switch (e.k) {
     case 'const':
+      if (fb.constAt && fb.constAt.has(e)) return fb.constAt.get(e);
       return fb.const(e.v);
-    case 'loc':
+    case 'loc': {
+      const at = fb.locAt && fb.locAt(e.name);
+      if (at !== undefined) return fb.load(WIDTH(e.name), 'state', at);
       return fb.load(WIDTH(e.name), 'state', fb.gaddr('st'), {
         off: OFF[e.name],
       });
+    }
     case 'tmp':
       return fb.lget(`t_${e.name}`);
     case 'imm':
@@ -94,11 +101,17 @@ function emitStmts(fb, ss, opts = {}, path = 'body') {
       case 'let':
         fb.lset(`t_${s.t}`, emitExpr(fb, s.e));
         break;
-      case 'set':
-        fb.store(WIDTH(s.name), 'state', fb.gaddr('st'), emitExpr(fb, s.e), {
-          off: OFF[s.name],
-        });
+      case 'set': {
+        // the address first, then the value, as the code always emitted them
+        const at = fb.locAt && fb.locAt(s.name);
+        if (at !== undefined)
+          fb.store(WIDTH(s.name), 'state', at, emitExpr(fb, s.e));
+        else
+          fb.store(WIDTH(s.name), 'state', fb.gaddr('st'), emitExpr(fb, s.e), {
+            off: OFF[s.name],
+          });
         break;
+      }
       case 'ifetch':
         if (fetch === 'read') {
           const pc0 = fb.lget('pc0'),

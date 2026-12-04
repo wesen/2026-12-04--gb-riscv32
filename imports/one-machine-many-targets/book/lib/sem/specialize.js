@@ -8,6 +8,8 @@
 //   opts.maxInstrs  stop after this many instructions (default 32)
 //   opts.eager      write each location when the template writes it, instead of once at the exit
 //   opts.known      { location: value } known at the start, besides PC
+//   opts.codeAt(pc) code outside static memory to specialize anyway, its bytes from code.read (Chapter 13's code in
+//                   RAM, which a guard checks before the block runs); data read there stays dynamic
 // What is known (static): PC, the instruction bytes, every byte read from ROM at a constant address, and every value
 // computed from those alone. Everything else is dynamic. A location's value lives in the specializer's environment
 // until the block ends; the residual program writes each changed location once, at the exit.
@@ -160,7 +162,7 @@ function specializeBlock(machine, code, pc0, opts = {}) {
   while (instrs.length < maxInstrs) {
     const pc = env.get('PC');
     if (pc.k !== 'const') { end = 'PC unknown'; break; }
-    if (!isStatic(pc.v)) { end = 'code not in static memory'; break; }
+    if (!isStatic(pc.v) && !(opts.codeAt && opts.codeAt(pc.v))) { end = 'code not in static memory'; break; }
     // opts.stopAt: addresses where a block must end, so that each block is a basic block (Chapter 8)
     if (instrs.length && opts.stopAt && opts.stopAt.has(pc.v)) { end = 'leader'; break; }
     // the guest state before this instruction, as the residual program holds it, and the M-cycles the block has

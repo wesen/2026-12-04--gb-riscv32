@@ -152,4 +152,10 @@ module.exports = [
   ['training run', 'training runs?'],
   ['heat', 'heat'],
   ['compilation region', 'compilation regions?'],
+  ['template shape', 'template shapes?'],
+  ['APU', 'APUs?'],
+  ['LFSR', 'LFSRs?|linear-feedback shift registers?'],
+  ['frame sequencer', 'frame sequencers?'],
+  ['DAC', 'DACs?'],
+  ['run (of samples)', 'run', { order: false }],
 ];

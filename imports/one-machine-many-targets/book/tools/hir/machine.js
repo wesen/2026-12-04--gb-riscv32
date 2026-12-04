@@ -15,6 +15,10 @@
 //               as machine.js writes them, then with each of the three
 //               speedups of §13.5 added, and the templates engine for
 //               comparison; with where the instructions went
+//   code        the bytes of the whole machine's code, and the code and cost
+//               when only the hottest groups are compiled
+//   compact     the same with the compact interpreter (lib/hir/compact.js),
+//               and with the code the training run saw in HRAM compiled
 //   draw        the same run, with Chapter 12's C renderers drawing every span
 //
 //   node tools/hir/machine.js         writes checks/out/hir-machine.json
@@ -176,6 +180,33 @@ function coverage(rom, plain) {
   };
 }
 
+// the bytes of each part of an image: the groups' functions, `run` with the
+// interpreter the passes inlined into it, and the devices and the rest
+function codeParts(rom, opts) {
+  const img = compile(P.optimize(D.machine(rom, opts), P.O2).m);
+  const at = Object.entries(img.funcs).sort((a, b) => a[1] - b[1]);
+  const out = {
+    groups: 0,
+    run: 0,
+    handlers: 0,
+    devices: 0,
+    total: img.text.length,
+  };
+  at.forEach(([name, a], i) => {
+    const size = (i + 1 < at.length ? at[i + 1][1] : img.text.length) - a;
+    out[
+      /^rgn_/.test(name)
+        ? 'groups'
+        : name === 'run'
+          ? 'run'
+          : /^(h_\d+|rd_i|wr_i)$/.test(name)
+            ? 'handlers'
+            : 'devices'
+    ] += size;
+  });
+  return out;
+}
+
 function measure(rom) {
   const tr = GM.train(rom, TRAIN, TRAIN_FRAMES);
   const overlapping = GM.gameBlocks(rom, tr),
@@ -229,6 +260,36 @@ function measure(rom) {
   out.machine.lines = playMachine(rom, { ...R, dma: false });
   out.machine.all = playMachine(rom, R);
   out.machine.templates = playMachine(rom, {});
+  // the code: where it goes in the full build, and how much is left when only
+  // the hottest groups are compiled
+  out.code = { parts: codeParts(rom, R) };
+  for (const share of [0.9, 0.99, 0.999, 1]) {
+    const hot = GM.hottest(g32, tr, share);
+    out.code[share] = {
+      groups: hot.length,
+      ...playMachine(rom, { ...R, groups: hot }),
+    };
+  }
+  // §13.6: the compact interpreter, alone and under the regions, and the code
+  // the training run saw in HRAM compiled too; the hottest groups of that,
+  // with the word renderer drawing
+  const C = { compact: true };
+  out.compact = { interp: playMachine(rom, C) };
+  out.compact.interp.parts = codeParts(rom, C);
+  out.compact.regions = playMachine(rom, { ...R, ...C });
+  const blksR = GM.gameBlocks(rom, tr, { basic: true, ram: true }),
+    gR = GM.groupsOf(blksR, tr, 32),
+    RR = { engine: 'regions', blocks: blksR, compact: true };
+  out.compact.ramBlocks = [...blksR.keys()].filter(
+    (k) => +k.split(':')[1] >= 0x8000 && blksR.get(k),
+  ).length;
+  out.compact.ram = playMachine(rom, { ...RR, groups: gR });
+  out.compact.ram.parts = codeParts(rom, { ...RR, groups: gR });
+  out.compact.hot = playMachine(
+    rom,
+    { ...RR, groups: GM.hottest(gR, tr, 0.999) },
+    SP.renderer('ppu_span_words'),
+  );
   for (const fn of ['ppu_span_ref', 'ppu_span_words', 'ppu_span_vec'])
     out.draw[fn] = playMachine(rom, R, SP.renderer(fn)).draw;
   return out;

@@ -50,10 +50,11 @@ const MODULES = ['lib/sem/core.js', 'lib/sem/fold.js', 'lib/sem/effects.js', 'li
 const ALIASES = { 'book:sem': 'lib/sem/core.js', 'book:sem/fold': 'lib/sem/fold.js', 'book:sem/effects': 'lib/sem/effects.js', 'book:sm83': 'lib/sm83/spec.js', 'book:sm83/independent': 'lib/sm83/independent.js', 'book:sm83/step': 'lib/sm83/step.js', 'book:gb/asm': 'lib/gb/asm.js', 'book:gb/machine': 'lib/gb/machine.js', 'book:gb/programs': 'lib/gb/programs.js', 'book:sem/specialize': 'lib/sem/specialize.js', 'book:gb/bench': 'lib/gb/bench.js', 'book:ir': 'lib/ir/ir.js', 'book:ir/passes': 'lib/ir/passes.js', 'book:ir/emitc': 'lib/ir/emitc.js', 'book:ir/rewrite': 'lib/ir/rewrite.js', 'book:ir/egraph': 'lib/ir/egraph.js', 'book:ir/opt': 'lib/ir/opt.js', 'book:host/rv32': 'lib/host/rv32sel.js', 'book:host/wasm': 'lib/host/wasm.js', 'book:sem/frames': 'lib/sem/frames.js', 'book:host/jit-data': 'lib/host/jit-data.js', 'book:static/discover': 'lib/static/discover.js', 'book:gb/disc': 'lib/gb/disc.js', 'book:targets/pixels': 'lib/targets/pixels.js' };
 
 // ------------------------------------------------------------------ the compiler's source, for the code view
-// Every file of the book's compiler (Chapters 9 to 11), of Chapter 12's renderers, and of the tools that measure it, as text the reader shows
+// Every file of the book's compiler (Chapters 9 to 11), of Chapter 12's renderers, of Chapter 14's sound unit, and of the tools that measure
+// them, as text the reader shows
 // with line numbers; the library modules above are shown too. Nothing here is run in the page.
-const CODE_DIRS = ['lib/hir', 'lib/hir/rv32', 'tools/hir', 'lib/ppu', 'tools/ppu', 'tools/ppu/shim'];
-const CODE_FILES = ['tools/host/rv32-interp.js'];
+const CODE_DIRS = ['lib/hir', 'lib/hir/rv32', 'tools/hir', 'lib/ppu', 'tools/ppu', 'tools/ppu/shim', 'lib/apu', 'tools/apu'];
+const CODE_FILES = ['tools/host/rv32-interp.js', 'lib/gb/full.js', 'lib/gb/apu.js', 'lib/gb/games.js', 'lib/gb/tune.js'];
 function code() {
   const out = {};
   for (const d of CODE_DIRS) for (const f of fs.readdirSync(path.join(root, d)).filter((x) => /\.(js|c|h)$/.test(x)).sort()) out[`${d}/${f}`] = read(`${d}/${f}`);
@@ -70,7 +71,7 @@ function page(book) {
 <title>One Machine, Many Targets</title>
 <style>${css}</style></head>
 <body>
-<header class="hb-bar"><div class="brand">One Machine, Many Targets <i>preface, Chapters 1 to 13 and Appendix A</i></div><div class="where" id="where"></div></header>
+<header class="hb-bar"><div class="brand">One Machine, Many Targets <i>preface, Chapters 1 to 14 and Appendix A</i></div><div class="where" id="where"></div></header>
 <div class="hb">
 <nav class="hb-nav" id="nav" aria-label="Contents"></nav>
 <main class="hb-main" id="main"><div class="doc hb-prose"><p>Loading the book…</p></div></main>

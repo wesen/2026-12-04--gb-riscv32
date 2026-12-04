@@ -1,11 +1,11 @@
 'use strict';
-// checks/14-appendix.js: the appendix is generated (tools/appendix.js); generate it again and compare, and check that
+// checks/15-appendix.js: the appendix is generated (tools/appendix.js); generate it again and compare, and check that
 // every glossary term was found with its defining sentence and that the table holds every engine's measured cost.
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..');
 const A = require('../tools/appendix.js');
-const md = fs.readFileSync(path.join(root, 'chapters/14-appendix.md'), 'utf8');
-assert.equal(md, A.appendix(), 'chapters/14-appendix.md is stale: run node tools/appendix.js');
+const md = fs.readFileSync(path.join(root, 'chapters/15-appendix.md'), 'utf8');
+assert.equal(md, A.appendix(), 'chapters/15-appendix.md is stale: run node tools/appendix.js');
 const G = A.glossary(), GLOSSARY = require('../harness/glossary.js');
 assert.equal(G.length, GLOSSARY.length);
 for (const g of G) {
@@ -15,7 +15,7 @@ for (const g of G) {
 }
 // the bold terms the term-order rule leaves out are still defined in bold where the glossary says
 for (const [term, spell, opts] of GLOSSARY) if (opts && opts.order === false && !opts.def) assert.ok(G.find((g) => g.term === term).sentence.includes('**'), term);
-assert.equal(A.apis().length, 13);
+assert.equal(A.apis().length, 14);
 // every name A.2 lists exists in the file its bullet names, or somewhere in lib/ and tools/ when it names none
 {
   const files = [], walk = (d) => { for (const f of fs.readdirSync(d)) { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) walk(p); else if (/\.(js|mjs|c)$/.test(f)) files.push(p); } };
