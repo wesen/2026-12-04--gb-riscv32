@@ -70,6 +70,12 @@ const emptyProfile = () => ({ executed: new Set(), leaders: new Set(), heat: new
 function discover(rom, profile, { maxInsns = 400000 } = {}) {
   const read = readerOf(rom), nbanks = rom.length / 0x4000;
   const insns = new Map(), leaders = new Set(), work = [], stats = { illegal: 0, overlaps: 0, rstStops: 0, unknownBank: 0 };
+  // GBRV-004 A5: after EI the dispatcher interprets exactly one instruction (IME turns on after it), so the one after
+  // that is where it next looks for a block: make it a leader. afterEi holds the keys of instructions that follow an EI.
+  const afterEi = new Set();
+  const leadAfter = (d) => {
+    if (!['jp', 'jr', 'ret', 'reti', 'jphl', 'illegal'].includes(d.e.kind)) push(d.bank, d.next, true);
+  };
   const push = (bank, pc, isLeader) => {
     if (pc >= 0x8000) return;
     if (pc >= 0x4000 && (bank < 1 || bank >= nbanks)) return;
@@ -92,6 +98,12 @@ function discover(rom, profile, { maxInsns = 400000 } = {}) {
     d.key = k;
     insns.set(k, d);
     const kind = d.e.kind;
+    if (afterEi.has(k)) leadAfter(d);
+    if (kind === 'ei') {
+      const nk = keyOf(bank, d.next);
+      if (insns.has(nk)) leadAfter(insns.get(nk));
+      else afterEi.add(nk);
+    }
     if (kind === 'illegal') { stats.illegal++; continue; }
     const falls = !['jp', 'jr', 'ret', 'reti', 'jphl', 'illegal'].includes(kind);
     if (falls) {

@@ -1,0 +1,23 @@
+== sml: 265 regions, 349.1 KB of RV32 text (-O2, before linking), 35,177,823 block executions in training
+   regions of one block: 108, 24.0 KB; of those never executed: 35
+   regions never executed in training: 67, 41.2 KB
+   hottest regions covering 90.0% of executions: 29, 145.8 KB
+   hottest regions covering 99.0% of executions: 64, 201.3 KB
+   hottest regions covering 99.9% of executions: 93, 239.6 KB
+   hottest regions covering 100.0% of executions: 198, 308.0 KB
+== metroid2: 521 regions, 520.9 KB of RV32 text (-O2, before linking), 42,768,501 block executions in training
+   regions of one block: 266, 48.9 KB; of those never executed: 141
+   regions never executed in training: 198, 76.7 KB
+   hottest regions covering 90.0% of executions: 42, 183.5 KB
+   hottest regions covering 99.0% of executions: 101, 282.0 KB
+   hottest regions covering 99.9% of executions: 172, 365.7 KB
+   hottest regions covering 100.0% of executions: 323, 444.1 KB
+== sml2: 942 regions, 851.6 KB of RV32 text (-O2, before linking), 50,208,395 block executions in training
+   regions of one block: 565, 114.1 KB; of those never executed: 443
+   regions never executed in training: 608, 269.5 KB
+   hottest regions covering 90.0% of executions: 49, 249.7 KB
+   hottest regions covering 99.0% of executions: 96, 362.1 KB
+   hottest regions covering 99.9% of executions: 153, 466.9 KB
+   hottest regions covering 100.0% of executions: 334, 582.1 KB
+
+[exited with code 0]

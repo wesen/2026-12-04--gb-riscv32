@@ -3,11 +3,11 @@
 ## TODO
 - [x] Design doc (intern guide) for both tracks, uploaded to reMarkable <!-- t:v0pq -->
 - [x] Track A / A0: measure why compiled mode interprets, per cause, all three games (scripts 01-04) <!-- t:lfxo -->
-- [ ] Track A / A1: GB_RESYNC_ALL / GB_RESYNC_ROMX: a bank switch does not stop bank-0 code (runtime, emitter); gate + scripts 03/04 <!-- t:dij0 -->
-- [ ] Track A / A2: writes that set GB_RESYNC_ALL clamp the horizon; the L-check becomes one load and compare; gate + cachegrind <!-- t:o4t7 -->
-- [ ] Track A / A3: the HRAM OAM DMA routine as one dispatcher step; gate <!-- t:1vd2 -->
-- [ ] Track A / A4: compact regions: one-block regions without switches; zero-heat blocks out of hot regions into a cold section; script 06 <!-- t:yam9 -->
-- [ ] Track A / A5: a leader after the instruction following EI; R lines and secondary entries at hot interrupt returns; gate <!-- t:k77z -->
+- [x] Track A / A1: GB_RESYNC_ALL / GB_RESYNC_ROMX: a bank switch does not stop bank-0 code (runtime, emitter); gate + scripts 03/04 (6bbd83b: -2.9/-5.9/-9.6%) <!-- t:dij0 -->
+- [x] Track A / A2: writes that set GB_RESYNC_ALL clamp the horizon; the L-check becomes one load and compare; gate + cachegrind (d579f87) <!-- t:o4t7 -->
+- [x] Track A / A3: the HRAM OAM DMA routine as one dispatcher step; gate (2f26a85) <!-- t:1vd2 -->
+- [ ] Track A / A4: compact regions: one-block regions without switches (done, 76fe87a); zero-heat blocks out of hot regions into a cold section (open, BOARD); script 06 <!-- t:yam9 -->
+- [ ] Track A / A5: a leader after the instruction following EI (done, 53886f7); R lines and secondary entries at hot interrupt returns (open, SML 0.3%); gate <!-- t:k77z -->
 - [ ] Track A / A6 BOARD: hot regions in internal RAM (linker fragment, heat per byte, <= 96 KB), GBRV-003 model and cache counters <!-- t:2ovn -->
 - [x] Track A / A7: cross-region flag liveness: verified not worth doing (script 05) <!-- t:jirl -->
 - [ ] Track A / A8 backlog: the hybrid loop with the firmware's miss bits <!-- t:2w76 -->

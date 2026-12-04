@@ -20,7 +20,8 @@
 //
 // A write that may change the machine's events or its ROM bank (an IO register, the MBC, IE) is followed by
 //   if (g->resync) { npc = <next>; goto out; }
-// so the dispatcher sees the change before the next instruction, as the interpreter would.
+// so the dispatcher sees the change before the next instruction, as the interpreter would. A block whose code lies in
+// 0x0000-0x3FFF tests only GB_RESYNC_ALL: a switch of the bank at 0x4000-0x7FFF does not move it (GBRV-004 A1).
 
 const S = require('./sm83.js');
 const hex = S.hex;
@@ -61,6 +62,10 @@ function needsResyncCheck(d) {
   return true; // through HL, BC, DE or C: unknown until run time
 }
 
+// the resync test after a write inside block b: bank-0 code runs on after a switch of the upper bank (GBRV-004 A1)
+const inBank0 = (b) => b.insns.every((d) => d.next <= 0x4000 && d.pc < 0x4000);
+const resyncTest = (b) => (inBank0(b) ? '(g->resync & GB_RESYNC_ALL)' : 'g->resync');
+
 const nameOf = (b) => `b${b.bank.toString(16).padStart(2, '0')}_${b.pc.toString(16).padStart(4, '0')}`;
 
 function emitBlock(b) {
@@ -82,9 +87,9 @@ function emitBlock(b) {
     out.push(`  /* ${d.pc.toString(16).padStart(4, '0')}  ${S.mnemonic(d)} */`);
     if (isLast) out.push(`  npc = ${hex(d.next, 4)};`);
     out.push(`  ${code}`);
-    if (!isLast && needsResyncCheck(d)) out.push(`  if (g->resync) { npc = ${hex(d.next, 4)}; goto out; }`);
+    if (!isLast && needsResyncCheck(d)) out.push(`  if (${resyncTest(b)}) { npc = ${hex(d.next, 4)}; goto out; }`);
   });
-  if (selfLoop) out.push(`  if (npc == ${hex(b.pc, 4)} && !g->resync && !BEFORE(g->horizon, cyc + ${b.maxcyc})) goto top;`);
+  if (selfLoop) out.push(`  if (npc == ${hex(b.pc, 4)} && !${resyncTest(b)} && !BEFORE(g->horizon, cyc + ${b.maxcyc})) goto top;`);
   out.push('  goto out;');
   out.push('out:');
   const stores = REGS.filter((r) => defs.has(r)).map((r) => `g->${FIELD[r]} = ${r};`);
@@ -117,13 +122,52 @@ function blockLines(b, out) {
     out.push(`  /* ${d.pc.toString(16).padStart(4, '0')}  ${S.mnemonic(d)} */`);
     if (isLast) out.push(`  npc = ${hex(d.next, 4)};`);
     out.push(`  ${specialize(S.constSnippet(d))}`);
-    if (!isLast && needsResyncCheck(d)) out.push(`  if (g->resync) { npc = ${hex(d.next, 4)}; goto out; }`);
+    if (!isLast && needsResyncCheck(d)) out.push(`  if (${resyncTest(b)}) { npc = ${hex(d.next, 4)}; goto out; }`);
   });
 }
 
 const OUT_KINDS = new Set(['halt', 'stop', 'ei', 'illegal']); // back to the dispatcher, always
 
+// A region of one block (GBRV-004 A4): no entry switch (the entry is always 0) and no `again` switch, whose one case
+// the dispatcher handles as well; a jump back to the block's own start stays inside after the same horizon test as a
+// direct jump in a larger region. Same signature as a region, so the tables do not change.
+//   uint16_t gbrv_sml_r7(gb_t *g, unsigned entry) {
+//     locals; uint32_t nb = 1;
+//   top:
+//     ... the block's instructions ...
+//     if (npc == 0x4a3c && !BEFORE(g->horizon, cyc + 24)) { nb++; goto top; }
+//   out: g->cyc = cyc; stores; g->stats.region_blocks += nb; return npc;
+//   }
+function emitSingle(fname, b) {
+  const defs = new Set();
+  for (const d of b.insns) for (const r of d.e.defs || []) defs.add(r);
+  const last = b.insns[b.insns.length - 1];
+  const selfLoop = ['jr', 'jp', 'jrcc', 'jpcc'].includes(last.e.kind) && last.target === b.pc;
+  const out = [];
+  out.push(`uint16_t ${fname}(gb_t *g, unsigned entry) {`);
+  out.push('  uint32_t cyc = g->cyc, nb = 1;');
+  out.push('  uint16_t npc;');
+  out.push('  uint8_t A = g->a, B = g->b, C = g->c, D = g->d, E = g->e, H = g->h, L = g->l;');
+  out.push('  uint8_t FZ = g->fz, FN = g->fn, FH = g->fh, FC = g->fc;');
+  out.push('  uint16_t SP = g->sp;');
+  out.push('  (void)entry;');
+  if (selfLoop) out.push('top:');
+  blockLines(b, out);
+  // the horizon test alone, as at a region's L-labels: a write that set GB_RESYNC_ALL clamped the horizon (A2), and a
+  // banked block left right after any write that may switch banks
+  if (selfLoop) out.push(`  if (npc == ${hex(b.pc, 4)} && !BEFORE(g->horizon, cyc + ${b.maxcyc})) { nb++; goto top; }`);
+  out.push('  goto out;');
+  out.push('out:');
+  const stores = REGS.filter((r) => defs.has(r)).map((r) => `g->${FIELD[r]} = ${r};`);
+  out.push(`  g->cyc = cyc;${stores.length ? ' ' + stores.join(' ') : ''}`);
+  out.push('  g->stats.region_blocks += nb;');
+  out.push('  return npc;');
+  out.push('}');
+  return out.join('\n');
+}
+
 function emitRegion(fname, group, byKey) {
+  if (group.length === 1) return emitSingle(fname, group[0]);
   const idx = new Map(group.map((b, i) => [R.blockKey(b), i]));
   const defs = new Set();
   for (const b of group) for (const d of b.insns) for (const r of d.e.defs || []) defs.add(r);
@@ -139,7 +183,12 @@ function emitRegion(fname, group, byKey) {
   out.push('  goto out;');
   // the group's switch, after the dispatcher's checks
   out.push('again:');
-  out.push('  if (g->resync || g->halted || g->stopped || g->ei_pending || (g->ime && (g->hram[0x7f] & g->if_ & 0x1f))) goto out;');
+  // GB_RESYNC_ROMX alone does not stop here: a target in 0x4000-0x7FFF is entered only after an explicit bank test
+  out.push('  if ((g->resync & GB_RESYNC_ALL) || g->halted || g->stopped || g->ei_pending || (g->ime && (g->hram[0x7f] & g->if_ & 0x1f))) goto out;');
+  // past this check resync holds at most GB_RESYNC_ROMX, which means nothing from here on: every target in 0x4000-0x7FFF
+  // is entered only after the explicit bank test below. Clear it, or a banked block entered here would stop at its
+  // first IO write (SML: a bank-0 helper switches banks and returns into banked sound code)
+  out.push('  g->resync = 0;');
   const byPc = new Map();
   group.forEach((b, i) => { if (!byPc.has(b.pc)) byPc.set(b.pc, []); byPc.get(b.pc).push([b, i]); });
   out.push('  switch (npc) {');
@@ -151,7 +200,10 @@ function emitRegion(fname, group, byKey) {
   out.push('  }');
   group.forEach((b, i) => {
     out.push(`L${i}: /* ${b.bank}:${b.pc.toString(16).padStart(4, '0')} */`);
-    out.push(`  if (g->resync || BEFORE(g->horizon, cyc + ${b.maxcyc})) { npc = ${hex(b.pc, 4)}; goto out; }`);
+    // One test: a write that set GB_RESYNC_ALL also clamped the horizon to its own time (gb_resync_all, GBRV-004 A2).
+    // GB_RESYNC_ROMX cannot matter here: a banked block leaves right after any write that may switch banks, and a
+    // bank-0 block's known successors are all in bank 0 (regions.js resolve)
+    out.push(`  if (BEFORE(g->horizon, cyc + ${b.maxcyc})) { npc = ${hex(b.pc, 4)}; goto out; }`);
     out.push('  nb++;');
     out.push(`E${i}:`);
     blockLines(b, out);
