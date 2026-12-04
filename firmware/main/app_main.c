@@ -143,7 +143,11 @@ static void draw_bars(void) {
 static uint8_t con_keys, turbo;
 static uint32_t press_left;
 static uint8_t press_keys;
+#ifdef GBRV_PIE
+static const char *renderer_name = "pie"; /* pixel-identical to words on all three games, 0.38-0.56 of its time */
+#else
 static const char *renderer_name = "words";
+#endif
 
 /* statistics over the last reporting window */
 static struct {

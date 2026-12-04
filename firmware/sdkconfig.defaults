@@ -25,6 +25,7 @@ CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP=n
 
 # 360 MHz is the only normal CPU clock for a rev < 3.0 P4 in IDF 5.4.2.
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
+CONFIG_CACHE_L2_CACHE_256KB=y
 CONFIG_CACHE_L2_CACHE_LINE_64B=y
 
 # 1 ms tick: the keyboard controller needs a 2 ms gap between register write and read.
@@ -34,3 +35,8 @@ CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
 CONFIG_ESP_SYSTEM_USE_EH_FRAME=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+
+# GBRV-002: run the program from PSRAM. The recompiled code (3-4 MB) executes in place through the cache; from
+# flash (DIO, 80 MHz) a cache miss costs far more than from the hex PSRAM at 200 MHz, and with regions the compiled
+# code became slower than the interpreter on the board (diary Step 3).
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y

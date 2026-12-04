@@ -173,3 +173,85 @@ ticket to keep track of them, so we don't lose them)".
 
 ### Technical details
 - A region call's statistics: `blocks_run` counts calls, `region_blocks` the blocks they ran.
+
+## Step 3: On the chip, instruction fetch decides — regions need PSRAM execution and a larger L2 cache
+
+The host sweep (cachegrind instructions per frame, with drawing) showed regions helping all three games once the bus
+helpers were always inlined. The first board measurement then showed the opposite: compiled code slower than the
+interpreter, even with one block per region. The code runs in place from flash in DIO mode at 80 MHz through a 128 KB
+L2 cache; regions made the image larger and spread the hot blocks. Running the program from PSRAM
+(`CONFIG_SPIRAM_XIP_FROM_PSRAM`) and a 256 KB L2 cache fixed it: compiled code is now 56-62% faster than the
+interpreter, and regions of 32 blocks save 14-22% over single blocks on the chip.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1 (and GBRV-001's PIE question, answered by a subagent: "have we finished with PIE
+PPU").
+**Assistant interpretation:** Measure regions on the board and make them pay off there.
+**Inferred user intent:** A real speed-up on the PicoCalc, not only on the host.
+**Commit (code):** cb66424 — "Region compilation (book Chapter 13): ..."; then the commit after this entry —
+"Firmware: execute from PSRAM, 256 KB L2 cache, PIE renderer by default"
+
+### What I did
+- Host sweep (`scripts/01-region-cap-sweep.sh`, instructions per frame with drawing, 3000 frames):
+
+  | game | interp | cap 1 | cap 8 | cap 32 | cap 128 |
+  |---|---|---|---|---|---|
+  | sml | 374,201 | 317,838 | 299,338 | 295,786 | 295,117 |
+  | metroid2 | 460,129 | 378,912 | 357,818 | 353,567 | 351,426 |
+  | sml2 | 532,802 | 427,281 | 407,263 | 402,940 | 403,502 |
+- The PIE subagent (GBRV-001 log/07, commit 6a7303a) reported its build's compiled mode slower than interpreted.
+- `scripts/18-board-cap-bench.sh FRAMES RENDERERS CAPS...` (recompile all, build, flash, bench) — CPU only (`none`),
+  µs per Game Boy frame, compiled / interpreted:
+
+  | configuration | metroid2 | sml | sml2 |
+  |---|---|---|---|
+  | before GBRV-002 (flash, 128 KB L2, one block per function) | 588.1 / 945.2 | 419.6 / 698.0 | 1183.2 / 1333.3 |
+  | flash, 128 KB L2, cap 1 (image 4,099,696 B) | 1058.9 / 933.0 | 494.5 / 694.8 | 1681.7 / 1322.1 |
+  | flash, 128 KB L2, cap 32 (image 3,462,128 B) | 1849.5 / 933.1 | 621.5 / 694.8 | 2498.3 / 1322.0 |
+  | PSRAM XIP, 128 KB L2, cap 32 | 501.9 / 904.3 | 310.8 / 674.4 | 787.7 / 1278.2 |
+  | PSRAM XIP, 128 KB L2, cap 1 | 504.2 / 903.8 | 366.5 / 674.3 | 769.3 / 1278.3 |
+  | PSRAM XIP, 256 KB L2, cap 1 | 435.0 / 903.4 | 352.7 / 674.3 | 659.1 / 1278.2 |
+  | PSRAM XIP, 256 KB L2, cap 8 | 351.1 / 903.9 | 281.4 / 674.0 | 571.3 / 1278.1 |
+  | PSRAM XIP, 256 KB L2, cap 32 | 346.9 / 904.3 | 275.4 / 674.2 | 567.9 / 1278.1 |
+- Final configuration with drawing (cap 32, µs/frame compiled / interp): words 1410.0 / 1966.8 (metroid2),
+  1229.9 / 1630.1 (sml), 1525.2 / 2234.5 (sml2); pie 798.1 / 1353.4, 629.3 / 1034.3, 926.7 / 1638.5. Hashes equal
+  between none/words/pie runs of the same renderer class and between modes.
+- Board vs host after the PSRAM change: 60/60 hashes for all three games.
+- `firmware/sdkconfig.defaults`: `CONFIG_SPIRAM_XIP_FROM_PSRAM=y`, `CONFIG_CACHE_L2_CACHE_256KB=y` (build/fw/sdkconfig
+  deleted so the defaults apply). Default renderer `pie` when `GBRV_PIE`. Paced SML: `"renderer":"pie","fps":59.51,
+  "load":0.029,"kbd":1,"heap_int":106547`.
+
+### Why
+- The interpreter is a small hot loop that stays in the L1 cache; recompiled code is megabytes executed in place, so
+  every L1/L2 miss is a fetch from the backing memory. Flash at DIO 80 MHz moves about 20 MB/s; the hex PSRAM at
+  200 MHz is an order of magnitude faster.
+
+### What worked
+- PSRAM execution alone: Metroid II cap 32 1849.5 → 501.9 µs; the 256 KB L2 then 501.9 → 346.9.
+
+### What didn't work
+- Regions on flash: slower than single blocks and than the interpreter (table above).
+- My background wait loop `while pgrep -f "01-region-cap-sweep"` matched its own shell and never ended (the PIE
+  subagent noticed); I killed it with a pattern that cannot match itself (`pgrep -f "tee build/cpu-only-coun[t]s"`).
+  The CPU-only host counts (`scripts/08`) were therefore not run; the board numbers above replace them.
+
+### What I learned
+- On this chip, a compilation strategy has to be judged by instruction fetch as much as by instructions retired:
+  cap 1 images are 18% larger than cap 32 ones (each region carries its entry, exit and switch code).
+- Internal RAM: the 256 KB L2 cache leaves 106 KB of internal heap (247 KB before).
+
+### What was tricky to build
+- Making defaults take effect: ESP-IDF applies `sdkconfig.defaults` only to options missing from `sdkconfig`.
+
+### What warrants a second pair of eyes
+- Whether anything in the firmware needs internal RAM beyond the 106 KB now free (DMA bounce buffers are allocated at
+  boot and succeeded).
+
+### What should be done in the future
+- Device fast paths (Phase A′); smaller region code (no `again` switch in one-block regions); Phase B.
+
+### Code review instructions
+- `firmware/sdkconfig.defaults`; `scripts/18-board-cap-bench.sh 3000 none 32`.
+
+### Technical details
+- Boot copies the image into PSRAM; the image is 3.47 MB at cap 32.
