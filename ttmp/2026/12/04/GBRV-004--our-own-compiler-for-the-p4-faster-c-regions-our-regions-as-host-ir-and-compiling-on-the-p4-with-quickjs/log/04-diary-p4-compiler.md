@@ -483,3 +483,78 @@ behind a 256 KB L2) could be measured with core 0's performance counters (GBRV-0
 
 ### Technical details
 N/A
+
+## Step 7: Board session 1 (continued): the hot set compiled on the chip, then played (d, first part)
+
+With the GC ruled out, I compiled SML's hottest 20 regions on the chip ahead of play (79% of the training heat), ran the
+8,000-frame hash list with engine p4 (identical), and benched it against the AOT engines on the same firmware. Lease
+released at 13:18:44 (session 12:56-13:18). The main agent then reported that a reset during keyboard polling wedges
+the keyboard; my `tools/gbrv.py reset` at the start of this session is the likely cause of the "keyboard controller not
+answering" warnings of Step 5 (the user has power-cycled since; `gbrv.py reset` now sends `hold` first).
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Step (d): compile SML's regions on the chip, run the game with them, hash list, compile
+time, µs per frame.
+**Inferred user intent:** As step 1.
+**Commit (code):** N/A (same firmware as Step 6)
+
+### What I did
+- `57 ... board-d1.log "js gcslack 2097152" "p4 compile 0-19" "p4 cache"` (regions 0, 1, 5 were compiled in Step 6 in
+  the same boot, so 17 new ones).
+- GBRV-002 `scripts/24-board-hash-list.py sml p4 compiled build/hir/ref/sml-compiled.txt 8000`.
+- `57 ... board-d1-bench.log "renderer none" "engine p4" "mode compiled" "run 3000 100:start:5 77:500 0" "engine ours"
+  "run ..." "engine gcc" "run ..." "mode interp" "run ..." "mode compiled" "renderer pie"`.
+- Host, meanwhile: `valgrind --tool=callgrind` of the host QuickJS running the bundle and compiling region 0 (script
+  53): 11.29 G instructions in all (bundle evaluation, init, region 0); `JS_CallInternal` 37.3% self,
+  `JS_GetPropertyInternal` 4.3%, `__js_malloc` 3.5%, `js_call_c_function` 2.5% (+1.8%), `__js_free` 2.3%,
+  `js_strict_eq2` 2.2%, `JS_DefineProperty` 2.0%, `js_array_iterator_next` 1.7%, `map_find_record` 1.7%.
+
+### Why
+The whole game does not fit a 30-minute session at this speed (Step 6); the hot set does, and it already runs most of
+the game's cycles.
+
+### What worked
+- Compile on the chip, 17 regions in 573 s (`{"ev":"done","compiled":17,"ms":573149,"total":20,...,"bytes":194272,
+  "compileMs":738981}` with the 3 of Step 6). Per region, ms: k2 19,544; k3 55,075; k4 8,390; k6 57,104; k7 48,256;
+  k8 57,557; k9 53,066; k10 68,639; k11 2,794; k12 70,628; k13 1,164; k14 1,232; k15 293; k16 59,024; k17 5,086;
+  k18 1,509; k19 58,019. Heap peaks 5.9-13.7 MB. `{"ev":"cache",...,"used":194740,"installed":20,"blocks":412}`.
+- Hash list: "sml engine=p4 mode=compiled: 8000 frames compared ..., 0 differ (21 s)", with
+  `"blocks_run":190888,"compiled_share":0.7143` — 71% of the emulated cycles ran in code compiled on the chip.
+- Bench, CPU only (renderer none), 3,000 frames, same firmware, all ending at hash `ba80e5c5`:
+
+  | engine | µs/frame | compiled share | instructions (core 1 counters) | L1 I misses |
+  |---|---:|---:|---:|---:|
+  | p4 (20 regions compiled on the chip, the rest interpreted) | 315.4 | 0.7185 | 231.7 M | 50.3 M |
+  | ours (Stage 1, AOT, all 265 regions) | 195.1 | 0.9543 | 142.1 M | 44.5 M |
+  | gcc (AOT) | 188.1 | 0.9543 | 138.1 M | 42.5 M |
+  | interpreter | 624.4 | 0 | 515.9 M | 22.4 M |
+
+### What didn't work
+N/A in this step (see Step 5 for the keyboard).
+
+### What I learned
+- Device code runs: 20 regions halve the interpreter's time (624 -> 315 µs). The remaining gap to `ours` is the 28% of
+  cycles still interpreted (regions 20-264), not the code: the same 20 regions run 71.8% of the cycles here.
+- 10 regions of the 17 took 48-71 s each (32-block regions); one-block regions take 0.3-5 s.
+
+### What was tricky to build
+N/A
+
+### What warrants a second pair of eyes
+The bench compares engines with different compiled shares; a like-for-like comparison of device code against `ours`
+needs the same regions compiled in both (next session: more regions, or a p4 program whose other regions are `ours`).
+
+### What should be done in the future
+- Merge main (GBRV-005 sound changed `gb_t`; the `ours` module must be regenerated, the p4 engine takes the layout from
+  the firmware).
+- Try QuickJS's interpreter loop (`JS_CallInternal`, 35.5 KB, 37% of the instructions) and its hot helpers in internal
+  RAM, to cut instruction fetches from PSRAM.
+- A background compile while playing (hash list during installs), and the frame time while compiling.
+
+### Code review instructions
+`build/p4/board-d1.log`, `build/p4/board-d1-hash.txt`, `build/p4/board-d1-bench.log`.
+
+### Technical details
+`#PERF` (core 1, GBRV-003's counters) of the p4 bench run: `"cyc":340651078,"ins":231705836,"l1i_m":50299536,
+"l2i_m":307867,"l2d_m":419964`; of ours: `"cyc":210722424,"ins":142057993,"l2i_m":1771292,"l2d_m":1255650`.
