@@ -131,6 +131,7 @@ int gb_service_interrupt(gb_t *g) {
   int bit = __builtin_ctz(pend);
   g->if_ &= (uint8_t)~(1u << bit);
   g->ime = 0;
+  if (g->on_irq) g->on_irq(g, g->pc);
   uint32_t cyc = g->cyc + 8;
   g->sp = (uint16_t)(g->sp - 1);
   gb_write8(g, g->sp, (uint8_t)(g->pc >> 8), cyc);

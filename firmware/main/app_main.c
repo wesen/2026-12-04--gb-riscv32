@@ -62,14 +62,14 @@ static const char *renderer_name;
  * page. emu publishes its numbers every 30 frames; the lcd task redraws a bar only when its text changed. */
 static volatile int show_status = 1, help_on, status_dirty = 1;
 static volatile uint32_t bar_load_x10, bar_fps_x10, bar_share;
-static const uint16_t BAR_BG = 0x0000, BAR_FG = 0xc618, BAR_GREEN = 0x07e0, BAR_ORANGE = 0xfc00;
+static const uint16_t BAR_BG = 0x0000, BAR_FG = 0xc618, BAR_GREEN = 0x07e0, BAR_ORANGE = 0xfc00, BAR_BLUE = 0x7dff;
 
 static const char *short_name(void) {
   if (cur_game < 0) return "-";
   const char *n = gbrv_games[cur_game].name;
-  if (!strcmp(n, "metroid2")) return "METROID II";
-  if (!strcmp(n, "sml")) return "SUPER MARIO LAND";
-  if (!strcmp(n, "sml2")) return "MARIO LAND 2";
+  if (!strcmp(n, "metroid2")) return "METROID 2";
+  if (!strcmp(n, "sml")) return "MARIO";
+  if (!strcmp(n, "sml2")) return "MARIO 2";
   return n;
 }
 
@@ -113,14 +113,21 @@ static void draw_bars(void) {
     return;
   }
   int compiled = G.use_blocks;
-  int split = two_sided(top, short_name(), compiled ? "COMPILED" : "INTERP");
+  /* top: GAME .... MODE RENDERER, the mode green (compiled) or orange (interpreted), the renderer light blue */
+  const char *mode = compiled ? "COMPILED" : "INTERP";
+  char mr[32];
+  snprintf(mr, sizeof mr, "%s  %s", mode, renderer_name);
+  int split = two_sided(top, short_name(), mr);
+  uint16_t topcol[26];
+  for (int i = 0; i < 26; i++)
+    topcol[i] = i < split ? BAR_FG : i < split + (int)strlen(mode) ? (compiled ? BAR_GREEN : BAR_ORANGE) : BAR_BLUE;
   snprintf(right, sizeof right, "LCD %u", (unsigned)(disp_fps_x10 / 10));
   char left[48];
   snprintf(left, sizeof left, "CPU %u%%  FPS %u.%u", (unsigned)((bar_load_x10 + 5) / 10), (unsigned)(bar_fps_x10 / 10),
            (unsigned)(bar_fps_x10 % 10));
   two_sided(bot, left, right);
   if (status_dirty || strcmp(top, last_top)) {
-    lcd_text_line(0, top, BAR_FG, split, compiled ? BAR_GREEN : BAR_ORANGE, BAR_BG);
+    lcd_text_colors(0, top, topcol, BAR_BG);
     strcpy(last_top, top);
   }
   if (status_dirty || strcmp(bot, last_bot)) {

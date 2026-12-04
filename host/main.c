@@ -111,13 +111,31 @@ static int64_t rom_off(gb_t *g, uint16_t pc) {
   if (pc < 0x8000) return (int64_t)g->rom_bank * 0x4000 + (pc - 0x4000);
   return -1;
 }
+/* Interrupted addresses. An interrupt can arrive before any instruction, and the handler's RET/RETI returns there;
+ * marking those return points as leaders cut the games' wait loops into one-instruction blocks (SML: 3ef9, 3efa,
+ * 3efb each its own block, ~440,000 calls in 20,000 frames). A return to an interrupted address is not a leader:
+ * if it lands inside a block, the dispatcher interprets up to the next transfer. */
+static uint16_t irq_ret[16];
+static int irq_n;
+static uint8_t prof_prev_op;
+static void on_irq_prof(gb_t *g, uint16_t ret_pc) {
+  if (irq_n == 16) { memmove(irq_ret, irq_ret + 1, 15 * sizeof irq_ret[0]); irq_n--; } /* drop the oldest */
+  irq_ret[irq_n++] = ret_pc;
+}
 static void on_insn(gb_t *g, uint16_t pc) {
   int64_t off = rom_off(g, pc);
+  int leader = pc != prof_prev_next;
+  if (leader && irq_n > 0 && (prof_prev_op == 0xd9 || prof_prev_op == 0xc9 || (prof_prev_op & 0xe7) == 0xc0)) {
+    /* RETI / RET / RET cc: back to an interrupted address? (search down: a handler may not have returned) */
+    for (int k = irq_n - 1; k >= 0 && k >= irq_n - 4; k--)
+      if (irq_ret[k] == pc) { irq_n = k; leader = 0; break; }
+  }
   if (off >= 0) {
     exec_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
-    if (pc != prof_prev_next) lead_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
+    if (leader) lead_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
   }
-  prof_prev_next = (uint16_t)(pc + LEN[gb_peek(g, pc)]);
+  prof_prev_op = gb_peek(g, pc);
+  prof_prev_next = (uint16_t)(pc + LEN[prof_prev_op]);
 }
 static void write_profile(gb_t *g, const char *path) {
   FILE *f = fopen(path, "w");
@@ -152,6 +170,7 @@ static void clone_into(gb_t *dst, const gb_t *src) {
   }
   dst->on_block = NULL;
   dst->on_insn = NULL;
+  dst->on_irq = NULL;
   dst->on_miss = NULL;
 }
 static void on_block(gb_t *g, const gb_block_ent *b, int after) {
@@ -182,6 +201,29 @@ static void on_block(gb_t *g, const gb_block_ent *b, int after) {
   }
 }
 
+/* ------------------------------------------------------------------ --block-stats: calls and cycles per block */
+#define BS_N (1 << 17)
+static struct bs { uint32_t key, calls; uint64_t cycles; uint16_t next; uint32_t next_same; } *bs_tab;
+static uint32_t bs_c0;
+static struct bs *bs_cur;
+static void on_block_stats(gb_t *g, const gb_block_ent *b, int after) {
+  if (!after) {
+    uint32_t key = (((uint32_t)(b->pc >= 0x4000 ? g->rom_bank : 0)) << 16 | b->pc) + 1, h = (key * 2654435761u) & (BS_N - 1);
+    while (bs_tab[h].key && bs_tab[h].key != key) h = (h + 1) & (BS_N - 1);
+    bs_tab[h].key = key;
+    bs_cur = &bs_tab[h];
+    bs_c0 = g->cyc;
+    return;
+  }
+  bs_cur->calls++;
+  bs_cur->cycles += g->cyc - bs_c0;
+  if (bs_cur->next == g->pc) bs_cur->next_same++; else if (bs_cur->next_same == 0) bs_cur->next = g->pc; else bs_cur->next_same--;
+}
+static int bs_cmp(const void *x, const void *y) {
+  const struct bs *a = x, *b = y;
+  return a->calls < b->calls ? 1 : a->calls > b->calls ? -1 : 0;
+}
+
 /* ------------------------------------------------------------------ main */
 static uint8_t *read_file(const char *path, uint32_t *n) {
   FILE *f = fopen(path, "rb");
@@ -199,7 +241,7 @@ static uint8_t *read_file(const char *path, uint32_t *n) {
 int main(int argc, char **argv) {
   if (argc < 2) { fprintf(stderr, "usage: gbrv-host ROM [options] (see host/main.c)\n"); return 2; }
   const char *rom_path = argv[1], *png_list = NULL, *png_dir = ".", *renderer = "words", *profile = NULL,
-             *misses = NULL, *sav = NULL;
+             *misses = NULL, *sav = NULL, *block_stats = NULL;
   uint32_t frames = 600, hash_every = 60;
   int no_blocks = 0, step = 0, lockstep = 0;
   for (int i = 2; i < argc; i++) {
@@ -212,6 +254,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--renderer") && v) { renderer = v; i++; }
     else if (!strcmp(a, "--profile") && v) { profile = v; i++; }
     else if (!strcmp(a, "--misses") && v) { misses = v; i++; }
+    else if (!strcmp(a, "--block-stats") && v) { block_stats = v; i++; }
     else if (!strcmp(a, "--sav") && v) { sav = v; i++; }
     else if (!strcmp(a, "--monkey") && v) { sscanf(v, "%u:%u", &monkey_seed, &monkey_start); i++; }
     else if (!strcmp(a, "--no-blocks")) no_blocks = 1;
@@ -252,10 +295,12 @@ int main(int argc, char **argv) {
     exec_bits = calloc(rom_n / 8 + 1, 1);
     lead_bits = calloc(rom_n / 8 + 1, 1);
     g->on_insn = on_insn;
+    g->on_irq = on_irq_prof;
     /* interrupt vectors and the entry are leaders */
   }
   if (misses) { miss_bits = calloc(rom_n / 8 + 1, 1); g->on_miss = on_miss; }
   if (lockstep) { shadow = malloc(sizeof *shadow); g->on_block = on_block; }
+  if (block_stats && !lockstep) { bs_tab = calloc(BS_N, sizeof *bs_tab); g->on_block = on_block_stats; }
 
   int want_png[4096] = {0};
   if (png_list) {
@@ -301,6 +346,14 @@ int main(int argc, char **argv) {
          (unsigned long long)s->horizon_refusals, run > 0 ? s->block_cycles / run : 0.0,
          (unsigned long long)lockstep_blocks, (unsigned long long)lockstep_fail);
   if (profile) write_profile(g, profile);
+  if (block_stats && bs_tab) { /* one line per block, most-called first: bank pc calls cycles next-pc */
+    qsort(bs_tab, BS_N, sizeof *bs_tab, bs_cmp);
+    FILE *f = fopen(block_stats, "w");
+    for (int i = 0; i < BS_N && bs_tab[i].key; i++)
+      fprintf(f, "%u %04x %u %llu %04x\n", (bs_tab[i].key - 1) >> 16, (bs_tab[i].key - 1) & 0xffff, bs_tab[i].calls,
+              (unsigned long long)bs_tab[i].cycles, bs_tab[i].next);
+    fclose(f);
+  }
   if (misses) {
     FILE *f = fopen(misses, "w");
     if (f) {

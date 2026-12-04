@@ -552,10 +552,85 @@ now draws a status bar in each, with a small 5x7 font, and F9 shows a help page 
 - Build: first attempt failed with "error: '%u' directive output may be truncated writing between 1 and 9 bytes into a
   region of size between 0 and 8 [-Werror=format-truncation=]" (and the same for " OF CORE 1"); widened the buffers.
 - Flashed; `stats` after boot: `"fps":59.03,"load":0.074,"compiled_share":0.9626,"lcd_fps":52.1,"kbd":1`.
-- Commit: see the next commit, "Firmware: status bars, help page (F9), F4/F7/F8 keys".
+- Commit: 63bf9df — "Firmware: status bars, help page (F9), F4/F7/F8 keys".
 
 ### Noteworthy decisions or failures
 - `shot` captures only the Game Boy picture, so the bars were checked by the user, not by me.
 
 ### Remaining requirements and next action
 - User to confirm the bars on the panel; then the post-fix bench, guide correction, vault correction, reMarkable upload.
+
+## Step 9: Why compiled SML was slower than the interpreter — interrupt returns cut its loops into one-instruction blocks
+
+The user asked "why i sinterpreted less CPU than compiled?" (and, during the step, "display the renerer type in the
+status view too , btw" and "also is the renderer PIE optimized?"). Per-block counters showed that SML's hottest loops
+were compiled as one-instruction blocks, so every SM83 instruction paid a dispatcher round trip. The profiler had
+marked the return point of every interrupt as a block start. My first fix guessed interrupt entries from the PC and
+failed; a hook in the runtime's interrupt dispatch fixed it. Compiled SML is now 40% faster than the interpreter on
+the board (CPU only).
+
+### Prompt Context
+**User prompt (verbatim):** "why i sinterpreted less CPU than compiled?"; "display the renerer type in the status view
+too , btw"; "also is the renderer PIE optimized?"
+**Assistant interpretation:** Explain and fix compiled code being slower; show the renderer; say whether PIE is used.
+**Inferred user intent:** Compiled code should be the faster engine; the screen should show the configuration.
+**Commit (code):** see the commit after this entry — "Profiler: interrupt returns are not block leaders (SML's loops
+were one-instruction blocks); renderer in the status bar"
+
+### What I did
+- Host timing, best of 3, 20,000 frames: SML compiled 0.526 s vs interpreted 0.459 s; Metroid II 0.495 / 0.638;
+  SML2 0.520 / 0.639 — the same pattern as the board, so not a P4 memory effect.
+- `host/main.c --block-stats FILE` (calls, cycles, usual successor per block). SML: blocks `0:3ef9`, `0:3efa`,
+  `0:3efb` ~443,000 calls each, 8 / 4 / 11.9 cycles per call; likewise `0:25b0`-`0:25bc`.
+- First fix (wrong): treat a leader at 0x40/0x48/0x50/0x58/0x60 as an interrupt entry and skip the leader when a RET
+  returns to the interrupted address. Leaders went from 1,223 to 1,488 for seed 1 and 3ef9-3efb stayed leaders.
+  A debug build printed "leader 3efb: prev_op d9 prev_next 0060 irq_n 16 top 0043": SML's vector 0x40 jumps to 0x60,
+  which the guess took for an interrupt entry, filling the 16-entry stack with 0x0043.
+- Real fix: `gb_t.on_irq(g, ret_pc)`, called by `gb_service_interrupt`; the profiler pushes `ret_pc` and does not
+  mark a leader when RET/RETI/RET cc lands on one of the top four pushed addresses. Seed 1: 698 leaders (was 1,488);
+  only `3ef9` and `25b0` remain leaders.
+- Re-profiled and recompiled all three games; firmware rebuilt and flashed; renderer added to the top status bar
+  (`METROID 2  COMPILED  WORDS`; mode green/orange, renderer light blue; `lcd_text_colors`).
+
+### Why
+- A block must start wherever control arrives by a transfer whose target the compiler cannot see. An interrupt return
+  is not such a transfer: it can land anywhere, and when it lands mid-block the dispatcher interprets to the next
+  transfer, which costs a few instructions per interrupt.
+
+### What worked
+- SML: 2,806 → 1,599 blocks, mean length 2.44 → 4.27. Metroid II 2,896 blocks (4.29), SML2 3,878 (4.29).
+- Lockstep 0 failures and "IDENTICAL over 8000 frames" for all three; board vs host 60/60 hashes for all three.
+- Host (20,000 frames): SML compiled 0.479 s vs interp 0.498 s; Metroid II 0.571 / 0.718; SML2 0.578 / 0.720.
+- Board bench (3000 frames, µs per Game Boy frame):
+
+  | game | none: compiled / interp | words: compiled / interp |
+  |---|---|---|
+  | metroid2 | 588.1 / 945.2 | 1795.1 / 1996.7 |
+  | sml | 419.6 / 698.0 | 1409.4 / 1650.4 |
+  | sml2 | 1183.2 / 1333.3 | 2298.0 / 2288.0 |
+
+### What didn't work
+- The vector-address guess (above). Lesson: when the runtime knows an event, report it with a hook instead of
+  inferring it from the PC stream.
+
+### What I learned
+- Drawing with `words` costs ~1.0-1.2 ms per frame on the P4, more than SML's whole CPU emulation. The renderers are
+  the book's scalar C; none uses PIE (answered to the user).
+
+### What was tricky to build
+- Handlers that do not return normally: the profiler searches only the top four entries and drops the oldest when the
+  16-entry stack is full, so a stale entry cannot block later matches.
+
+### What warrants a second pair of eyes
+- Device miss lists (`misses`) will contain interrupt-return addresses too; filter them before feeding them back.
+
+### What should be done in the future
+- PIE renderer; block chaining for the remaining short blocks; the region/block optimisations of the updated book
+  (new ticket requested by the user).
+
+### Code review instructions
+- `host/main.c` `on_irq_prof`, `on_insn`; `runtime/gb_core.c` `gb_service_interrupt`.
+- `./build/host/gbrv-host-sml ROM --frames 20000 --keys 100:start:5 --monkey 77:500 --block-stats /tmp/b.txt`.
+
+### Technical details
+- Leaders per profile (seed 1, SML): old profiler 1,223 (half-speed frames) / 1,488 (full speed), fixed 698.

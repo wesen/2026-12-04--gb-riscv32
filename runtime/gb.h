@@ -135,6 +135,7 @@ struct gb {
   void (*on_miss)(gb_t *g, uint32_t bank, uint16_t pc);
   /* host builds with -DGB_PROFILE: called before each interpreted instruction */
   void (*on_insn)(gb_t *g, uint16_t pc);
+  void (*on_irq)(gb_t *g, uint16_t ret_pc); /* an interrupt is dispatched; ret_pc is where its RETI will return */
   /* host test hook: called around each compiled block (lockstep checking) */
   void (*on_block)(gb_t *g, const gb_block_ent *b, int after);
   void *user;

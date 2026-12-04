@@ -145,15 +145,14 @@ void lcd_fill(uint16_t c) {
   }
 }
 
-void lcd_text_line(int y, const char *s, uint16_t fg, int split, uint16_t fg2, uint16_t bg) {
+void lcd_text_colors(int y, const char *s, const uint16_t *fg, uint16_t bg) {
   uint16_t *px = (uint16_t *)bounce[0]; /* 320 x 16, big-endian RGB565 */
   uint16_t bgw = (uint16_t)((bg >> 8) | (bg << 8));
   for (int i = 0; i < 320 * 16; i++) px[i] = bgw;
   for (int i = 0; s[i] && i < 26; i++) {
     int c = toupper((unsigned char)s[i]);
     if (c < 32 || c > 95) c = '?';
-    uint16_t col = split >= 0 && i >= split ? fg2 : fg;
-    uint16_t w = (uint16_t)((col >> 8) | (col << 8));
+    uint16_t w = (uint16_t)((fg[i] >> 8) | (fg[i] << 8));
     const uint8_t *g = font5x7[c - 32];
     int x0 = 4 + i * 12;
     for (int gx = 0; gx < 5; gx++)
@@ -165,6 +164,12 @@ void lcd_text_line(int y, const char *s, uint16_t fg, int split, uint16_t fg2, u
   spi_transaction_t t, *r;
   queue(&t, 0, 320 * 16 * 2); /* 10240 bytes: whole cache lines */
   spi_device_get_trans_result(dev, &r, portMAX_DELAY);
+}
+
+void lcd_text_line(int y, const char *s, uint16_t fg, int split, uint16_t fg2, uint16_t bg) {
+  uint16_t col[26];
+  for (int i = 0; i < 26; i++) col[i] = split >= 0 && i >= split ? fg2 : fg;
+  lcd_text_colors(y, s, col, bg);
 }
 
 static uint8_t last[160 * 144]; /* the picture on the panel */
