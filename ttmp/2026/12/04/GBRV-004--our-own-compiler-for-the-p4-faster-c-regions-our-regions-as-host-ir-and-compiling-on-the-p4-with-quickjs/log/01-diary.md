@@ -367,3 +367,22 @@ is left for the board: its only gain would be fewer cache misses, which the host
 
 ### Technical details
 - N/A
+
+## Step 7: RV32 code size after A1-A5 and A4 part 1
+
+Short form. `scripts/06-region-heat-size.sh` on the track-a build (riscv32-esp-elf-gcc -O2, before linking), against
+the design doc's §5.3 numbers from main with the same profiles and cap.
+
+### Evidence and commits
+- Text: SML 371.3 -> 349.1 KB (-6.0%); Metroid II 559.0 -> 520.9 KB (-6.8%); SML2 920.3 -> 851.6 KB (-7.5%).
+- Hottest regions covering 99% of training executions: SML 212.9 -> 201.3 KB; Metroid II 299.9 -> 282.0 KB; SML2
+  387.2 -> 362.1 KB. One-block regions: SML 33.7 -> 24.0 KB, Metroid II 63.6 -> 48.9 KB, SML2 146.3 -> 114.1 KB.
+- Output kept in various/track-a-region-size.txt.
+
+### Noteworthy decisions or failures
+- SML2's 99% hot set is still larger than the 256 KB L2; SML's fits. This is the target of A4 part 2 and A6, both
+  board measurements.
+
+### Remaining requirements and next action
+- Board: bench all three games on the track-a firmware (A9), then A4 part 2 / A6; merge track-a into main after
+  GBRV-003's agent has finished with the board and main.
