@@ -273,3 +273,49 @@ pass; host instructions per frame fall 0.8-1.6%.
 ### Technical details
 - Interpreter runs entering HRAM per 3000 frames: SML 11,897, Metroid II 11,892, SML2 11,456 (about four per frame
   before A3: entry, the wait loop, its last pass, RET).
+
+## Step 5: A5 — a block entry two instructions after EI
+
+After `EI` the dispatcher interprets exactly one instruction, because IME turns on after it. The instruction after
+that was inside the block that starts after `EI`, so the interpreter ran to that block's end (SML: 0.7% of host
+instructions in the design doc's measurement). Discovery now makes it a leader. SML -0.5%; Metroid II and SML2
+unchanged, as the measurement predicted.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Track A item A5 (the EI part; the interrupt-return entries are left, 0.3% for SML).
+**Inferred user intent:** Faster compiled mode where it is cheap and safe.
+**Commit (code):** see the commit after this entry ("A5: a block entry two instructions after EI")
+
+### What I did
+- `recomp/discover.js discover`: `afterEi` holds the keys of instructions that follow an EI; when such an
+  instruction is decoded (or already was), the one after it is pushed as a leader unless it is a jump or return.
+
+### Why
+- The dispatcher then finds a compiled block where it looks next, instead of interpreting to the block's end.
+
+### What worked
+- Gate (`scripts/40-track-a-gate.sh a5`): `cpu-test: PASS`; lockstep 0 failures (SML 163,512 blocks); equivalence
+  IDENTICAL; all six reference hash lists identical. Host instructions per frame: SML 42,542 -> 42,322; Metroid II
+  58,512 -> 58,507; SML2 85,190 -> 85,160 (various/track-a-a5.txt). Cumulative: -7.2%, -9.5%, -12.0%.
+
+### What didn't work
+- N/A
+
+### What I learned
+- The design doc's per-cause measurement predicted each item's gain well once the mechanism was right.
+
+### What was tricky to build
+- The work list is processed in any order, so the instruction after EI may be decoded before or after the EI.
+
+### What warrants a second pair of eyes
+- N/A
+
+### What should be done in the future
+- A4 (compact regions); interrupt-return entries (A5's second part) only if the board shows it matters.
+
+### Code review instructions
+- `recomp/discover.js` (`afterEi`, `leadAfter`).
+
+### Technical details
+- N/A
