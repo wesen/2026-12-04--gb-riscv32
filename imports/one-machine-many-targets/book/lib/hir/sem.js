@@ -11,8 +11,9 @@
 //   emitStmts(fb, ss, opts)
 //       opts.fetch: 'read' (ifetch reads the bus) or 'cycle' (the bytes are
 //       in IMM already); opts.direct: constant addresses in private regions
-//       become plain RAM accesses; opts.origin: the prefix of each
-//       statement's origin
+//       become plain RAM accesses; opts.privateAt(a, dir): instead of
+//       direct's regions, which constant addresses do; opts.origin: the
+//       prefix of each statement's origin
 const S = require('../sem/core.js');
 const { OFF, WIDTH } = require('./runtime.js');
 
@@ -81,6 +82,11 @@ function tick(fb) {
 
 function emitStmts(fb, ss, opts = {}, path = 'body') {
   const { fetch = 'read', direct = null, origin = '' } = opts;
+  const plain = (e, dir) =>
+    e.k === 'const' &&
+    (opts.privateAt
+      ? opts.privateAt(e.v, dir)
+      : !!direct && PRIVATE(direct, e.v, dir));
   ss.forEach((s, n) => {
     const here = `${path}/${n}`;
     fb.o = `${origin}${here}`;
@@ -105,7 +111,7 @@ function emitStmts(fb, ss, opts = {}, path = 'body') {
         fb.lset('cyc', fb.add(fb.lget('cyc'), fb.const(s.n)));
         break;
       case 'load':
-        if (direct && s.a.k === 'const' && PRIVATE(direct, s.a.v, 'read')) {
+        if (plain(s.a, 'read')) {
           fb.lset(
             `t_${s.t}`,
             fb.load(8, 'ram', fb.gaddr('RAM'), { off: s.a.v & 0x7fff }),
@@ -117,7 +123,7 @@ function emitStmts(fb, ss, opts = {}, path = 'body') {
         }
         break;
       case 'store':
-        if (direct && s.a.k === 'const' && PRIVATE(direct, s.a.v, 'write')) {
+        if (plain(s.a, 'write')) {
           fb.store(8, 'ram', fb.gaddr('RAM'), emitExpr(fb, s.v), {
             off: s.a.v & 0x7fff,
           });

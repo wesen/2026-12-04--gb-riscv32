@@ -14,7 +14,7 @@ The full machine's PPU (§11.11) draws pixel x of a visible line at dot 80 + x, 
 |---|---|---|
 | a pixel at a time | 46.40 | 52.77 |
 
-At sixty frames a second, 46 instructions per pixel is 64 million instructions a second for the picture. The CPU that runs these games costs 0.44 and 0.95 instructions per M-cycle (§11.11), about half a million and one million a second. The picture costs between seventy and a hundred and forty times the program.
+At sixty frames a second, 46 instructions per pixel is 64 million instructions a second for the picture. The CPU that runs these games costs 0.41 and 0.90 instructions per M-cycle (§11.11), about half a million and one million a second. The picture costs between seventy and a hundred and fifty times the program.
 
 ## 12.2 A tile row at a time
 
@@ -100,7 +100,7 @@ On a 400 MHz core, sixty frames of `breakout` take about 4 percent of the core w
 
 ## Key points
 
-- A Game Boy's picture is 23,040 pixels sixty times a second, and for the book's games drawing it a pixel at a time costs seventy to a hundred and forty times what their CPU costs.
+- A Game Boy's picture is 23,040 pixels sixty times a second, and for the book's games drawing it a pixel at a time costs seventy to a hundred and fifty times what their CPU costs.
 - The full machine's lazy PPU draws each line in spans with fixed registers, and five C renderers of a span draw every pixel as the machine does.
 - Tables do most of the work: two bytes into eight colours, a nibble from each plane into four shades in one word. They take the cost from about fifty to about ten RV32 instructions per pixel.
 - A model of a SIMD unit with ESP32-P4's PIE registers takes the background from 6.75 to 3.87 instructions per pixel; the scalar work of finding tiles, and the sprites, then make up most of what is left.

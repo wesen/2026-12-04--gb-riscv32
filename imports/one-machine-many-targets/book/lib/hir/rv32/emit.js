@@ -5,8 +5,9 @@
 //   - Functions are laid out in module order, blocks in the order selection
 //     made them.
 //   - Pseudo-instructions expand: li to addi or lui + addi, la to lui + addi
-//     (its address is known only after layout), mv to addi, call to jal, callr
-//     and jr to jalr, j to jal or to nothing when its block is next.
+//     (its address is known only after layout), mv to addi, call to jal (or
+//     auipc and jalr, for a callee more than 1 MiB away), callr and jr to
+//     jalr, j to jal or to nothing when its block is next.
 //   - A conditional branch reaches 4 KB either way. One that does not reach
 //     becomes the opposite branch over a jal; layout repeats until no branch
 //     changes length (branch relaxation).
@@ -58,6 +59,7 @@ function emit(m, mfs) {
           if (last && next && mi.target === next.label) size = 0;
           kind = 'j';
         } else if (mi.op === 'bcc') kind = 'bcc';
+        else if (mi.op === 'call') kind = 'call';
         items.push({ fn: mf.name, m: mi, size, kind });
       });
     });
@@ -79,11 +81,21 @@ function emit(m, mfs) {
     }
     let changed = false;
     for (const it of items) {
-      if (it.kind !== 'bcc' || it.size === 2) continue;
-      const off = labels.get(`${it.fn}:${it.m.target}`) - it.at;
-      if (off < -4096 || off > 4094) {
-        it.size = 2;
-        changed = true;
+      if (it.size === 2) continue;
+      if (it.kind === 'bcc') {
+        const off = labels.get(`${it.fn}:${it.m.target}`) - it.at;
+        if (off < -4096 || off > 4094) {
+          it.size = 2;
+          changed = true;
+        }
+      } else if (it.kind === 'call') {
+        // a jal reaches 1 MiB either way; a callee farther away is reached by
+        // auipc and jalr
+        const off = fns.get(it.m.sym.fn) - it.at;
+        if (off < -(1 << 20) || off >= 1 << 20) {
+          it.size = 2;
+          changed = true;
+        }
       }
     }
     if (!changed) break;
@@ -123,13 +135,21 @@ function emit(m, mfs) {
       case 'mv':
         out.push({ op: 'addi', rd: mi.rd, rs1: mi.rs1, imm: 0 });
         break;
-      case 'call':
-        // a call of a host function: the runner sees this address and calls the
-        // host instead (relocations)
+      case 'call': {
+        // a call of a host function: the runner sees the address of the
+        // instruction that jumps and calls the host instead (relocations)
+        const off = fns.get(mi.sym.fn) - it.at,
+          jumpAt = it.at + W * (it.size - 1);
         if (host.has(mi.sym.fn))
-          relocations.push({ offset: it.at, index: host.get(mi.sym.fn) });
-        out.push({ op: 'jal', rd: 1, imm: fns.get(mi.sym.fn) - it.at });
+          relocations.push({ offset: jumpAt, index: host.get(mi.sym.fn) });
+        if (it.size === 1) out.push({ op: 'jal', rd: 1, imm: off });
+        else {
+          const { hi, lo } = split(off);
+          out.push({ op: 'auipc', rd: 1, imm: hi });
+          out.push({ op: 'jalr', rd: 1, rs1: 1, imm: lo });
+        }
         break;
+      }
       case 'callr':
         out.push({ op: 'jalr', rd: 1, rs1: mi.rs1, imm: 0 });
         break;

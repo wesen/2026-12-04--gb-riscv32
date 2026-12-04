@@ -1158,7 +1158,10 @@ function cfg(m) {
         ])
           if (owner.get(v) !== b.label) use(v);
       }
+      // grew: the blocks that took in a successor this round, whose terminator
+      // may name values the round's substitutions have yet to replace
       const gone = new Set(),
+        grew = new Set(),
         sub = new Map();
       for (const b of f.blocks) {
         if (gone.has(b.label)) continue;
@@ -1186,13 +1189,16 @@ function cfg(m) {
             b.insts.push(...s.insts);
             b.term = s.term;
             gone.add(s.label);
+            grew.add(b.label);
             n++;
             changed = again = true;
             continue;
           }
           // s does nothing but jump on, and its parameters are read nowhere
-          // else: go straight on
+          // else: go straight on (unless s grew this round: its jump may pass
+          // a value that is to become one of its parameters)
           if (
+            !grew.has(s.label) &&
             !s.insts.length &&
             s.term.op === 'jump' &&
             s.term.to.label !== s.label &&

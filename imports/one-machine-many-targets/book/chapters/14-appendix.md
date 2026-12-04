@@ -150,6 +150,15 @@ Each chapter ends by listing what it leaves for reuse. Here are those lists toge
 - `tools/ppu/others.js`: Peanut-GB and gnuboy built for RV32 and run on the book's games, drawing and not, by the drivers `run-peanut.c` and `run-gnuboy.c`, with `libc.c` and the headers of `tools/ppu/shim/` for the little of a C library they use and `gnuboy-sound.c` for gnuboy's sound, switched off;
 - `tools/host/rv32-interp.js`: `{ vector: true }`, the SIMD model of §12.4.
 
+**Chapter 13, The whole machine.**
+
+- `lib/hir/game.js`: `train(rom, script, frames)`, a training run's entry points, heat and flow; `gameBlocks(rom, trained, { basic })`, the blocks discovery finds from them; `groupsOf(blocks, trained, cap)`, the groups of a region engine; `keyOf(bank, pc)`;
+- `lib/hir/engines.js`: `regions(rom, blocks, groups, opts)`, the region engine; `successors(blocks)`, each block's known successors; and for every engine, `opts.slice`, a slice of a whole machine's run, `opts.privateAt`, the constant addresses that are plain RAM, and `opts.loop`, a loop of its own around the engine's step;
+- `lib/hir/hosted.js`: `hosted(rom, { engine, blocks, groups })`, an engine for a whole machine with its devices in the host; `LOCAL`, WRAM and HRAM;
+- `lib/hir/devices.js`: `machine(rom, { engine, blocks, groups, quiet, lines, dma })`, the whole machine in Host IR; `machineHost(rom, img, { draw, counts })`, its host, which draws and takes the picture; `asm(text)` and `FIELDS`, the abbreviations its text is written in;
+- `tools/ppu/spans.js`: `renderer(fn)`, a C renderer of Chapter 12 drawing for another host, with its instructions;
+- `tools/hir/machine.js`: `measure(rom)`, this chapter's measurements of one game, each run checked against the full machine; `TRAIN`, the training run's keys.
+
 ## A.3 Glossary
 
 Each term the book defines, the section that defines it, and the sentence that does. Where the book defines a term without bold, or across several sentences, the sentence is written for this glossary from the section named.
@@ -170,6 +179,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 | class check | §3.3 | A **class check** is that test: whether a store's address, known only at run time, lies in a shared, device or remap region. |
 | clock domain | §2.1 | A **clock domain** is a set of components whose times are counted by one clock. |
 | code discovery | §7.1 | **Code discovery** is finding, from a program's bytes, every address at which an instruction can start and every bank under which it can run. |
+| compilation region | §13.2 | A **compilation region**, or region, is a group of blocks compiled into one function, with direct jumps among them; a block whose successor is in another region leaves the function. |
 | content-addressed cache | §8.1 | A **content-addressed cache** keys each entry by a hash of what it was made from, so that equal content finds the same entry wherever, and whenever, it occurs, as Venti stores disk blocks under a hash of their contents ([Quinlan and Dorward, 2002](https://www.usenix.org/conference/fast-02/venti-new-approach-archival-data-storage)). |
 | context sensitivity | §7.3 | **Context sensitivity** is analysing the same code separately for each context in which control can reach it. |
 | control-flow structuring | §8.2 | **Control-flow structuring** turns a reducible graph into nested constructs. |
@@ -206,6 +216,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 | Futamura projection | §3.7 | The **Futamura projections** are three equations: a specializer applied to an interpreter and a program gives a compiled program; applied to itself and an interpreter, a compiler; and applied to itself and itself, a compiler generator. |
 | generating extension | §3.7 | A program that takes the static input of $p$ and returns $p$ specialized to it is a **generating extension** of $p$. |
 | guest | §P.1 | The machine whose programs we want to run is the **guest**. |
+| heat | §13.1 | How often each instruction started, its **heat**, and where control went from each arrival decide how the blocks are grouped (§13.2). |
 | high-level emulation | §8.5 | **High-level emulation** replaces a piece of guest code with a host function that has the same effect, computed however the host likes, as GameCube emulators replace the audio processor's program with their own code ([Bourdon, 2012](https://delroth.net/posts/emulating-gamecube-audio-dolphin/)). |
 | high-level synthesis | §8.4 | **High-level synthesis** is producing a register-transfer description of hardware from a description of behaviour. |
 | hole | §6.3 | Each template is compiled once, by clang, into a **stencil**: machine code in which every value not known until translation, an operand byte, the instruction's address, the address of the next stencil, is left as a **hole**. |
@@ -232,6 +243,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 | memory promise | §3.4 | A **memory promise** is such a condition: a fact about memory that a residual program assumes and that a later write could make false. |
 | memory region | §9.2 | A global is an array of 8-, 16- or 32-bit elements with a name, a size, optional initial elements, and a **memory region**: what the program does with it. |
 | memory-mapped I/O | §1.1 | In **memory-mapped I/O**, some addresses select registers of other hardware, so reading or writing them acts on that hardware. |
+| model | §12.4 | The interpreter of §P.5 does not run PIE, and the P4's own manual did not yet document it at the time of writing. So this section measures a **model**: a SIMD unit with PIE's registers and a few operations of the kinds PIE has, each counted as one instruction, under an encoding of the book's own. |
 | multiplexer | §8.4 | An `if` whose arms contain no event becomes **multiplexers**, each of which passes one of two values on, chosen by a third. |
 | none (effect class) | §1.4 | **none**: nothing answers. |
 | observable event | §1.4 | An **observable event** is a bus access to a shared or device region, or a write to a remap region, recorded as its direction, address, value and the M-cycle at which it happens. |
@@ -269,6 +281,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 | shared (effect class) | §1.4 | **shared**: other hardware reads the memory on its own clock, so the time of an access is observable (video RAM and the sprite table, OAM). |
 | simulation relation | §1.5 | A **simulation relation** R relates guest states to engine states. |
 | SMT solver | §4.5 | An **SMT solver** decides whether a logical formula over a background theory, here fixed-width bit-vectors, has a satisfying assignment. |
+| span | §12.1 | Its devices are lazy: when something catches them up to a time T, the PPU draws every pixel whose dot has passed. So it draws each line in **spans**, one for each catch-up, and the registers are fixed within a span. |
 | specialization point | §3.3 | The address at which a block starts, together with the ROM bank it was specialized under, is its **specialization point**: the key under which the machine keeps the block and finds it again. |
 | staging | §3.2 | **Staging** is writing a program so that each part of it is in the stage where its inputs become known ([Taha and Sheard, 2000](https://doi.org/10.1016/S0304-3975%2800%2900053-0)). |
 | static (effect class) | §1.4 | **static**: the bytes do not change while the current bank mapping holds, so a read may be computed before the program runs (ROM). |
@@ -288,6 +301,7 @@ Each term the book defines, the section that defines it, and the sentence that d
 | timed trace | §2.3 | The **timed trace** of a run is the sequence of every observable event of every component, each stamped with the T-cycle at which it happens. |
 | timer | §2.1 | The **timer** has a 16-bit counter that counts T-cycles. |
 | trace compilation | §6.4 | **Trace compilation** records the sequence of blocks a hot loop actually runs and compiles the sequence as one unit, with checks where the path could leave it. |
+| training run | §13.1 | `lib/hir/game.js` adds a **training run**: the full machine plays the game once, with keys of its own, before the code is compiled. |
 | transition function | §1.1 | The **transition function** takes the CPU's locations, and the answers its bus reads receive, to its next locations and the list of bus accesses it made, each stamped with the M-cycle at which it happened. |
 | translation block | §6.3 | A **translation block** is the run of guest instructions translated together, the unit QEMU names the same way. |
 | translation validation | §4.5 | **Translation validation** checks, after each run of a translator, that the output it produced on that run implements its input, without proving anything about the translator itself ([Pnueli, Siegel and Singerman, 1998](https://doi.org/10.1007/BFb0054170)). |

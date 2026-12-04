@@ -5,7 +5,7 @@
 // VRAM, OAM and registers, and the pixels must be the same. The cost is the
 // RV32 instructions the renderer retires per pixel drawn.
 //
-//   node tools/ppu/spans.js            the book's games, writes checks/out/ppu.json
+//   node tools/ppu/spans.js            the book's games: checks/out/ppu.json
 //   node tools/ppu/spans.js game.gb    one cartridge, nothing written
 const fs = require('fs'),
   path = require('path'),
@@ -185,4 +185,60 @@ if (require.main === module) {
   }
 }
 
-module.exports = { play, build };
+// a renderer for another machine's host (lib/hir/devices.js's machineHost):
+// draw(ppu, y, p0, p1) draws the span with C renderer `fn` from ppu's
+// registers, VRAM and OAM, checks its pixels against ppu's own, and returns
+// the RV32 instructions it took
+function renderer(fn) {
+  const b = build();
+  const size = (0x100000 + b.data.length + 0x10000 + 15) & ~15;
+  const mem = new Uint8Array(size);
+  mem.set(b.data, 0x100000);
+  const dv = new DataView(mem.buffer);
+  const offs = [];
+  for (let k = 0; k < 13; k++)
+    offs.push(dv.getUint32(b.syms.PPU_OFFSETS + 4 * k, true));
+  const [oV, oO, oLcdc, oScy, oScx, oBgp, oObp0, oObp1, oWy, oWx, oFb, oLine] =
+    offs;
+  const P = b.syms.P;
+  dv.setInt16(P + oLine, -1, true);
+  const program = {
+    image: new Uint8Array(b.text),
+    entries: { [fn]: b.syms[fn], frame: b.syms.ppu_frame_start },
+    relocations: [],
+  };
+  const call = (entry, args) => {
+    const r = RV.run(program, entry, args, mem, {
+      memory: mem,
+      limit: 1e9,
+      checks: false,
+      vector: true,
+    });
+    if (r.trap) throw new Error(`trap in ${entry}`);
+    return r.steps;
+  };
+  return (ppu, y, p0, p1) => {
+    let steps = 0;
+    if (y === 0 && p0 === 0) steps += call('frame', [P]);
+    mem.set(ppu.m.vram, P + oV);
+    mem.set(ppu.m.oam, P + oO);
+    const regs = [
+      [oLcdc, ppu.lcdc],
+      [oScy, ppu.scy],
+      [oScx, ppu.scx],
+      [oBgp, ppu.bgp],
+      [oObp0, ppu.obp0],
+      [oObp1, ppu.obp1],
+      [oWy, ppu.wy],
+      [oWx, ppu.wx],
+    ];
+    for (const [o, v] of regs) mem[P + o] = v;
+    steps += call(fn, [P, y, p0, p1]);
+    for (let x = p0; x < p1; x++)
+      if (mem[P + oFb + y * W + x] !== ppu.fb[y * W + x])
+        throw new Error(`${fn}: pixel ${x},${y} differs`);
+    return steps;
+  };
+}
+
+module.exports = { play, build, renderer };

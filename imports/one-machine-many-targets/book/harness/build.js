@@ -70,7 +70,7 @@ function page(book) {
 <title>One Machine, Many Targets</title>
 <style>${css}</style></head>
 <body>
-<header class="hb-bar"><div class="brand">One Machine, Many Targets <i>preface, Chapters 1 to 12 and Appendix A</i></div><div class="where" id="where"></div></header>
+<header class="hb-bar"><div class="brand">One Machine, Many Targets <i>preface, Chapters 1 to 13 and Appendix A</i></div><div class="where" id="where"></div></header>
 <div class="hb">
 <nav class="hb-nav" id="nav" aria-label="Contents"></nav>
 <main class="hb-main" id="main"><div class="doc hb-prose"><p>Loading the book…</p></div></main>

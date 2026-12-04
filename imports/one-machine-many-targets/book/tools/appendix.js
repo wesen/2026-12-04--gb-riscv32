@@ -1,10 +1,10 @@
 'use strict';
 // Appendix A, generated: the cost of every engine on every program, the library's interfaces as each chapter lists
 // them, and the glossary with each term's defining sentence. Everything in it is read from the measurements in
-// checks/out and from the chapters, so it cannot disagree with them; checks/13-appendix.js generates it again and
+// checks/out and from the chapters, so it cannot disagree with them; checks/14-appendix.js generates it again and
 // compares.
 //
-//   node tools/appendix.js       writes chapters/13-appendix.md
+//   node tools/appendix.js       writes chapters/14-appendix.md
 const fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..');
 const load = (f) => JSON.parse(fs.readFileSync(path.join(root, 'checks/out', f), 'utf8'));
@@ -163,7 +163,7 @@ ${G.map((g) => `| ${cell(g.term)} | ${g.section} | ${cell(g.sentence)} |`).join(
 }
 
 if (require.main === module) {
-  fs.writeFileSync(path.join(root, 'chapters/13-appendix.md'), appendix());
-  console.log('chapters/13-appendix.md written');
+  fs.writeFileSync(path.join(root, 'chapters/14-appendix.md'), appendix());
+  console.log('chapters/14-appendix.md written');
 }
 module.exports = { appendix, engines, argument, apis, glossary, PROGS };

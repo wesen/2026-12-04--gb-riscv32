@@ -1,14 +1,15 @@
 'use strict';
-// The templates engine as Host IR for a whole Game Boy: the CPU compiled, the
-// devices in the host. lib/hir/engines.js makes modules for CPU-only programs,
-// whose device accesses only count (sync_at). Here every access a device sees
-// goes to the host instead, through two host functions:
+// A Chapter 3 or Chapter 7 engine as Host IR for a whole Game Boy: the CPU
+// compiled, the devices in the host. lib/hir/engines.js makes modules for
+// CPU-only programs, whose device accesses only count (sync_at). Here every
+// access a device sees goes to the host instead, through two host functions:
 //
 //   dev_rd(a, t) -> v      the bus read of address a at M-cycle t
-//   dev_wr(a, v, t)        the bus write, MBC writes included
+//   dev_wr(a, v, t)        the bus write, the cartridge's registers included
 //
-// Every address but WRAM and HRAM is the host's (is_device, below), the
-// cartridge's RAM included: it answers only while enabled. IE and IF move out
+// Every address but WRAM, its echo and HRAM is the host's (is_device, below),
+// the cartridge's RAM included: it answers only while enabled. The bank is the
+// host's too: a write to the cartridge's registers sets it. IE and IF move out
 // of `st` into a global of their own, `ints`, which the host keeps current, so
 // that a call of dev_rd or dev_wr makes the passes reload only those two (and
 // `horizon`, which a write may move), not every promoted register. `run` is a
@@ -16,7 +17,12 @@
 // due (T past `horizon`), an enabled interrupt is pending, or the CPU halts;
 // the host does the rest (lib/hir/host.js).
 //
-//   hosted(rom) -> module
+//   hosted(rom, { engine, blocks, groups }) -> module
+//       engine: 'templates' (the default), 'blocks' (a table finds each
+//       block), 'static' (direct jumps) or 'regions' (groups of blocks with
+//       direct jumps, a table finding the group); blocks: for the last
+//       three, the blocks to compile, as tools/host/static.js's blocksOf makes
+//       them; groups: for regions, lib/hir/game.js's groupsOf
 const IR = require('./ir.js');
 const TX = require('./text.js');
 const EN = require('./engines.js');
@@ -36,7 +42,7 @@ global HOST io u32[8]
 
 ; the host's functions. Their bodies are stand-ins for the passes: a call may
 ; read the guest's RAM and the bank (an OAM DMA copies from them) and change
-; IE, IF and the horizon.
+; IE, IF and the horizon; a write may change the bank too.
 func dev_rd(%a, %t) -> 1 noinline host {
 b0:
   %h = gaddr HOST
@@ -54,6 +60,8 @@ b0:
   store.32 io %h + 0x4, %t
   store.32 io %h + 0x8, %v
 ${STANDIN()}
+  %nb = load.32 io %h + 0x18
+  store.32 state %gb + 0x0, %nb
   ret
 }
 `;
@@ -75,16 +83,16 @@ function STANDIN() {
 }
 
 // what the host keeps, for an address at 0x8000 or above: all but WRAM
-// (0xC000-0xDFFF) and HRAM (0xFF80-0xFFFE). VRAM, OAM and the registers are the
-// devices'; the cartridge's RAM answers only while the cartridge enables it;
-// the echo of WRAM and the unusable area are the host's to get right.
+// (0xC000-0xDFFF), its echo (0xE000-0xFDFF) and HRAM (0xFF80-0xFFFE). VRAM, OAM
+// and the registers are the devices'; the cartridge's RAM answers only while
+// the cartridge enables it; the unusable area is the host's to get right.
 const DEVICE = `
 func is_device(%a) -> 1 {
 b0:
   %kc000 = const 0xc000
   %low = ltu %a, %kc000
-  %ke000 = const 0xe000
-  %wram = ltu %a, %ke000
+  %kfe00 = const 0xfe00
+  %wram = ltu %a, %kfe00
   %kff80 = const 0xff80
   %kffff = const 0xffff
   %c0 = leu %kff80, %a
@@ -98,8 +106,27 @@ b0:
 }
 `;
 
-// the bus: as the runtime's, but a device's address goes to the host
-const BUS = `
+const RAM_AT = `
+; where RAM keeps the byte at a: WRAM and its echo at 0x4000-0x5FFF, HRAM at
+; 0x7F80-0x7FFE
+func ram_at(%a) -> 1 {
+b0:
+  %kff00 = const 0xff00
+  %w = ltu %a, %kff00
+  %k1fff = const 0x1fff
+  %k4000 = const 0x4000
+  %lo = and %a, %k1fff
+  %wi = or %lo, %k4000
+  %k7fff = const 0x7fff
+  %hi = and %a, %k7fff
+  %i = select %w, %wi, %hi
+  ret %i
+}
+`;
+
+// the bus: as the runtime's, but a device's address goes to the host. The
+// common cases, ROM, WRAM and HRAM, come first; the rest is rd_far and wr_far.
+const BUS_FAST = `
 func rd(%a, %cyc) -> 1 {
 b0:
   %k8000 = const 0x8000
@@ -127,54 +154,90 @@ banked:
   %y = load.u8 rom %p2 + 0x0
   ret %y
 other:
+  %kc000 = const 0xc000
+  %w = sub %a, %kc000
+  %k2000 = const 0x2000
+  %inw = ltu %w, %k2000
+  br %inw, wram, high
+wram:
+  %gr = gaddr RAM
+  %q = add %gr, %w
+  %z = load.u8 ram %q + 0x4000
+  ret %z
+high:
+  %kff80 = const 0xff80
+  %h = sub %a, %kff80
+  %k7f = const 0x7f
+  %inh = ltu %h, %k7f
+  br %inh, hram, far
+hram:
+  %gh = gaddr RAM
+  %qh = add %gh, %h
+  %zh = load.u8 ram %qh + 0x7f80
+  ret %zh
+far:
+  %v = call rd_far(%a, %cyc)
+  ret %v
+}
+
+func wr(%a, %v, %cyc) -> 0 {
+b0:
+  %kc000 = const 0xc000
+  %w = sub %a, %kc000
+  %k2000 = const 0x2000
+  %inw = ltu %w, %k2000
+  br %inw, wram, high
+wram:
+  %gr = gaddr RAM
+  %q = add %gr, %w
+  store.8 ram %q + 0x4000, %v
+  ret
+high:
+  %kff80 = const 0xff80
+  %h = sub %a, %kff80
+  %k7f = const 0x7f
+  %inh = ltu %h, %k7f
+  br %inh, hram, far
+hram:
+  %gh = gaddr RAM
+  %qh = add %gh, %h
+  store.8 ram %qh + 0x7f80, %v
+  ret
+far:
+  call wr_far(%a, %v, %cyc)
+  ret
+}
+
+`;
+
+// the rest of the bus, for the host's devices: a call of its own in the
+// block engines, where each access would otherwise copy it; inlined in the
+// templates engine, which has one copy of each instruction's code
+const BUS_FAR = (far) => `
+func rd_far(%a, %cyc) -> 1${far ? ' noinline' : ''} {
+b0:
   %d = call is_device(%a)
   br %d, dev, ram !unlikely
 dev:${NOW()}
   %v = call dev_rd(%a, %tt)
   ret %v
 ram:
-  %k7fff = const 0x7fff
-  %j = and %a, %k7fff
+  %j = call ram_at(%a)
   %gr = gaddr RAM
   %q = add %gr, %j
   %z = load.u8 ram %q + 0x0
   ret %z
 }
 
-func wr(%a, %v, %cyc) -> 0 {
+func wr_far(%a, %v, %cyc) -> 0${far ? ' noinline' : ''} {
 b0:
-  %k8000 = const 0x8000
-  %c = ltu %a, %k8000
-  br %c, mbc, other
-mbc:${NOW('m')}
-  call dev_wr(%a, %v, %ttm)
-  %k2000 = const 0x2000
-  %k4000 = const 0x4000
-  %c0 = leu %k2000, %a
-  %c1 = ltu %a, %k4000
-  %sel = and %c0, %c1
-  br %sel, select, done
-select:
-  %k1f = const 0x1f
-  %n = and %v, %k1f
-  %one = const 0x1
-  %zero = const 0x0
-  %isz = eq %n, %zero
-  %nb = select %isz, %one, %n
-  %gb = gaddr bank
-  store.32 state %gb + 0x0, %nb
-  jump done
-done:
-  ret
-other:
   %d = call is_device(%a)
   br %d, dev, ram !unlikely
 dev:${NOW()}
   call dev_wr(%a, %v, %tt)
   ret
 ram:
-  %k7fff = const 0x7fff
-  %j = and %a, %k7fff
+  %j = call ram_at(%a)
   %gr = gaddr RAM
   %q = add %gr, %j
   store.8 ram %q + 0x0, %v
@@ -182,36 +245,22 @@ ram:
 }
 `;
 
-// the loop, from the state the host left: no boot, and it stops at the halt bug
-// too, which the host's step handles
-const SLICE = `
-func run() -> 1 {
-b0:
-  jump loop
-loop:
-  %s = gaddr st
-  %mode = load.u8 state %s + ${hex(OFF.MODE)}
-  %hbug = load.u8 state %s + ${hex(OFF.HBUG)}
-  %either = or %mode, %hbug
-  %z = const 0x0
-  %running = eq %either, %z
-  br %running, probe, done !likely
-probe:
-  %stop = call probe()
-  br %stop, done, go !unlikely
-go:
-  %c = call step1()
-  call add_T(%c)
-  jump loop
-done:
-  %gtd = gaddr T
-  %td = load.32 state %gtd + 0x0
-  ret %td
-}
-`;
+// the constant addresses a block reads and writes as plain RAM: WRAM and HRAM
+const LOCAL = (a) => (a >= 0xc000 && a < 0xe000) || (a >= 0xff80 && a < 0xffff);
 
-function hosted(rom) {
-  const m = EN.templates(rom);
+function hosted(
+  rom,
+  { engine = 'templates', blocks = null, groups = null } = {},
+) {
+  const opts = { slice: true, privateAt: LOCAL };
+  const m =
+    engine === 'templates'
+      ? EN.templates(rom, opts)
+      : engine === 'blocks'
+        ? EN.blocks(rom, blocks, opts)
+        : engine === 'regions'
+          ? EN.regions(rom, blocks, groups, opts)
+          : EN.statics(rom, blocks, opts);
   // the new parts, parsed with the module's globals in view
   const decl = m.globals
     .filter((g) =>
@@ -219,7 +268,11 @@ function hosted(rom) {
     )
     .map((g) => `global ${g.name} ${g.region} ${g.type}[${g.n}]`)
     .join('\n');
-  const parts = TX.parse(`${decl}\n${PARTS}\n${DEVICE}\n${BUS}\n${SLICE}`);
+  const parts = TX.parse(
+    [decl, PARTS, DEVICE, RAM_AT, BUS_FAST]
+      .concat(BUS_FAR(engine !== 'templates'))
+      .join('\n'),
+  );
   for (const g of parts.globals)
     if (!m.globals.some((x) => x.name === g.name)) m.globals.push(g);
   for (const f of parts.funcs) {
@@ -260,4 +313,4 @@ function splitInts(m) {
   }
 }
 
-module.exports = { hosted };
+module.exports = { hosted, LOCAL, BUS_FAST, RAM_AT, splitInts };

@@ -147,4 +147,9 @@ module.exports = [
   ['block parameter', 'block parameters?'],
   ['promotion', '[Pp]romotion'],
   ['branch splitting', '[Bb]ranch splitting'],
+  ['span', 'spans?', { order: false }],
+  ['model', 'model', { order: false }],
+  ['training run', 'training runs?'],
+  ['heat', 'heat'],
+  ['compilation region', 'compilation regions?'],
 ];

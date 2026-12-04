@@ -158,17 +158,29 @@ b0:
 }
 `;
 // the loop of an engine: while the guest runs and the probe allows, `body`
-// (text that ends by jumping to loop)
-const runLoop = (body) => `
+// (text that ends by jumping to loop). opts.slice: a slice of a whole machine's
+// run (lib/hir/hosted.js), which starts from the state the host left, without
+// boot, and stops at the halt bug too, which the host handles
+// opts.loop(body): the whole loop's text, for a machine whose loop does more
+// (lib/hir/devices.js)
+const runLoop = (body, { slice = false, loop = null } = {}) =>
+  loop
+    ? loop(body)
+    : `
 func run() -> 1 {
 b0:
-  call boot()
-  jump loop
+  ${slice ? '' : 'call boot()\n  '}jump loop
 loop:
   %s = gaddr st
-  %mode = load.u8 state %s + ${hex(OFF.MODE)}
+  %mode = load.u8 state %s + ${hex(OFF.MODE)}${
+    slice
+      ? `
+  %hbug0 = load.u8 state %s + ${hex(OFF.HBUG)}
+  %either = or %mode, %hbug0`
+      : ''
+  }
   %z = const 0x0
-  %running = eq %mode, %z
+  %running = eq %${slice ? 'either' : 'mode'}, %z
   br %running, probe, done !likely
 probe:
   %stop = call probe()
@@ -181,14 +193,17 @@ done:
 }
 `;
 
-function templates(rom) {
+function templates(rom, opts = {}) {
   const { m, mb } = withRuntime(
     rom,
     STEP +
-      runLoop(`go:
+      runLoop(
+        `go:
   %c = call step1()
   call add_T(%c)
-  jump loop`),
+  jump loop`,
+        opts,
+      ),
   );
   addTemplates(mb);
   return m;
@@ -199,8 +214,9 @@ function templates(rom) {
 // it, as in tools/host/tiers.js: by address alone for a block below 0x4000 that
 // read nothing from the switchable bank, by bank and address for any other. A
 // block runs whole only if no interrupt can become due before it ends: T + its
-// longest path's cycles stays within the horizon.
-function blockFunctions(mb, blocks, { direct = true } = {}) {
+// longest path's cycles stays within the horizon. opts.privateAt: which
+// constant addresses are plain RAM accesses (lib/hir/sem.js)
+function blockFunctions(mb, blocks, { direct = true, privateAt } = {}) {
   const tab0 = new Map(),
     tabX = new Map();
   let k = 0;
@@ -212,6 +228,7 @@ function blockFunctions(mb, blocks, { direct = true } = {}) {
     fb.lset('cyc', fb.const(0));
     emitStmts(fb, SPEC.deadCode(b.tpl.body), {
       direct: direct ? P.machine : null,
+      privateAt,
       origin: `${key}/`,
     });
     fb.o = undefined;
@@ -223,12 +240,13 @@ function blockFunctions(mb, blocks, { direct = true } = {}) {
   return { tab0, tabX };
 }
 
-function blocks(rom, blks) {
+function blocks(rom, blks, opts = {}) {
   const nbanks = rom.length / 0x4000;
   const { m, mb } = withRuntime(
     rom,
     STEP +
-      runLoop(`go:
+      runLoop(
+        `go:
   %pc = load.u16 state %s + ${hex(OFF.PC)}
   %k4000 = const 0x4000
   %k8000 = const 0x8000
@@ -287,10 +305,12 @@ whole:
 step:
   %c1 = call step1()
   call add_T(%c1)
-  jump loop`),
+  jump loop`,
+        opts,
+      ),
   );
   addTemplates(mb);
-  const { tab0, tabX } = blockFunctions(mb, blks);
+  const { tab0, tabX } = blockFunctions(mb, blks, opts);
   // the low table can hold a block found by address alone; a low address whose
   // block depends on the bank is in the high table too, so the lookup falls
   // through to it
@@ -342,8 +362,8 @@ function exitsOf(body, out = new Set()) {
 // else the fallback interprets one instruction. After the block, a successor
 // whose address is a constant, and whose block does not depend on a bank this
 // block may not have mapped, is jumped to directly; any other goes through the
-// dispatcher.
-function statics(rom, blks) {
+// dispatcher. opts.slice and opts.privateAt as for blocks().
+function statics(rom, blks, opts = {}) {
   const { m, mb } = withRuntime(rom, STEP);
   addTemplates(mb);
   const fb = mb.func('run', 0);
@@ -356,8 +376,12 @@ function statics(rom, blks) {
   const keys = [...blks.keys()].filter((k) => blks.get(k));
   const L = new Map(),
     E = new Map();
-  const entry = fb.at(fb.block(0, 'entry'));
-  fb.call('boot', [], { void: true });
+  fb.at(fb.block(0, 'entry'));
+  if (!opts.slice) fb.call('boot', [], { void: true });
+  // whether the guest has stopped running: halted, stopped, or (in a slice)
+  // at the halt bug
+  const stopped = () =>
+    opts.slice ? fb.or(ld('MODE'), ld('HBUG')) : ld('MODE');
   const dispatch = fb.block(0, 'dispatch'),
     lookup = fb.block(0, 'lookup'),
     banked = fb.block(0, 'banked'),
@@ -371,7 +395,7 @@ function statics(rom, blks) {
   // dispatch: stop when the guest halts or the probe says so; else find the
   // block for PC
   fb.at(dispatch);
-  const running = fb.eq(ld('MODE'), fb.const(0)),
+  const running = fb.eq(stopped(), fb.const(0)),
     go = fb.block(0, 'probe');
   fb.br(running, go, done, [], [], 'likely');
   fb.at(go);
@@ -414,7 +438,7 @@ function statics(rom, blks) {
     // L: the dispatcher's checks, which a direct jump skipped
     fb.at(L.get(k));
     fb.o = `${k}/entry`;
-    const stop = fb.or(fb.ne(ld('MODE'), fb.const(0)), fb.call('probe', []));
+    const stop = fb.or(fb.ne(stopped(), fb.const(0)), fb.call('probe', []));
     fb.br(stop, dispatch, E.get(k), [], [], 'unlikely');
     // E: may the block run whole?
     fb.at(E.get(k));
@@ -427,7 +451,11 @@ function statics(rom, blks) {
     fb.at(body);
     fb.lset('cyc', fb.const(0));
     for (const t of C.tempsOf(sem)) fb.lset(`t_${t}`, fb.const(0));
-    emitStmts(fb, sem, { direct: P.machine, origin: `${k}/` });
+    emitStmts(fb, sem, {
+      direct: P.machine,
+      privateAt: opts.privateAt,
+      origin: `${k}/`,
+    });
     fb.o = `${k}/exit`;
     fb.call('add_T', [fb.lget('cyc')], { void: true });
     // the known successors, each tested against PC (and the bank, for one in
@@ -456,10 +484,231 @@ function statics(rom, blks) {
   return m;
 }
 
+// ------------------------------------------------------------------ regions
+// Chapter 13: the blocks in groups, each group a function of its own in which
+// a block whose successor is in the group jumps straight to it, as in
+// statics(); any other successor goes through the group's own switch on PC,
+// and one not in the group returns to `run`, which finds the group of the
+// block at PC through a table, as blocks() does. groups: arrays of block
+// keys, each key in one group. A group's function returns whether it ran a
+// block: when it could not (the first block would end past the horizon, or the
+// guest is at a halt bug or EI's delay), `run` steps one instruction instead.
+function regions(rom, blks, groups, opts = {}) {
+  const nbanks = rom.length / 0x4000;
+  const { m, mb } = withRuntime(
+    rom,
+    STEP +
+      runLoop(
+        `go:
+  %pc = load.u16 state %s + ${hex(OFF.PC)}
+  %k4000 = const 0x4000
+  %k8000 = const 0x8000
+  %low = ltu %pc, %k4000
+  br %low, low, high
+low:
+  %t0 = gaddr RGN0
+  %k2 = const 0x2
+  %o0 = shl %pc, %k2
+  %e0 = add %t0, %o0
+  %f0 = load.32 table %e0 + 0x0
+  %has0 = ne %f0, %z
+  br %has0, found(%f0), high
+high:
+  %inrom = ltu %pc, %k8000
+  br %inrom, banked, step
+banked:
+  %gb = gaddr bank
+  %b = load.32 state %gb + 0x0
+  %k15 = const 0xf
+  %bh = shl %b, %k15
+  %ix = or %bh, %pc
+  %tx = gaddr RGNX
+  %k2x = const 0x2
+  %ox = shl %ix, %k2x
+  %ex = add %tx, %ox
+  %fx = load.32 table %ex + 0x0
+  %hasx = ne %fx, %z
+  br %hasx, found(%fx), step
+found(%f):
+  %ran = calli %f()
+  br %ran, loop, step !likely
+step:
+  %c1 = call step1()
+  call add_T(%c1)
+  jump loop`,
+        opts,
+      ),
+  );
+  addTemplates(mb);
+  const own = (k) => {
+    const [b, pc] = k.split(':').map(Number);
+    return b === 0 && pc < 0x4000 && !blks.get(k).promise;
+  };
+  const tab0 = [],
+    tabX = [];
+  groups.forEach((keys, g) => {
+    const name = `rgn_${g}`;
+    regionFunction(mb, name, keys, blks, own, opts);
+    for (const k of keys) {
+      const [b, pc] = k.split(':').map(Number);
+      if (own(k)) tab0.push([pc, name]);
+      else tabX.push([b * 0x8000 + pc, name]);
+    }
+  });
+  mb.global('RGN0', 'table', 'u32', 0x4000, { refs: tab0 });
+  mb.global('RGNX', 'table', 'u32', nbanks * 0x8000, { refs: tabX });
+  return m;
+}
+
+// one group's function: a switch on PC (and the bank) to the block there, then
+// the blocks with direct jumps among them, as statics() emits them
+function regionFunction(mb, name, keys, blks, own, opts) {
+  const fb = mb.func(name, 0);
+  const S = () => fb.gaddr('st');
+  const ld = (n, w = 8) => fb.load(w, 'state', S(), { off: OFF[n] });
+  const C = require('../host/c.js');
+  const inGroup = new Set(keys);
+  const L = new Map(),
+    E = new Map();
+  fb.at(fb.block(0, 'entry'));
+  fb.lset('ran', fb.const(0));
+  const sw = fb.block(0, 'switch'),
+    again = fb.block(0, 'again'),
+    banked = fb.block(0, 'banked'),
+    none = fb.block(0, 'none'),
+    out = fb.block(0, 'out');
+  fb.jump(sw);
+  fb.at(sw);
+  for (const k of keys) {
+    L.set(k, fb.block(0, `L_${k.replace(':', '_')}_`));
+    E.set(k, fb.block(0, `E_${k.replace(':', '_')}_`));
+  }
+  fb.switch(
+    ld('PC', 16),
+    keys.filter(own).map((k) => [+k.split(':')[1], E.get(k)]),
+    banked,
+  );
+  fb.at(banked);
+  const mine = keys.filter((k) => !own(k));
+  if (mine.length) {
+    const bsw = fb.block(0, 'bswitch');
+    fb.br(fb.ltu(ld('PC', 16), fb.const(0x8000)), bsw, none);
+    fb.at(bsw);
+    const bk = fb.load(32, 'state', fb.gaddr('bank'));
+    fb.switch(
+      fb.or(fb.shl(bk, fb.const(15)), ld('PC', 16)),
+      mine.map((k) => {
+        const [b, p] = k.split(':').map(Number);
+        return [b * 0x8000 + p, E.get(k)];
+      }),
+      none,
+    );
+  } else fb.jump(none);
+  // nothing ran, or the blocks stopped: back to run, saying which
+  fb.at(none);
+  fb.ret(fb.lget('ran'));
+  fb.at(out);
+  fb.ret(fb.const(1));
+  const stopped = () =>
+    opts.slice ? fb.or(ld('MODE'), ld('HBUG')) : ld('MODE');
+  // after a block whose successor is not known to be in the group (a return,
+  // a jump through a table, a branch out): the dispatcher's checks, then the
+  // switch again, which goes back to run if PC is not in the group
+  fb.at(again);
+  fb.br(
+    fb.or(fb.ne(stopped(), fb.const(0)), fb.call('probe', [])),
+    out,
+    sw,
+    [],
+    [],
+    'unlikely',
+  );
+  for (const k of keys) {
+    const blk = blks.get(k),
+      [b] = k.split(':').map(Number),
+      sem = SPEC.deadCode(blk.tpl.body),
+      tag = k.replace(':', '_');
+    // L: the dispatcher's checks, which a direct jump skipped
+    fb.at(L.get(k));
+    fb.o = `${k}/entry`;
+    const stop = fb.or(fb.ne(stopped(), fb.const(0)), fb.call('probe', []));
+    fb.br(stop, out, E.get(k), [], [], 'unlikely');
+    // E: may the block run whole?
+    fb.at(E.get(k));
+    const T = fb.load(32, 'state', fb.gaddr('T')),
+      h = fb.load(32, 'state', fb.gaddr('horizon'));
+    const late = fb.ltu(h, fb.add(T, fb.const(blk.cycles.max)));
+    const busy = fb.or(fb.or(ld('EIP'), ld('HBUG')), late),
+      body = fb.block(0, `B_${tag}_`);
+    fb.br(busy, none, body, [], [], 'unlikely');
+    fb.at(body);
+    fb.lset('ran', fb.const(1));
+    fb.lset('cyc', fb.const(0));
+    for (const t of C.tempsOf(sem)) fb.lset(`t_${t}`, fb.const(0));
+    emitStmts(fb, sem, {
+      direct: P.machine,
+      privateAt: opts.privateAt,
+      origin: `${k}/`,
+    });
+    fb.o = `${k}/exit`;
+    fb.call('add_T', [fb.lget('cyc')], { void: true });
+    // the known successors in the group, each tested against PC (and the
+    // bank, for one in the switchable bank)
+    for (const t of exitsOf(sem)) {
+      const tk =
+        t < 0x4000 && blks.get(`0:${t}`) && own(`0:${t}`)
+          ? `0:${t}`
+          : t >= 0x4000 && t < 0x8000 && b && blks.get(`${b}:${t}`)
+            ? `${b}:${t}`
+            : null;
+      if (!tk || !inGroup.has(tk)) continue;
+      let hit = fb.eq(ld('PC', 16), fb.const(t));
+      if (t >= 0x4000 && t < 0x8000)
+        hit = fb.and(
+          hit,
+          fb.eq(fb.load(32, 'state', fb.gaddr('bank')), fb.const(b)),
+        );
+      const next = fb.block(0, `X_${tag}_`);
+      fb.br(hit, L.get(tk), next, [], [], 'likely');
+      fb.at(next);
+    }
+    fb.jump(again);
+    fb.o = undefined;
+  }
+}
+
+// the known successors of each block, as block keys (as statics() and
+// regionFunction() resolve them)
+function successors(blks) {
+  const own = (k) => {
+    const [b, pc] = k.split(':').map(Number);
+    return b === 0 && pc < 0x4000 && !blks.get(k).promise;
+  };
+  const out = new Map();
+  for (const [k, blk] of blks) {
+    if (!blk) continue;
+    const [b] = k.split(':').map(Number),
+      next = [];
+    for (const t of exitsOf(SPEC.deadCode(blk.tpl.body))) {
+      const tk =
+        t < 0x4000 && blks.get(`0:${t}`) && own(`0:${t}`)
+          ? `0:${t}`
+          : t >= 0x4000 && t < 0x8000 && b && blks.get(`${b}:${t}`)
+            ? `${b}:${t}`
+            : null;
+      if (tk) next.push(tk);
+    }
+    out.set(k, next);
+  }
+  return out;
+}
+
 module.exports = {
   templates,
   blocks,
   statics,
+  regions,
+  successors,
   addTemplates,
   blockFunctions,
   withRuntime,

@@ -593,3 +593,63 @@ Readings:
   counted; a fair CPU comparison needs the hosted blocks engine and the devices in C.
 - The reader shows C now: symbols for functions, structs, tables and macros, and a C file's opening comment as
   its description. The appendix became Chapter 13 (checks/13-appendix.js).
+
+## Step 30: blocks for games
+
+- `hosted(rom, { engine, blocks, groups })`: any engine for the whole machine. The engines gained `opts.slice`
+  (no boot; the loop stops at the halt bug too), `opts.privateAt` (sem.js: which constant addresses are plain RAM;
+  for a hosted machine WRAM and HRAM only, since the spec's private SRAM and echo are the host's) and, later,
+  `opts.loop`. The bus tests ROM, WRAM and HRAM first; the rest is `rd_far`/`wr_far`, noinline in the block engines
+  (snake's blocks module 292 KB -> 212 KB) and inlined in the templates. Echo now goes to WRAM in the compiled bus
+  (`ram_at`), and the host hands back the bank after every device access (dev_wr's stand-in writes `bank`).
+- A cfg bug, found by the blocks engine at O2: a block that took in its successor this round, and then was
+  forwarded over by another jump in the same round, passed a value the round's substitutions had yet to replace;
+  the jump got the other predecessor's argument. Fix: no forwarding over a block that grew this round. Only one
+  earlier number moved: disc's direct jumps through clang 7.25 -> 7.28, and without promotion 8.30 -> 8.38
+  (Chapters 10 and 11 updated).
+- The bus change moved §11.11's numbers: snake O2 23.78 -> 22.49, breakout 25.70 -> 24.32 (unoptimized 63.85 ->
+  61.59, 69.31 -> 63.90; per M-cycle 0.44 -> 0.41, 0.95 -> 0.90). Chapter 11's table and Chapter 12's comparison
+  (now seventy to a hundred and fifty times) updated.
+- The comparison with the full machine changed: a block runs past the access that finished a frame, so the run
+  is compared at its own ends: the full machine is stepped to the same M-cycle and caught up (catching up early is
+  invisible: a request is stamped with its own time, a span drawn with its own registers), then picture, frame
+  count and registers; keys are pressed on both after that.
+- Discovery for games: recursive descent plus a training run's arrival points (`lib/hir/game.js`). On the book's
+  games recursive descent alone finds every instruction run; the entries matter on games with jump tables.
+- First numbers (snake, 300 frames, per awake M-cycle): templates 25.1, blocks 13.0, static 10.0. The static engine
+  is one function, which grows with the game and became too large to compile for a game kept outside the book.
+- Regions (`regions()` in engines.js): a group's function with direct jumps, its own switch on PC for unknown
+  successors, return to `run` for PCs outside it. Groups by heat from the hottest block along known successors
+  and the training run's flow. First try, successors only: 79 groups, 10.7; with the flow: 36 groups, 9.88.
+  Basic blocks (no overlap) halve the region code at the same speed.
+- Code past 1 MiB: a jal reaches 1 MiB. The encoder now refuses an out-of-range branch or jal, and the emitter
+  relaxes a far call to auipc + jalr (relocation at the jalr).
+- Final (600 frames, trained on 400 frames of other keys): templates 22.49 / 24.32, blocks 11.43 / 16.82, static
+  9.86 / 15.47, regions (32) 9.91 / 16.25. breakout's HRAM DMA routine, 169 M-cycles a frame, runs in the
+  fallback in every engine.
+
+## Step 31: the devices in Host IR
+
+- `lib/hir/devices.js`: the PPU's timing (position kept incrementally; nextEvent per source in closed form instead
+  of walking points), timer, IF/IE, joypad, DMA, serial byte, cartridge (only the header's MBC kind, banks as a
+  constant), catchUp, horizon, sync points as the full machine has them, and `run` as the machine's step: catch-up
+  at the horizon, halt wake/skip, irq:dispatch from the spec template through sem.js, the halt bug, the engine.
+  Drawing and the picture's hand-over stay host functions. Text with `#K` constants and `ld G.f`/`st G.f`.
+- All in M-cycles: every event falls on an M-cycle; horizon = next M-cycle + 1 as in hosted mode.
+- Exact on both games at the first try with the templates engine (100 frames), then with regions, then 600.
+  Also exact on three other games kept outside the book, 1,000 frames each, trained and measured with different
+  keys.
+- Faithful port, snake: 40,879 instructions a frame, devices 37,928 (the PPU's three points per line, each with
+  the STAT line). quiet (STAT line only when a source or the line is up): 34,460. Whole lines: 18,046. DMA from
+  WRAM a word at a time: breakout 31,657 -> 27,716 (snake, no DMA, +151 from code moving).
+- The boundary is crossed 6.2 reads and 9-10 writes a frame on these games: inlining across it would buy
+  nothing here. A polling game would be different (hypersimulation; not done).
+- Drawing through Chapter 12's C (`tools/ppu/spans.js` `renderer`): whole machine snake 187,884 a frame with the
+  word renderer, breakout 266,401; Peanut-GB 785,633 / 864,082, gnuboy 1,121,292 / 1,255,874. Drawing is 90%.
+
+## Step 32: Chapter 13
+
+- Chapter 13, "The whole machine": 13.1 blocks for a game, 13.2 regions, 13.3 the devices in Host IR, 13.4 what
+  they cost, 13.5 the whole machine, 13.6 API. `tools/hir/machine.js` -> checks/out/hir-machine.json (every run
+  checked against the full machine); checks/13-machine.js. The appendix became Chapter 14 (checks/14-appendix.js,
+  apis 13). Glossary: training run, heat, compilation region (and Chapter 12's span and model, missed before).

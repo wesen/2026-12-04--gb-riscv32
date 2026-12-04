@@ -37,8 +37,8 @@ for (const [r, name] of Object.entries(NAMES)) {
 {
   const cpu = (g) => G[g].O2.per * 1048576, pic = (g) => per(g, 'ppu_span_ref') * PX * 60;
   const ratios = ['snake', 'breakout'].map((g) => pic(g) / cpu(g));
-  assert.ok(Math.min(...ratios) > 70 && Math.max(...ratios) < 140, ratios);
-  has('between seventy and a hundred and forty times the program');
+  assert.ok(Math.min(...ratios) > 70 && Math.max(...ratios) < 150, ratios);
+  has('between seventy and a hundred and fifty times the program');
   has(`costs ${f2(G.snake.O2.per)} and ${f2(G.breakout.O2.per)} instructions per M-cycle`);
   assert.ok(Math.abs(cpu('snake') / 1e6 - 0.5) < 0.1 && Math.abs(cpu('breakout') / 1e6 - 1) < 0.1);
   has(`At sixty frames a second, ${Math.floor(per('snake', 'ppu_span_ref'))} instructions per pixel is ${Math.round((per('snake', 'ppu_span_ref') * PX * 60) / 1e6)} million instructions a second`);

@@ -145,7 +145,7 @@ Compiling the same `O2` output, the book's backend retires 0.91 to 1.27 times cl
 | blocks | clang | 10.59 | 7.35 | 11.49 | | | |
 | blocks | the book's | 10.48 | 7.62 | 11.39 | | | |
 | blocks | the book's, with a profile | 10.11 | 7.23 | 10.79 | | | |
-| direct jumps | clang | 5.16 | 4.15 | 6.78 | 22.44 | 6.06 | 7.25 |
+| direct jumps | clang | 5.16 | 4.15 | 6.78 | 22.44 | 6.06 | 7.28 |
 | direct jumps | the book's | 6.57 | 3.78 | 6.43 | 25.48 | 7.35 | 9.00 |
 | direct jumps | the book's, with a profile | 5.98 | 3.34 | 5.66 | 23.75 | 6.22 | 7.97 |
 
@@ -161,8 +161,8 @@ Every program so far ran without devices: an access a device would see only call
 
 | Game | Awake | Unoptimized, per awake M-cycle | `O2`, per awake M-cycle | `O2`, per M-cycle |
 |---|---|---|---|---|
-| snake | 1.8% | 63.85 | 23.78 | 0.44 |
-| breakout | 3.7% | 69.31 | 25.70 | 0.95 |
+| snake | 1.8% | 61.59 | 22.49 | 0.41 |
+| breakout | 3.7% | 63.90 | 24.32 | 0.90 |
 
 A game halts until the next frame once it has done a frame's work, and a halted CPU costs the compiled code nothing. Both games are small, so the CPU is awake for a few percent of the time; awake, the compiled engine costs about what it costs on the benchmarks.
 

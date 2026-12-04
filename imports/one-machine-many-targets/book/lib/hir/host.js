@@ -84,14 +84,16 @@ function host(rom, img, { counts = false } = {}) {
     m.st.PC = dv.getUint16(ST + OFF.PC, true);
     m.t = 4 * dv.getUint32(at('T'), true);
   };
-  // what a device access may have changed: IF (a request), IE, the horizon. A
-  // frame finished during the access ends the slice after this instruction, as
-  // the machine's runFrames stops after the step that finished it.
+  // what a device access may have changed: IF (a request), IE, the horizon,
+  // the bank. A frame finished during the access ends the slice after this
+  // instruction, as the machine's runFrames stops after the step that finished
+  // it.
   let frames = 0;
   const after = () => {
     mem[INTS] = m.st.IE;
     mem[INTS + 1] = m.st.IF;
     dv.setUint32(at('horizon'), m.ppu.frames !== frames ? 0 : hz(), true);
+    dv.setUint32(at('bank'), m.bank, true);
   };
   const handlers = {
     dev_rd(a, t) {

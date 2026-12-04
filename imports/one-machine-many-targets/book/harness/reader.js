@@ -82,9 +82,9 @@
   const CODE = Object.assign({}, book.modules, book.code || {});
   const COMPILER = Object.keys(book.code || {});
   const GROUPS = [
-    ['lib/hir/', 'Host IR, its passes and its evaluator (Chapters 9 and 10)'],
+    ['lib/hir/', 'Host IR, its passes, its evaluator, and the whole machine in it (Chapters 9, 10 and 13)'],
     ['lib/hir/rv32/', 'The RV32 backend (Chapter 11)'],
-    ['tools/hir/', 'The tools that measure the compiler (Chapters 9 to 11)'],
+    ['tools/hir/', 'The tools that measure the compiler (Chapters 9 to 11 and 13)'],
     ['lib/ppu/', 'The renderers of the picture, in C (Chapter 12)'],
     ['tools/ppu/', 'The tools that check and measure them (Chapter 12)'],
     ['tools/ppu/shim/', 'The C headers the other emulators include (§12.5)'],
@@ -205,7 +205,7 @@
   }
   function codeIndex(dir) {
     const files = Object.keys(CODE).sort();
-    let html = `<h1>The compiler's code</h1><p>Every file of the book's compiler, Host IR and its passes (Chapters 9 and 10) and the RV32 backend (Chapter 11), with the tools that measure it, exactly as the checks run it. The library that the earlier chapters' sketches run is here too. A function's name in the code leads to its definition, and a file or function that a chapter names leads here.</p>
+    let html = `<h1>The compiler's code</h1><p>Every file of the book's compiler, Host IR and its passes (Chapters 9 and 10), the RV32 backend (Chapter 11), the renderers of Chapter 12 and the whole machine of Chapter 13, with the tools that measure them, exactly as the checks run them. The library that the earlier chapters' sketches run is here too. A function's name in the code leads to its definition, and a file or function that a chapter names leads here.</p>
       <p><input class="field" id="codefind" placeholder="Find a function, a file or any text" autocomplete="off"></p><div id="codehits"></div>`;
     for (const [d, title] of GROUPS) {
       const fs = files.filter((f) => groupOf(f) === d);

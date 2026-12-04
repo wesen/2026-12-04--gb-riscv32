@@ -71,7 +71,14 @@ const s = (imm, rs2, rs1, f3, op) =>
     ((imm & 0x1f) << 7) |
     op) >>>
   0;
-const b = (imm, rs2, rs1, f3) =>
+// a branch reaches 4 KiB either way, a jal 1 MiB: a target beyond is an error,
+// not a wrong jump
+const reach = (imm, bits, what) => {
+  if (imm < -(2 ** (bits - 1)) || imm >= 2 ** (bits - 1))
+    throw new Error(`${what} to ${imm} bytes away is out of range`);
+  return imm;
+};
+const b = (imm0, rs2, rs1, f3, imm = reach(imm0, 13, 'branch')) =>
   ((((imm >> 12) & 1) << 31) |
     (((imm >> 5) & 0x3f) << 25) |
     (rs2 << 20) |
@@ -82,7 +89,7 @@ const b = (imm, rs2, rs1, f3) =>
     0x63) >>>
   0;
 const u = (imm20, rd, op) => (((imm20 & 0xfffff) << 12) | (rd << 7) | op) >>> 0;
-const j = (imm, rd) =>
+const j = (imm0, rd, imm = reach(imm0, 21, 'jal')) =>
   ((((imm >> 20) & 1) << 31) |
     (((imm >> 1) & 0x3ff) << 21) |
     (((imm >> 11) & 1) << 20) |
@@ -139,6 +146,8 @@ function encode(m) {
   switch (m.op) {
     case 'lui':
       return u(m.imm, m.rd, 0x37);
+    case 'auipc':
+      return u(m.imm, m.rd, 0x17);
     case 'jal':
       return j(m.imm, m.rd);
     case 'jalr':
