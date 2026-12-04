@@ -152,6 +152,8 @@ def compare(game, frames, seed, every, mode):
 def bench(games, frames, renderers, modes):
     """Unpaced scripted runs on the board: microseconds per frame for each game x renderer x mode."""
     s = open_port()
+    before = [l for l in command(s, 'stats', echo=False) if '"ev":"stats"' in l]
+    renderer0 = before[0].split('"renderer":"')[1].split('"')[0] if before else 'words'
     rows = []
     for game in games:
         command(s, f'game {game}', echo=False)
@@ -166,7 +168,7 @@ def bench(games, frames, renderers, modes):
                 h = summary.split('"hash":"')[1][:8]
                 rows.append((game, r, m, us, share, h))
                 print(f'{game:9s} {r:7s} {m:9s} {us:8.1f} us/frame  compiled_share={share:.3f} hash={h}', flush=True)
-    command(s, 'renderer words', echo=False)
+    command(s, f'renderer {renderer0}', echo=False)  # the renderer that was active before the bench
     command(s, 'mode compiled', echo=False)
     return rows
 
