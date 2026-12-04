@@ -528,3 +528,62 @@ and gcc on the P4 ..."
 
 ### Technical details
 - Both book images are linked into one firmware; `engine` switches at run time; the hash lists are compared per frame.
+
+## Step 9: Why the book's count missed these costs; a calibrated P4 cost model handed to a new ticket
+
+The user asked why the book did not see the costs Step 8 measured, and whether a better cost function would have shown
+them earlier. I answered from the book's text and launched a subagent on a new ticket (GBRV-003) to design, build,
+calibrate and validate a P4 cycle model.
+
+### Prompt Context
+**User prompt (verbatim):** "why did the book not realize these costs?"; "could we get a better cost estimation
+function for the book that wuld have shown this earlier?"; "launch an agent on a new docmgr ticket to create a detailed
+design doc for a better model with all the things you listed above, and then have them implement it while keeping a
+diary. this is valuable research."
+**Assistant interpretation:** Explain the blind spots of the book's cost unit; start a research ticket for a model that
+prices them, calibrated on the chip and validated on our board measurements.
+**Inferred user intent:** A cost function that predicts real P4 time before building on the chip (also for the GBA idea).
+**Commit (code):** N/A
+
+### What I did
+- Read the book's cost unit (chapters/00-preface.md §P.5: "Speed in this book is a count, not a time"), its exclusion of
+  device work (chapters/13-machine.md: "Their instructions are not counted, so a cost per M-cycle there is the CPU's
+  alone"), its backend vs clang counts (chapters/11-backend.md: 0.80-1.27x), and its interpreter
+  (tools/host/rv32-interp.js: RV32IM, per-word counts, no address trace).
+- Checked the board's cache configuration (build/fw/sdkconfig: L2 256 KB, 64-byte L1 and L2 lines, PSRAM 200 MHz,
+  flash 80 MHz, CPU 360 MHz) and the compiler workbench for an existing timing model (none found).
+- Launched a general-purpose subagent with the design (whole program in the model, per-kind instruction costs,
+  cache and placement simulation with real addresses, RVC fidelity, micro-benchmark calibration on the chip, validation
+  without refitting against GBRV-001/002 board numbers, limits), deliverables (GBRV-003 ticket, intern-level design doc
+  uploaded to reMarkable, implementation, own diary, scripts in the ticket) and the hardware rules. It owns the serial
+  port while it runs.
+
+### Why
+- Four blind spots explain the misses: the count ignores the memory system and code size, the workloads fit in caches,
+  device work and the boundary are uncounted, and the baseline (clang on the book's own C) shares the book's structure.
+- Part of the 128 µs structure gap is our glue (design (ii)), not the book; the model is to separate the two.
+
+### What worked
+- N/A (research started)
+
+### What didn't work
+- N/A
+
+### What I learned
+- The book chose counts for exactness and repeatability; a simulated cycle count keeps both properties.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- The validation must not be fitted to the board numbers it predicts; the brief requires calibration from
+  micro-benchmarks only and reporting any later change.
+
+### What should be done in the future
+- Use the model for the GBA feasibility question (proposed to the user, not started).
+
+### Code review instructions
+- N/A
+
+### Technical details
+- N/A
