@@ -98,3 +98,393 @@ compiler running on the P4 under QuickJS. Design doc first, uploaded to reMarkab
 
 ### Technical details
 - N/A
+
+## Step 2: A1 — a switch of the upper ROM bank no longer stops code running in bank 0
+
+The design doc (merged at 0252ac3) measured that most of compiled mode's remaining interpretation is the rest of a
+block after a ROM bank switch: the MBC write set `resync`, the block stopped, and the interpreter ran to the block's
+end. A1 splits `resync` into two bits, so bank-0 code runs on after a switch of the upper bank. It passes every check
+and cuts host instructions per frame by 2.9% (SML), 5.9% (Metroid II) and 9.6% (SML2). The first version made SML
+worse, for a reason recorded below.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1 ("so yes, do the recommendations ..."; "... then implement").
+**Assistant interpretation:** Implement Track A, item A1 first (largest measured cost).
+**Inferred user intent:** Faster compiled mode where it is cheap and safe.
+**Commit (code):** see the commit after this entry ("A1: a switch of the upper ROM bank no longer stops ...")
+
+### What I did
+- Worktree `.claude/worktrees/track-a` (branch `track-a`, from main 0252ac3), so GBRV-003's agent (main tree, owns the
+  board) is not disturbed; `roms` symlinked, profiles and `build/hir/ref` copied from the main tree.
+- `runtime/gb.h`: `GB_RESYNC_ALL = 1`, `GB_RESYNC_ROMX = 2`. `runtime/gb_core.c` `mbc_write`: ALL when the bank at
+  0x0000-0x3FFF changes (MBC1 mode 1), ROMX when the bank at 0x4000-0x7FFF changes; every other site `|= ALL`
+  (serial SC, timer/IF, IE, `gb_ppu.c`'s reschedule).
+- `recomp/emit.js`: the post-write test is `(g->resync & GB_RESYNC_ALL)` in a block whose code lies in 0x0000-0x3FFF
+  (`inBank0`), `g->resync` elsewhere; the L-check and `again` test ALL only; `again` then stores `g->resync = 0`.
+- Ticket `scripts/40-track-a-gate.sh LABEL`: cpu-test, recompile (lockstep, equivalence), hash lists, cachegrind.
+
+### Why
+- Bank 0 does not move when the upper bank switches, and its reads of 0x4000-0x7FFF go through the page table that
+  `mbc_write` has already updated. A bank-0 block's direct successors are all in bank 0 (`regions.js` `resolve`
+  returns null for targets >= 0x4000 from bank 0); banked code is entered only through `again`'s explicit bank test.
+
+### What worked
+- Gate after the final version: `cpu-test: PASS`; lockstep_fail 0 and "equivalence: IDENTICAL over 8000 frames" for
+  all three games; all six reference hash lists identical (frame, hash, cycles).
+- Host instructions per frame (CPU only, 3000 bench frames): SML 45,627 -> 44,281; Metroid II 64,631 -> 60,802;
+  SML2 96,798 -> 87,534 (various/track-a-baseline.txt, various/track-a-a1.txt).
+
+### What didn't work
+- The first version (no clearing at `again`) gave SML 45,351 instructions per frame but MORE interpretation:
+  over 8000 frames `interp_insns` rose from 808,527 to 959,660 (`block_cycles` 93,629,180 -> 92,784,284). The ROMX bit
+  left by a bank-0 helper stayed set after `again` entered banked code, and that block stopped at its first IO write
+  (`if (g->resync)`), leaving the rest to the interpreter. Clearing resync at `again` (past its ALL test only ROMX can
+  be set, and it means nothing there) fixed it: `interp_insns` 737,674.
+
+### What I learned
+- The design doc's prediction for SML (1.6%) was low and for SML2 (up to 12%) a little high; the measured split of
+  causes was right about where the cost is.
+
+### What was tricky to build
+- Seeing that a leftover bit can make things worse: the correctness checks cannot show it, only the statistics.
+
+### What warrants a second pair of eyes
+- `inBank0` requires every instruction of the block to lie below 0x4000 (`d.next <= 0x4000`); a block crossing into
+  0x4000 is treated as banked (conservative).
+- `hir/gbx.c after()` still stops the book's images on any bit (conservative, unchanged).
+
+### What should be done in the future
+- A2 next (clamp the horizon at GB_RESYNC_ALL sites, one test per direct jump); board numbers after GBRV-003.
+
+### Code review instructions
+- `runtime/gb.h` enum, `runtime/gb_core.c mbc_write`, `recomp/emit.js` (`inBank0`, `resyncTest`, `again`); run
+  `scripts/40-track-a-gate.sh a1` in a worktree with `build/hir/ref` present.
+
+### Technical details
+- SML 8000 frames after the fix: `block_cycles` 94,749,932, `interp_insns` 737,674.
+
+## Step 3: A2 — one test per direct jump: ALL writes clamp the horizon
+
+Every direct jump between blocks of a region tested `g->resync || BEFORE(g->horizon, cyc + MAXCYC)`: two loads and
+two branches per block executed. A write that sets `GB_RESYNC_ALL` now also sets `g->horizon` to its own access time
+(`gb_resync_all`), so the horizon test alone sends the region back to the dispatcher. All checks pass; host
+instructions per frame fall a further 1.9-2.6%, more than the design doc's estimate of about two instructions per block.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Track A item A2.
+**Inferred user intent:** Faster compiled mode where it is cheap and safe.
+**Commit (code):** see the commit after this entry ("A2: one test per direct jump ...")
+
+### What I did
+- `runtime/gb.h`: `gb_resync_all(g, cyc)` sets the bit and `g->horizon = cyc`. `runtime/gb_core.c`: every ALL site
+  calls it; `mbc_write` takes the access time (its rom0 case). `runtime/gb_ppu.c`: the reschedule site.
+- `recomp/emit.js`: the L-check is `if (BEFORE(g->horizon, cyc + MAXCYC))`; `again` and the post-write tests unchanged.
+- Checked every reader of `g->horizon` first: the dispatcher sets it before every run (`gb_run.c:85`) and reads it for
+  its own block test before the run; the interpreter takes it by value; `hir/gbx.c` computes its room from it before
+  a slice. No reader sees a clamped value after the run that made it.
+
+### Why
+- After a clamp, `g->horizon` <= the write's time <= the block's `cyc`, so `BEFORE(g->horizon, cyc + MAXCYC)` is true.
+
+### What worked
+- `scripts/40-track-a-gate.sh a2`: `cpu-test: PASS`; lockstep 0 failures and equivalence IDENTICAL for all three
+  games; all six reference hash lists identical.
+- Host instructions per frame: SML 44,281 -> 43,213; Metroid II 60,802 -> 59,232; SML2 87,534 -> 85,877. Against the
+  baseline: -5.3%, -8.4%, -11.3% (various/track-a-a2.txt).
+
+### What didn't work
+- N/A
+
+### What I learned
+- The second load and branch per block mattered more than estimated (SML: 1,068 instructions per frame for about 409
+  blocks per frame, about 2.6 per block).
+
+### What was tricky to build
+- Making sure no code reads the horizon after a clamp expecting the dispatcher's value (list above).
+
+### What warrants a second pair of eyes
+- `gb_resync_all` writes `g->horizon` from inside device code; any future reader of `g->horizon` outside the
+  dispatcher's own step must take that into account.
+
+### What should be done in the future
+- A3 (the OAM DMA routine as one step), A4 (compact regions), A5 (EI leaders).
+
+### Code review instructions
+- `runtime/gb.h gb_resync_all`, its call sites, `recomp/emit.js` L-check.
+
+### Technical details
+- N/A
+
+## Step 4: A3 — the OAM DMA routine in HRAM as one step
+
+Every game copies a short routine into HRAM and calls it once per frame to start the OAM DMA and wait for it; the
+dispatcher made four round trips through it, each with an interpreter run. The design doc's sketch matched the routine
+without its first instruction, and the first implementation never fired; the games' routine starts with `LD A,page`.
+Matching that form, the routine runs as one step with the interpreter's accesses at the interpreter's times. All checks
+pass; host instructions per frame fall 0.8-1.6%.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Track A item A3.
+**Inferred user intent:** Faster compiled mode where it is cheap and safe.
+**Commit (code):** see the commit after this entry ("A3: the OAM DMA routine in HRAM as one step")
+
+### What I did
+- `runtime/gb_interp.c gb_interp_run`: before the existing wait-loop shortcut, at a PC in HRAM, match
+  `[LD A,page] / LDH [$46],A / LD A,n / DEC A / JR NZ,-3 / RET`; if it ends by the horizon, write 0xFF46 at
+  `p+8`, pop the return address at `p+16P+20` and `p+16P+24`, set A=0, Z=1, N=1, H=0 (C unchanged), advance
+  `p+16P+32` T-cycles (p = 8 with the `LD A,page` prefix, P = n or 256). Timings from `recomp/sm83.js` and `POP16`
+  in `runtime/gb_cpu.h`. Not taken when the profiler's `on_insn` hook is set.
+- Diagnosis with a temporary counter and a one-time dump of the routine's bytes at its entry (both removed, not
+  committed; the bytes are not reproduced here).
+
+### Why
+- With nothing able to happen before the horizon, the dispatcher's stops after each JR and RET changed nothing.
+
+### What worked
+- Gate: `cpu-test: PASS`; equivalence IDENTICAL; lockstep 0 failures (163,501 / 182,407 / 238,583 blocks); all six
+  reference hash lists identical.
+- Host instructions per frame: SML 43,213 -> 42,542; Metroid II 59,232 -> 58,512; SML2 85,877 -> 85,190.
+  Cumulative against the baseline: -6.8%, -9.5%, -12.0% (various/track-a-a3.txt).
+
+### What didn't work
+- First version (the design doc's pattern, `LDH [$46],A` at the entry PC): all checks passed but host instructions
+  rose slightly (SML 43,213 -> 43,305). A temporary counter showed `A3DBG calls 11897 match 0 fits 0` for SML (entry
+  PCs ffb6, ffbc, ffbf, ...), `calls 11892 match 0` for Metroid II and `calls 11456 match 0` for SML2 (entries ffa0,
+  ffa6, ffa9): the routines begin with `LD A,page` (2 bytes) before the `LDH`.
+
+### What I learned
+- A fast path that never fires passes every correctness gate; count that it fires.
+
+### What was tricky to build
+- The access times (the write is not at the routine's first cycle, the pops are inside RET).
+
+### What warrants a second pair of eyes
+- The step counts the routine's instructions in `interp_insns`/`interp_cycles` as the interpreter did, so
+  `compiled_share` is unchanged by A3 although the time drops.
+
+### What should be done in the future
+- A4 (compact regions) and A5 (block entries after `EI`).
+
+### Code review instructions
+- `runtime/gb_interp.c` (the A3 block at the top of `gb_interp_run`).
+
+### Technical details
+- Interpreter runs entering HRAM per 3000 frames: SML 11,897, Metroid II 11,892, SML2 11,456 (about four per frame
+  before A3: entry, the wait loop, its last pass, RET).
+
+## Step 5: A5 — a block entry two instructions after EI
+
+After `EI` the dispatcher interprets exactly one instruction, because IME turns on after it. The instruction after
+that was inside the block that starts after `EI`, so the interpreter ran to that block's end (SML: 0.7% of host
+instructions in the design doc's measurement). Discovery now makes it a leader. SML -0.5%; Metroid II and SML2
+unchanged, as the measurement predicted.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Track A item A5 (the EI part; the interrupt-return entries are left, 0.3% for SML).
+**Inferred user intent:** Faster compiled mode where it is cheap and safe.
+**Commit (code):** see the commit after this entry ("A5: a block entry two instructions after EI")
+
+### What I did
+- `recomp/discover.js discover`: `afterEi` holds the keys of instructions that follow an EI; when such an
+  instruction is decoded (or already was), the one after it is pushed as a leader unless it is a jump or return.
+
+### Why
+- The dispatcher then finds a compiled block where it looks next, instead of interpreting to the block's end.
+
+### What worked
+- Gate (`scripts/40-track-a-gate.sh a5`): `cpu-test: PASS`; lockstep 0 failures (SML 163,512 blocks); equivalence
+  IDENTICAL; all six reference hash lists identical. Host instructions per frame: SML 42,542 -> 42,322; Metroid II
+  58,512 -> 58,507; SML2 85,190 -> 85,160 (various/track-a-a5.txt). Cumulative: -7.2%, -9.5%, -12.0%.
+
+### What didn't work
+- N/A
+
+### What I learned
+- The design doc's per-cause measurement predicted each item's gain well once the mechanism was right.
+
+### What was tricky to build
+- The work list is processed in any order, so the instruction after EI may be decoded before or after the EI.
+
+### What warrants a second pair of eyes
+- N/A
+
+### What should be done in the future
+- A4 (compact regions); interrupt-return entries (A5's second part) only if the board shows it matters.
+
+### Code review instructions
+- `recomp/discover.js` (`afterEi`, `leadAfter`).
+
+### Technical details
+- N/A
+
+## Step 6: A4 part 1 — one-block regions without switches
+
+A region of one block (SML 108, Metroid II 266, SML2 569 of them) carried an entry switch and an `again` path whose
+checks and one-case switch repeat what the dispatcher does next. Such a region is now emitted as a single block: a
+self-loop keeps a `goto top` after the horizon test, anything else returns. All checks pass; host instructions per
+frame fall a further 0.4-0.6%. Part 2 of A4 (blocks the training never executed out of hot regions, in a cold section)
+is left for the board: its only gain would be fewer cache misses, which the host does not show.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Track A item A4, the part the host can measure.
+**Inferred user intent:** Faster compiled mode where it is cheap and safe.
+**Commit (code):** see the commit after this entry ("A4: one-block regions without switches")
+
+### What I did
+- `recomp/emit.js emitSingle`, called by `emitRegion` for a group of one block; same signature
+  `uint16_t f(gb_t *, unsigned entry)`, so the bank tables are unchanged; `region_blocks` still counted.
+
+### Why
+- A self-loop needs only the horizon test (A2), as a region's direct jump does; EI, HALT and STOP end blocks.
+
+### What worked
+- Gate (`scripts/40-track-a-gate.sh a4`): `cpu-test: PASS`; lockstep 0 failures; equivalence IDENTICAL; all six
+  reference hash lists identical. Host instructions per frame: SML 42,322 -> 42,053; Metroid II 58,507 -> 58,271;
+  SML2 85,160 -> 84,826 (various/track-a-a4.txt). Cumulative against the baseline: -7.8%, -9.8%, -12.4%.
+
+### What didn't work
+- N/A
+
+### What I learned
+- N/A
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- A return or `JP HL` back to the block's own start used to loop inside the region through `again`; it now goes
+  through the dispatcher (correct, rarely taken).
+
+### What should be done in the future
+- A4 part 2 and A6 (hot code in internal RAM) with board measurements, after GBRV-003 releases the board.
+
+### Code review instructions
+- `recomp/emit.js` (`emitSingle`).
+
+### Technical details
+- N/A
+
+## Step 7: RV32 code size after A1-A5 and A4 part 1
+
+Short form. `scripts/06-region-heat-size.sh` on the track-a build (riscv32-esp-elf-gcc -O2, before linking), against
+the design doc's §5.3 numbers from main with the same profiles and cap.
+
+### Evidence and commits
+- Text: SML 371.3 -> 349.1 KB (-6.0%); Metroid II 559.0 -> 520.9 KB (-6.8%); SML2 920.3 -> 851.6 KB (-7.5%).
+- Hottest regions covering 99% of training executions: SML 212.9 -> 201.3 KB; Metroid II 299.9 -> 282.0 KB; SML2
+  387.2 -> 362.1 KB. One-block regions: SML 33.7 -> 24.0 KB, Metroid II 63.6 -> 48.9 KB, SML2 146.3 -> 114.1 KB.
+- Output kept in various/track-a-region-size.txt.
+
+### Noteworthy decisions or failures
+- SML2's 99% hot set is still larger than the 256 KB L2; SML's fits. This is the target of A4 part 2 and A6, both
+  board measurements.
+
+### Remaining requirements and next action
+- Board: bench all three games on the track-a firmware (A9), then A4 part 2 / A6; merge track-a into main after
+  GBRV-003's agent has finished with the board and main.
+
+## Step 8: Fix — a block that ends on a write now tests resync too (gap in A1/A2, found by Stage 0)
+
+The Stage 0 subagent's script 24 found banked blocks (SML 7, Metroid II 9, SML2 9) that end with a write through HL
+or DE and fall through to a block of the same region. `emit.js` tested resync only after a write that is not the
+block's last instruction; the last one relied on the next direct jump's check. Since A1 that check tests only
+`GB_RESYNC_ALL`, and since A2 only the horizon, which a `GB_RESYNC_ROMX` write does not clamp. A bank switch by such a
+write would have run on into the old bank's next block. No recorded run takes that path (all hash lists matched), but
+A1's argument ("a banked block leaves right after any write that may switch banks") was false for these blocks. The
+test is now emitted after the last instruction too.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Correct a latent bug in Track A reported by the Track B subagent.
+**Inferred user intent:** Correct emulation.
+**Commit (code):** see the commit after this entry ("Fix: a block that ends on a write tests resync too")
+
+### What I did
+- `recomp/emit.js` `emitBlock` and `blockLines` (used by regions and `emitSingle`): the post-write test also after a
+  last instruction, as `if (test) goto out;` (npc already holds the continuation).
+
+### Why
+- It makes A1's invariant true, so the direct-jump test may ignore ROMX.
+
+### What worked
+- Gate (`scripts/40-track-a-gate.sh a4fix`): cpu-test PASS, lockstep 0, equivalence IDENTICAL, six reference lists
+  identical. Host instructions per frame: SML 42,053 -> 42,054, Metroid II 58,271 -> 58,287, SML2 84,826 -> 84,828.
+  Last-instruction tests emitted: 32 / 26 / 25 (every block that ends on a resync-capable write, not only banked
+  fall-throughs).
+
+### What didn't work
+- N/A
+
+### What I learned
+- My A1 review covered the post-write tests and the jumps but not a block that ends on a write. A second engine built
+  from the same rules (Stage 0) found it.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- Stage 0's emitter copied the old rule and needs the same change.
+
+### What should be done in the future
+- N/A
+
+### Code review instructions
+- `recomp/emit.js` (the two post-write test sites).
+
+### Technical details
+- N/A
+
+## Step 9: The A3 routine out of line — the interpreter had become 5% dearer
+
+The Stage 0 subagent reported that interpreter-only mode cost about 5% more host instructions per frame on track-a
+than on main. Most of it was A3: the inline fast path (with `gb_read8`/`gb_write8` expanded) sat at the top of
+`gb_interp_run`, which the dispatcher calls for every interpreted run. It is now a separate `noinline` function, called
+only for a PC in HRAM.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Follow up the subagent's observation.
+**Inferred user intent:** No regression hidden behind the compiled-mode gains.
+**Commit (code):** see the commit after this entry ("A3 out of line ...")
+
+### What I did
+- `runtime/gb_interp.c`: `dma_routine_step(g, horizon, pc0)`, `__attribute__((noinline))`, returns 1 if it ran.
+- Measured interpreter-only cost (GBRV-002 `scripts/03-instr-count.sh sml 3000 --no-blocks --renderer none`) on
+  track-a before and after, and on main's commit 0252ac3 in a temporary worktree
+  (`/tmp/claude-1000/s/143966256292/scratchpad/base-0252ac3`, removed afterwards).
+
+### Why
+- Compiled mode also enters the interpreter for every run it cannot compile; its entry should stay small.
+
+### What worked
+- SML interpreter only, per frame: main 126,125; track-a with A3 inline 132,204; with A3 out of line 127,444.
+  Compiled: 42,054 -> 42,052 (the base commit: 45,627, matching the baseline).
+- Gate (`scripts/40-track-a-gate.sh a3out`): cpu-test PASS, equivalence IDENTICAL, six reference lists identical;
+  lockstep 0 failures (163,512 / 182,408 / 238,730 blocks). Final host instructions per frame (CPU only): SML 42,052,
+  Metroid II 58,300, SML2 84,839 (various/track-a-final.txt): -7.8%, -9.8%, -12.4% against the baseline.
+
+### What didn't work
+- N/A
+
+### What I learned
+- An inline fast path in a hot entry function costs every caller, even when it never fires for them.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- About 1% of interpreter-only cost remains above main (127,444 vs 126,125), plausibly the HRAM test at every entry
+  and code layout; not investigated further, as interpreter-only mode is not the shipping path.
+
+### What should be done in the future
+- Board measurements (A9), then A4 part 2 and A6.
+
+### Code review instructions
+- `runtime/gb_interp.c` (`dma_routine_step`).
+
+### Technical details
+- N/A
