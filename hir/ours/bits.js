@@ -239,7 +239,7 @@ const EVAL = {
   or: (i, x) => (x[0] | x[1]) >>> 0,
   xor: (i, x) => (x[0] ^ x[1]) >>> 0,
 };
-function threadEdges(f, stats) {
+function threadEdges(f, stats, onThread = null) {
   const usesIn = (b) => {
     const u = new Set();
     for (const i of b.insts) for (const v of i.a) u.add(v);
@@ -317,7 +317,19 @@ function threadEdges(f, stats) {
         E.args = args;
         stats.threaded++;
         changed = true;
+        if (onThread) onThread(P, J, T);
       }
+    // a skipped block whose last predecessor went elsewhere is unreachable; it may still use values of blocks that
+    // no longer dominate it (IR.verify rejects that), so it goes now rather than in the book's cfg pass (GBRV-004
+    // Stage 2: with chaining, the joins pass the registers on to the exits)
+    const seen = new Set(), work = [f.blocks[0].label];
+    while (work.length) {
+      const l = work.pop();
+      if (seen.has(l)) continue;
+      seen.add(l);
+      for (const e of IR.edges(bm.get(l).term)) work.push(e.label);
+    }
+    if (seen.size < f.blocks.length) f.blocks = f.blocks.filter((b) => seen.has(b.label));
   }
 }
 
@@ -334,4 +346,4 @@ function cleanup(m, { fold = true, bits = true, sink = true, thread = true } = {
   return { m, stats };
 }
 
-module.exports = { cleanup };
+module.exports = { cleanup, threadEdges };

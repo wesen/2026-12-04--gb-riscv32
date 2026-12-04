@@ -849,3 +849,221 @@ run.
   build/hir/ref/sml-compiled.txt 8000`; `tools/gbrv.py bench` keeps the engine set on the console. If that firmware
   is built with GBRV_DEFS (GBRV-003 uses GB_HRAM_ALIGN=4), run 28 with the same GBRV_DEFS: `layout_check.c` fails the
   build otherwise.
+
+## Step 13: Stage 2 begins — merge, two subagents, the guide's skeleton, a first allocator experiment
+
+The main agent merged Stages 0-1 into main (220b0dc) and assigned Stage 2: a new intern guide (numbered 02) with
+predictions from GBRV-003's cycle model, then implementation, aiming to beat gcc's 188.3 µs on SML with `ours`,
+with Metroid II and SML2 on `ours` on the board too. I merged main, ran one allocator experiment, and delegated two
+measurements to subagents: the model's baseline, and a census of region-to-region transitions. Meanwhile I wrote the
+guide's skeleton, with prediction slots.
+
+### Prompt Context
+**User prompt (verbatim):** "Do the other stages, use subagents when appropriate. diary, docmgr, design doc, as
+usual." (relayed by the main agent with the assignment: "Design doc first. A new intern guide for Stage 2 in
+GBRV-004 [...] for each technique, a prediction from GBRV-003's model before you build it, and the acceptance tests.
+Upload the guide to reMarkable at /ai/2026/12/04/GBRV-004, then implement. [...] The goal is to beat gcc's 188.3 µs on
+SML, or to show with evidence why not. Bring Metroid II and SML2 to `ours` on the board too, within the 8 MB
+partition [...] Before any serial or flash use: `tools/board-lock.sh acquire stage2` [...] scripts 30-39")
+**Assistant interpretation:** Measure first (model, census), write the guide with predictions, upload, then build
+and measure the techniques in order of predicted gain.
+**Inferred user intent:** A self-hosted compiler path that is not slower than gcc, decided by evidence.
+**Commit (code):** pending
+
+### What I did
+- `git merge main` (1b10167): Track A, Stages 0-1, HRAM aligned by default, the book's v4 workspace, GBRV-005 docs.
+- Rebuilt the firmware (`28-ours-firmware-prep.sh sml --build`): 42% free; SML region text gcc 353,678, oursc
+  388,458, ours 486,336 bytes.
+- `hir/ours/asm.js`/`build.js`: `--ra JSON` passes options to the book's allocator. Script 28: `OURS_ARGS`, `FW_DIR`.
+- Subagent 1 (cost model): add engines ours/oursc to `costmodel/gbrun.js`, the baseline (SML gcc/oursc/ours) and the
+  `callSaves:false` variant; scripts 35-37, its own diary. Subagent 2 (census): instrumented host dispatcher, region
+  transitions per frame (chainable, static/inside/dynamic targets, one-entry cache hit rate); scripts 38-39.
+- `docmgr doc add` gave `design-doc/02-stage-2-intern-guide-...md` (the number 02 as required); skeleton written.
+
+### Why
+- The guide's predictions need the model's attribution; the chaining design needs the transition census.
+
+### What worked
+- `--ra '{"callSaves":false}'`, SML in the interpreter, 8,000 frames identical: text (whole program, rv32im)
+  775,552 -> 609,084 bytes; regions 16,837 -> 17,360 instructions/frame (+3.1%; lw 1,772 -> 2,316, sw 1,070 -> 1,451).
+
+### What didn't work
+- N/A
+
+### What I learned
+- The book's allocator has no pinning; its options are holes, coalesce, callSaves, remat, frequencies, shrinkWrap,
+  floor, share, calleeSteal.
+- The coordinator's board firmware dropped the book images (`GBRV_HIR_GAMES=none`) to fit SML's ours and oursc.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- N/A
+
+### What should be done in the future
+- Fill the guide's predictions from the subagents' results.
+
+### Code review instructions
+- N/A
+
+### Technical details
+- Script numbers: 30-34 mine, 35-37 the model subagent, 38-39 the census subagent.
+
+## Step 14: Chaining between regions (T2, T3) — dispatcher instructions on SML 4,530 -> 870 per frame
+
+The transition census (subagent, `log/04`, `various/stage2-transitions.md`) came back: 57-94 region calls per frame,
+90-97.5% of returns followed at once by the next region call, 72-83% of those to a successor known at generation
+time, and a one-entry cache per exit site hits 91-99% of the rest. I built chaining behind `--chain`: a known
+successor in another region is entered by a tail call after the same horizon test as a jump inside a region; a PC
+known only at run time goes, through a tail call, to a small C helper that reads the dispatcher's own lookup cache.
+SML in the RV32 interpreter: identical on 8,000 frames, dispatcher 4,530 -> 870 instructions per frame, regions plus
+dispatcher plus helpers 21,367 -> 17,855 (gcc's C path: 20,335).
+
+### Prompt Context
+**User prompt (verbatim):** see Step 13
+**Assistant interpretation:** Build the Stage 2 technique with the largest predicted share first and gate it.
+**Inferred user intent:** Beat gcc on the board with our own backend.
+**Commit (code):** pending
+
+### What I did
+- `--cold` (asm.js): cold blocks (slow paths, exits) printed after the hot ones. `scripts/30-mir-block-ends.js`
+  showed every allocated block ends in an explicit `j`/`jr`/`jalr` (6,816 blocks), so the order is free. SML:
+  identical, regions 16,837 -> 16,802 instructions per frame, text unchanged. Kept as an option, effect small.
+- `hir/ours/module.js` `chainExits`: one exit block per chained region, `exit(fn, x)`: the stores of `out`, then
+  `%r = calli fn(g, x); ret %r`. `out` itself becomes `exit(gbrv_<tag>_chain_ret, npc)`. Known successors in other
+  regions (`exitTo`): horizon test with the target block's maxcyc, `g->resync = 0`, `exit(<region>, entry)`. A
+  region's `again` switch default: `exit(_chain_look, npc)`; a one-block region's other exits (not HALT/STOP/EI):
+  `exit(_chain_dyn, npc)` (the dispatcher's checks are in the helper).
+- `hir/ours/chain.js`: the helpers as C, one copy per program (`ours_chain.c` in the output directory; the firmware's
+  `ours*.c` glob and script 26 compile it). `_look` reads `g->lcache` as `lookup()` does and tail-calls `e->fn`.
+- `hir/ours/asm.js` `tailCalls()`: after allocation, a block `... pcopy; callr rX; [lw ra|s*, k(sp)]*; [addi sp];
+  jalr zero, 0(ra)` becomes `... mv t1, rX; [restores]; jr t1` (`tail sym` for a direct call); anything else
+  between the call and the return throws.
+- `hir/ours/print.js`: the stand-ins `tail_<sym>` removed and renamed for the C printer, so the host's Stage 0 build
+  of the same module runs the lockstep check (gcc makes the calls sibling calls).
+- `hir/ours/gbt.js`: lcache, rom0_bank and the lookup constants (first used by an inline version of the lookup,
+  replaced by the helper; kept, checked by layout_check.c).
+- Scripts: 15 `--chain` (suffix -chain), 26 compiles `ours*.c`, 27 a `chain` part, 28 `OURSC=0`, `OURS_GAMES`,
+  `HIR_GAMES`, 31 the gate (host 15+16, interpreter 26+27, game by game).
+
+### Why
+- Every chained transition skips the dispatcher's loop (about 90 RV32 instructions per round trip by the
+  interpreter's per-part counts: 2,543 instructions for 28 fewer returns per frame with static chaining alone).
+
+### What worked
+- SML, interpreter, 8,000 frames identical in all three versions:
+
+  | SML, RV32 instructions per frame | regions | dispatcher | helpers | total | text |
+  |---|---:|---:|---:|---:|---:|
+  | Stage 1 (`--cold`) | 16,802 | 4,530 | — | 377,723 | 776,012 |
+  | static chaining | 16,407 | 1,987 | — | 374,785 | 817,820 |
+  | + run-time lookup inline in each region | 17,012 | 870 | — | 374,273 | 864,808 |
+  | + run-time lookup in C helpers (kept) | 16,469 | 870 | 516 | 374,246 | 806,592 |
+  | gcc C path | 15,805 | 4,530 | — | 376,727 | 569,516 |
+
+- Host, Stage 0 with `--chain`: SML compiled and interpreted lists identical, lockstep 21,865 region calls, 0 fail
+  (about 5.5 dispatcher-level calls per frame left).
+
+### What didn't work
+- `node .../build.js ... --chain`: `SyntaxError: Identifier 'chain' has already been declared` (the `again` helper
+  in regionFunction had the same name); renamed `check`.
+- `Error: hir/ours/asm: no runtime function for host function tail_gbrv_sml_ours_r24`: the tail_ test came after the
+  HOST lookup in fsym; reordered.
+- print.js: `expected exactly one declaration of tail_gbrv_sml_ours_r100`: renaming `tail_gbrv_sml_ours_r10` by
+  split/join had also renamed the prefix of `..._r100`; now a word-boundary regex.
+- The worktree guard refuses heredocs into `node -e`/files with `${...}`; multi-line edits went through Python
+  scripts in the scratchpad.
+
+### What I learned
+- Only 46 region returns per frame on SML in the interpreter's run (ret count), 6 after chaining: the dispatcher
+  round trip is expensive (about 90 instructions) but rare.
+- The inline lookup made every region about 25 instructions longer for about 15 dynamic transitions per frame; the
+  shared C helper costs the same per transition and nothing per region.
+
+### What was tricky to build
+- The tail call: the book's IR and allocator have none. The allocator's own shape after a call that is returned
+  at once is regular enough to rewrite after allocation; the check refuses anything it does not recognise.
+- One exit block per region: storing at each exit separately doubled the store sequences.
+
+### What warrants a second pair of eyes
+- The equivalence argument: a chained static exit skips the dispatcher's checks for the same reason a jump inside a
+  region does (recomp/regions.js CHAIN kinds; an event cannot be due since cyc + maxcyc <= horizon <= next_event).
+- `_chain_look` reads `g->lcache` without filling it; a hit is lookup()'s own answer.
+
+### What should be done in the future
+- The model's prediction for chaining, then the board.
+
+### Code review instructions
+- `hir/ours/module.js` chainExits; `hir/ours/asm.js` tailCalls; `hir/ours/chain.js`.
+- `bash scripts/31-stage2-gate.sh sml -- --chain`.
+
+### Technical details
+- The chained exits per region: one `exit` block; per known external successor a 4-instruction horizon test.
+
+## Step 15: Chaining passes the gate on all three games; a threading bug; T4a (no callee-saved saves in regions)
+
+The gate (`scripts/31-stage2-gate.sh`, host Stage 0 with lockstep plus the RV32 interpreter) passes with `--chain` on
+SML, Metroid II and SML2, after a fix in the edge-threading clean-up that chaining exposed. Then T4a: a region keeps
+no callee-saved register for its caller; one entry routine per dispatcher call saves them. It passes the
+interpreter's calling-convention checks on SML (8,000 frames identical) and saves 437 instructions per frame there.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 13
+**Assistant interpretation:** Gate every technique on all three games; add what the census and the model point to.
+**Inferred user intent:** see Step 13
+**Commit (code):** pending
+
+### What I did
+- `scripts/31-stage2-gate.sh "metroid2 sml2" -- --chain`: SML2 passed; Metroid II failed in hir/ours/build.js:
+  `Error: Host IR: 22 error(s)  gbrv_metroid2_ours_r15/join126: br uses %3182 before its definition`.
+  Bisected with `--post fold,bits,sink` (passes) and `--post thread` (fails); a debug script
+  (scratchpad `stage2-thread-debug.js`, with an `onThread` hook added to `threadEdges`) found the first bad step:
+  `P else125 J join126 T C106`. After that edge went to C106, join126 had no predecessor left; an unreachable block
+  that uses values of other blocks fails IR.verify (no dominator), and with chaining the joins pass the registers on.
+  Fix: `threadEdges` removes unreachable blocks after each round (the book's cfg pass did it later before).
+- Gate again, `"metroid2 sml" -- --chain`: PASS (and SML2 from the first run).
+- T4a (`--enter`, with `--chain`, book backend): `hir/ours/asm.js stripSaves` deletes the allocator's prologue
+  stores and epilogue loads of s0-s11 (exactly the pairs `mf.saved` lists at 4*k(sp)); each region becomes a 12-byte
+  wrapper (`auipc t1, 0`; far jump to `gbrv_<tag>_enter`) and a body `gbrv_<tag>_r<i>_body`, where chained exits
+  jump. `hir/ours/chain.js chainS`: the entry routine (saves ra and s0-s11 once, jumps to t1 + 12), `_chain_ret`
+  (restores them and returns), `_chain_look`/`_chain_dyn` in assembler that end in `_chain_ret` on a miss, so the
+  only return through ra is the entry routine's own.
+- `--farcall`: slow-path calls as `auipc t1; jalr ra, lo(t1)` (the model subagent found ours' regions lie more than
+  1 MiB from gb_read_slow, so `call` stays `auipc ra; jalr ra, N(ra)`, which the P4 treats as a return plus a call).
+
+### Why
+- After chaining, the remaining cost per transition is the frame: about 8-9 saves and as many restores of s-registers
+  per region entered (`savesStripped`: 406 instructions in the first 24 regions of SML), entry loads and exit stores.
+
+### What worked
+- `26-ours-rv32-elf.sh sml ours --chain --enter --farcall`, `27 ... 8000 mix`: `8000 frames identical to the
+  reference; 373809/frame` with the interpreter's call/return checks on (s0-s11, sp, ra at every call and return).
+  Regions 16,469 -> 15,729; the assembler helpers (no symbol sizes yet: "instructions outside function symbols")
+  818 against the C helpers' 515; net -437 per frame. Text 806,592 -> 798,920.
+
+### What didn't work
+- The threading failure above (now fixed).
+
+### What I learned
+- The book's interpreter checks every call/return pair, so a custom convention inside compiled code must still look
+  like one call and one return to the C side. Jumps (no link) are free of checks; that shaped the entry routine.
+
+### What was tricky to build
+- Making the end of a chain return through the entry routine only: the C helpers' `return npc` would have returned
+  through ra to the dispatcher with the s-registers clobbered, hence the helpers in assembler.
+
+### What warrants a second pair of eyes
+- `stripSaves` relies on the save area holding only the prologue's saves (offsets 0..4*saved.length); spill slots
+  are above it (regalloc.js slotOff).
+
+### What should be done in the future
+- The model on firmware ELFs for `--chain` and `--chain --enter --farcall`, then the board.
+
+### Code review instructions
+- `hir/ours/asm.js` stripSaves and the wrapper; `hir/ours/chain.js` chainS; `hir/ours/bits.js` threadEdges' last
+  loop.
+
+### Technical details
+- Wrapper: `.option push; norvc; norelax; auipc t1, 0; 1: auipc t2, %pcrel_hi(enter); jalr zero, %pcrel_lo(1b)(t2)`
+  — 12 bytes whatever the file's RVC setting, so `_chain_look` finds the body at `e->fn + 12`.

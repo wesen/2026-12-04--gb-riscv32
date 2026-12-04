@@ -1,0 +1,390 @@
+---
+Title: 'Stage 2 intern guide: our backend''s remaining costs and how to remove them'
+Ticket: GBRV-004
+Status: active
+Topics:
+    - gbrv
+    - recompiler
+    - riscv
+    - esp32-p4
+    - host-ir
+    - compiler
+DocType: design-doc
+Intent: long-term
+Owners: []
+RelatedFiles: []
+ExternalSources: []
+Summary: "Where the P4 time of our own compiler's code (Track B Stage 1, engine ours) goes against gcc's, the techniques that can remove it (slow-path calling convention and cold-code placement, chaining between regions, inline caches, pinned guest registers), each with pseudocode, a prediction from GBRV-003's cycle model and acceptance tests; then the plan to beat gcc on SML and run all three games on ours."
+LastUpdated: 2026-12-04T12:26:57.075870503-05:00
+WhatFor: "Onboarding for Track B Stage 2 and the record of its predictions before the board measured them."
+WhenToUse: "Before changing hir/ours/, hir/rv32/ or the dispatcher for speed; when reading GBRV-004's Stage 2 diary steps."
+---
+
+# Stage 2 intern guide: our backend's remaining costs and how to remove them
+
+This guide continues `01-intern-guide-faster-c-regions-our-regions-as-host-ir-and-a-compiler-on-the-p4.md` (the
+"first guide"; read its §2-§4 and §7 first if the words *region*, *dispatcher*, *Host IR* or *slow path* are new). It
+is written for someone who joins the work at Stage 2 and has to make decisions with numbers.
+
+## 1. Where we are
+
+Our emulator runs Game Boy code three ways on the ESP32-P4 ("compiled mode"):
+
+| Engine | What runs the guest code | SML, CPU only, µs per frame (board) |
+|---|---|---|
+| `gcc` | our C regions (`recomp/emit.js`) compiled by gcc | **188.3** |
+| `oursc` | Stage 0: the same regions written as the book's Host IR, printed as C, compiled by gcc | 190.2 |
+| `ours` | Stage 1: the same Host IR through the book's RV32 backend, our printer, our clean-ups | 195.2 |
+
+(GBRV-004 main diary `log/01-diary.md` Step 10; renderer none, 3,000 frames of the standard input.) All three give
+the host's frame hash on every one of 8,000 frames. Stage 1 is 7 µs (3.7%) behind gcc. **Stage 2's goal: beat 188.3 µs
+on SML with `ours`, or show with evidence why not; and run Metroid II and SML2 on `ours` on the board too.**
+
+Why bother, when gcc is there? Because Stage 3 compiles *on the P4* (QuickJS running our compile path), where there is
+no gcc: whatever Stage 2 gains is what a self-hosted compiler gets. And because a backend we own can do what gcc
+cannot be told to do: keep guest registers in host registers across functions, jump from region to region without a
+dispatcher, specialise call conventions.
+
+## 2. The system in one page
+
+```
+ host (node)                                         firmware (ESP32-P4, core 1)
+ ───────────                                         ───────────────────────────
+ ROM + profiles                                      gb_run_frame(g)                    runtime/gb_run.c
+   │ recomp/discover.js   blocks                       loop until the frame is done:
+   │ recomp/regions.js    groups (cap 32)                service events, interrupts, HALT, EI
+   ▼                                                     horizon = min(next event, frame end)
+ hir/ours/module.js   one Host IR function per group     b = lookup(bank, pc)       (lcache, bank tables)
+   │  each instruction: the book's SM83 spec,            if b fits before the horizon:
+   │  specializeBlock(maxInstrs 1), hir/ours/sem.js        g->pc = b->fn(g, b->entry)   ◄── a region
+   ▼                                                     else interpret up to the horizon
+ book O2 passes (lib/hir/passes.js)
+   │
+ hir/ours/bits.js  thread, fold, bits, sink          a region function (any engine):
+   ▼                                                   load guest registers from g (A..L, flags, SP, cyc)
+ hir/ours/asm.js   hir/rv32 (book selection with        switch(entry) → block
+   │  symbols) + book regalloc + our printer            blocks: guest instructions; RD/WR: page table
+   ▼                                                       fast path, else call gb_read_slow/gb_write_slow
+ oursNNN.S  + bank tables (recomp/emit.js               direct jumps between its blocks (horizon test)
+   emitProgram) + layout_check.c                        `again`: an unknown successor in the region?
+   ▼                                                    out: store registers, cyc, stats; return next PC
+ firmware/main (engine ours: G.prog = gbrv_program_sml_ours)
+```
+
+Key files: `hir/ours/{module,sem,bits,asm,build,gbt,print}.js`, `hir/rv32/{index,select}.js` (GBRV-002's fork of the
+book's selection), the book's `lib/hir/rv32/regalloc.js` (allocator, options below), `runtime/gb_run.c` (dispatcher),
+`runtime/gb.h` (`gb_t`, `gb_block_ent`), `firmware/main/app_main.c` (engines), `costmodel/` (GBRV-003's cycle model).
+
+Two measuring instruments exist on the host, besides the board:
+
+- **The book's RV32 interpreter** with our whole emulator inside (scripts 25-27): exact RV32 instruction counts per
+  function and the dynamic mnemonic mix, 8,000 frames in under a minute; no caches, no timing.
+- **GBRV-003's cycle model** (`costmodel/gbrun.js`, params `p4-v1`): runs the firmware ELF itself with a calibrated
+  model of the P4's pipeline, caches and memories; µs per frame within 8% of the board at the normal 256 KB L2,
+  attributed per function and per event class (`retire`, `i.l2`, `d.l2`, `br.mis`, ...). GBRV-003 design doc §8, §13.
+
+## 3. Where Stage 1's remaining cost is
+
+### 3.1 What the interpreter shows (instructions)
+
+8,000 frames, region code only, RV32 instructions per frame (diary `log/02` Step 12):
+
+| Game | `ours` | `gcc` | |
+|---|---|---|---|
+| SML | 16,837 | 15,805 | +6.5% |
+| Metroid II | 20,155 | 18,255 | +10.4% |
+| SML2 | 30,540 | 29,151 | +4.8% |
+
+The rest of the program (dispatcher, slow paths, devices, PPU) is the same code in both builds. So on instructions
+alone Stage 1 is close; the board's 7 µs must come from more than instruction count.
+
+### 3.2 Text: saves around cold calls (+36-41%)
+
+Region text with RVC, before linking: SML 488.6 KB against gcc's 358.2 KB, Metroid II +39.5%, SML2 +40.8%; plus the
+switches' jump tables (64-106 KB). The static instruction mix of SML's 265 regions (`scripts/22-ours-insn-mix.sh sml
+265 book`): 124,164 instructions for gcc, 176,248 for ours; `sw` +20,047, `lw` +18,737, `mv` +11,214 — 50,000 of the
+52,000 extra. Dynamically `lw`/`sw` differ by only about 1,100 per frame. The extra text is the code around the slow
+calls: the book's allocator keeps a value that crosses a *rare* call in a caller-saved register and stores it before
+each such call and loads it after (regalloc.js, "shrink-wrapping in its simplest form"), because that is cheaper in
+*executed* instructions than a callee-saved register saved at every entry. A region has a slow path at every memory
+access that is not a known WRAM/HRAM address, so the guest registers (all live across the whole region) are saved and
+restored around hundreds of call sites. That code rarely runs, but it sits between the hot blocks: the P4's 16 KB
+instruction cache and the L2 see a region 40% larger.
+
+### 3.3 Per region call: entry, exit, prologue
+
+Every region call loads the guest registers from `g` (12 loads plus `cyc`), stores the ones it may have changed and
+`cyc` at `out`, adds to the 64-bit `stats.region_blocks`, and saves/restores the callee-saved registers it uses
+(region 0 of SML: a 208-byte frame, 10 saves and 10 restores). About 50-60 instructions per call, whatever the
+region does. gcc's regions do the same loads and stores (the C path has the same shape), so this is not a difference
+between the engines; it is a cost both pay, and the place where a backend of our own can beat gcc.
+
+### 3.4 Dispatcher round trips
+
+Every region returns to `gb_run_frame`, which checks HALT/STOP/EI/interrupts, recomputes the horizon, looks the next
+PC up (`lcache`, then the bank table) and calls the next region. In GBRV-003's model the dispatcher is 25 µs of gcc's
+205 µs per frame on SML (§13.4 there, before Track A).
+
+A census of the transitions (`various/stage2-transitions.md`, scripts 38-39, diary `log/04`; the gcc C path on the
+host with a probe per exit, its hash lists unchanged) counts what happens between one region return and the next
+call, per frame of the bench input:
+
+| per frame | SML | Metroid II | SML2 |
+|---|---:|---:|---:|
+| region calls | 56.7 | 72.7 | 94.3 |
+| returns followed at once by the next region call ("chainable") | 51.1 (90%) | 70.7 (97%) | 91.9 (97.5%) |
+| of those, to a PC known at generation time / known only at run time | 72% / 28% | 75% / 25% | 83% / 17% |
+| one-entry cache per exit site, hit rate on the run-time ones | 98.2% | 99.1% | 91.3% |
+| blocks per region call | 7.2 | 7.1 | 6.8 |
+
+Two conclusions. Almost every round trip could be skipped, but there are few of them: whatever a round trip costs,
+chaining saves it 51-92 times per frame, not thousands. And the run-time targets (RET, JP HL) are predictable enough
+that a cache in front of the dispatcher's own lookup would take most of them. What is left for the dispatcher: HALT,
+EI, a call into HRAM (the OAM DMA routine), about 1-2 per frame each.
+
+### 3.5 What the model says about Stage 1
+
+⟨model baseline⟩ — table: model vs board for gcc/oursc/ours; breakdown per group and event class.
+
+## 4. Techniques
+
+Each technique below has: the idea, pseudocode, what it changes in our files, a prediction (from the model; §5 says
+how each was obtained), and acceptance tests (§7 has the common gate).
+
+### 4.1 T1 — slow paths that do not cost the hot path (calling convention, cold placement)
+
+**Idea.** Three independent knobs, each cheap:
+
+1. *Callee-saved for values that cross calls* (`regalloc.js` option `callSaves: false`): every value live across a
+   call takes a callee-saved register (s0-s11), as gcc does with the guest registers; no save/restore around each
+   slow call; the price is spills when more than 12 values cross calls, and prologue saves.
+2. *A preserving slow-path convention.* Call the slow paths through small assembler stubs that save and restore every
+   caller-saved register they touch, and tell the allocator (IPRA's clobber sets, `hir/rv32/index.js`) that a call to
+   `rd_slow`/`wr_slow` clobbers only `a0` and `ra`. Then nothing is saved around the call in the region at all; the
+   cost moves into the stub, which runs only when the slow path runs.
+3. *Cold blocks out of line.* Print the slow-path blocks (and the `X`/`rs` exits) into a second section,
+   `.text.unlikely.<fn>`, so the hot blocks of a region are contiguous and the cold ones do not share their cache lines.
+
+```
+gb_read_slow_pa:                 # a0 = g, a1 = address, a2 = time; returns the byte in a0
+    addi sp, sp, -64
+    sw ra,0(sp); sw t0,4(sp) ... sw a7,60(sp)    # every caller-saved register but a0
+    call gb_read_slow
+    lw ...; addi sp, sp, 64
+    ret
+# hir/rv32/index.js: clobbers.set('rd_slow', new Set([A0, RA]))   (now: all caller-saved)
+```
+
+**Changes.** (1) `--ra '{"callSaves":false}'` (exists). (2) `hir/ours/slowpath.S` (stubs, also linked into the
+interpreter build), the host-function map in `hir/ours/asm.js`, the clobber set in our fork `hir/rv32/index.js`.
+(3) `hir/ours/asm.js`: block placement by a coldness mark that `module.js` sets on slow-path and exit blocks.
+
+**Prediction.** ⟨P1⟩
+
+**Accept.** Region text within ±10% of gcc's; executed region instructions not up by more than 2%; model µs down.
+
+### 4.2 T2 — chaining between regions (static targets)
+
+**Idea.** When a region's next PC is the start of a block in *another* region, and nothing would happen in the
+dispatcher first, go there directly. For a successor known when the region is generated (a jump, call, RST or
+fall-through out of the region: `recomp/regions.js` `successorsOf`), the generator knows the target region's function
+and the block's entry index, so the exit can be a direct jump.
+
+Why no more checks are needed than the horizon test: a jump to a known successor *inside* a region already skips the
+dispatcher with only the resync flag and the horizon checked (`recomp/regions.js`, the CHAIN kinds), and the argument
+does not depend on where the target lives. An event cannot be due, since `cyc + maxcyc <= horizon <= next_event`; a
+block of a CHAIN kind cannot have halted, stopped or run EI (those end a block and are not CHAIN kinds); an interrupt
+can only have become pending by a write to IF or IE, which sets `resync` and leaves the region at that write.
+
+```
+exit to the known successor t (region R', entry e', maxcyc m'):           hir/ours/module.js chainExits().exitTo
+    if BEFORE(horizon, cyc + m'):  goto out              # the dispatcher would refuse it too
+    g->resync = 0                                          # what the dispatcher does after every region
+    goto exit(R', e')
+
+exit(fn, x):                                             # one per region; every way out goes through it
+    store the registers the region writes, cyc; stats.region_blocks += nb
+    return fn(g, x)                                        # printed as a tail call: no frame of ours stays
+out:  goto exit(gbrv_<tag>_chain_ret, npc)               # the helper returns npc to the dispatcher
+```
+
+**The tail call.** The book's IR and allocator have none. The IR says `%r = calli fn, %g, %x; ret %r`; after
+allocation the block reads `pcopy (a0, a1); callr rX; [lw ra|s*, k(sp)]*; [addi sp, sp, k]; jalr zero, 0(ra)` —
+the restores after the call touch only `ra`, the callee-saved registers and `sp`, none of which the target reads as
+an argument. `hir/ours/asm.js` `tailCalls()` drops the call (moving rX to t1 first) and prints the return as `jr t1`;
+anything else between the call and the return is an error, not a silent fallback. The target region pushes its own
+frame on the caller's `sp` and returns to the dispatcher with the next PC.
+
+**Changes (as built).** `hir/ours/build.js --chain` (a map from every block key to its region symbol, entry index
+and maxcyc); `hir/ours/module.js` `chainExits` (the `exit` block, the per-successor horizon tests, host stand-ins
+`tail_<sym>` that may touch any memory); `hir/ours/asm.js` `tailCalls`; `hir/ours/print.js` (the same module as C for
+the host: gcc makes the calls sibling calls, so Stage 0 gets chaining too and the host lockstep check covers the
+logic).
+
+**Prediction.** ⟨P2⟩
+
+**Accept.** Hash lists identical (host and interpreter, 8,000 frames, three games), lockstep clean on the host's Stage
+0 build of the same module (the lockstep hook sees one dispatcher call per chain and compares after it, against the
+interpreter run for as many cycles), the dispatcher's instructions down in the interpreter and its time in the model.
+
+### 4.3 T3 — run-time targets through the dispatcher's own cache
+
+**Idea.** RET, RETI and JP HL leave a region for a PC known only at run time. The census found a one-entry cache per
+exit site would hit 91-99%. A per-site cache needs a fill path and RAM per site; the dispatcher already keeps a
+direct-mapped cache of 4,096 entries (`g->lcache`, filled by `lookup()`), which after the first frames holds every
+target. So the region looks the PC up there, after the dispatcher's checks, and leaves for the dispatcher on a miss.
+
+```
+gbrv_<tag>_chain_look(g, npc):                            # hir/ours/chain.js, C, one copy per program
+    bank = npc < 0x4000 ? g->rom0_bank : npc < 0x8000 ? g->rom_bank : return npc
+    slot = (npc ^ bank * 0x9e3) & 4095;  key = (bank << 16 | npc) + 1        # as lookup() in gb_run.c
+    if g->lcache[slot].key != key: return npc                                 # a miss: the dispatcher fills it
+    e = g->lcache[slot].e
+    if !e || BEFORE(g->horizon, g->cyc + e->maxcyc): return npc
+    g->resync = 0;  return e->fn(g, e->entry)                                # a sibling call
+gbrv_<tag>_chain_dyn(g, npc):  the dispatcher's checks (resync & ALL, halted, stopped, ei_pending, ime && IE & IF),
+                               then _look                 # for one-block regions, which have no `again`
+region: `again`'s switch default -> exit(_chain_look, npc); a one-block region's other exits -> exit(_chain_dyn, npc)
+```
+
+A hit is exactly `lookup()`'s answer, whatever slot it was found in, because the key is compared. A first version
+inlined the lookup into every region: the same instructions per transition, 25 more per region (text +6%).
+
+**Prediction.** ⟨P3⟩
+
+**Accept.** As T2.
+
+### 4.4 T4a — no callee-saved registers kept for the caller (one entry routine per dispatcher call)
+
+**Idea.** Once regions chain, a region is almost never returned *to*: it is entered by a jump and left by a jump.
+Yet each one still saves the callee-saved registers it uses in its prologue and restores them before its tail call
+(about 8-9 of each in SML's regions), for a caller that does not need them: the next region overwrites them anyway.
+Only the C side (the dispatcher) needs s0-s11 intact. So the regions stop saving them, and the dispatcher's call
+goes through one routine that saves all of them once.
+
+```
+gbrv_<tag>_r<i>:          # what the bank tables point to: a 12-byte wrapper (norvc, norelax)
+    auipc t1, 0
+    far jump gbrv_<tag>_enter
+gbrv_<tag>_r<i>_body:     # the region, its saves removed; chained exits jump here
+gbrv_<tag>_enter:         # save ra, s0-s11 (64-byte frame); jump to t1 + 12
+gbrv_<tag>_chain_ret:     # a0 = npc; restore ra, s0-s11; ret        <- every chain ends here
+gbrv_<tag>_chain_look/_dyn: as T3, in assembler; a miss jumps to _chain_ret, a hit to e->fn + 12
+```
+
+The book's RV32 interpreter checks, at every call and every return, that sp, ra and s0-s11 are as they were: from
+its point of view the dispatcher makes one call and gets one return with everything intact; inside, there are only
+jumps, and the slow-path calls, whose C callees keep the convention. That is why the helpers had to move from C to
+assembler: a C helper's `return npc` would return through `ra` straight to the dispatcher with the s-registers
+clobbered.
+
+**Changes (as built).** `hir/ours/build.js --enter` (needs `--chain`); `hir/ours/asm.js` `stripSaves` (deletes
+exactly the prologue stores and epilogue loads `mf.saved` lists at `4*k(sp)`; the frame keeps its size) and the
+wrapper; `hir/ours/chain.js` `chainS` (`ours_chain.S`).
+
+**Prediction.** ⟨P4a⟩
+
+**Accept.** As T2, with the interpreter's call/return checks on.
+
+### 4.5 T1 — the slow paths' cost on the hot path (calling convention, cold placement, far calls)
+
+Three small knobs, each measured before deciding:
+
+1. *Callee-saved registers for values that cross calls* (`--ra '{"callSaves":false}'`, the allocator's option): no
+   save and restore around each slow call, as gcc does it. Text -23% on the host, but +3% executed instructions
+   (more values compete for 12 callee-saved registers and spill). The model: SML ours 191.8 -> 196.0 µs, **slower**.
+   Rejected.
+2. *Cold blocks out of line* (`--cold`): the slow-path and exit blocks printed after the hot ones. Every allocated
+   block ends in an explicit jump (`scripts/30-mir-block-ends.js`: 6,816 of 6,816), so the order is free. SML:
+   -35 instructions per frame (fewer taken jumps), text unchanged.
+3. *Far calls through t1* (`--farcall`): in the firmware our regions lie more than 1 MiB from `gb_read_slow`, so
+   `call` stays `auipc ra; jalr ra, N(ra)`. The P4 treats `jalr` with rd = rs1 = ra as a return and a call (GBRV-003's
+   calibration kernel `callfar8`: about 5 cycles per far call), and the return-address stack loses the region's own
+   entry. `auipc t1; jalr ra, lo(t1)` is a plain call. The model's baseline: 36 `ret.miss` events per frame in ours'
+   regions (0.4 µs), 0 in gcc's.
+
+A preserving stub for the slow paths (the allocator told that a slow call clobbers only a0) was considered and not
+built: the slow paths run about 81 times per frame (37 reads, 44 writes; model subagent), and a stub saving the
+caller-saved registers would add about 30 instructions to each, more than the saves it removes.
+
+**Prediction.** (1) +4.2 µs (model, rejected); (2), (3) ⟨P1⟩.
+
+### 4.6 T4b — guest registers pinned in host registers across regions (not built)
+
+**Idea.** Keep A, the flags, BC, DE, HL, SP and `cyc` in fixed host registers while compiled code runs; a chained
+region inherits them, and the entry loads (13) and exit stores (up to 13, plus the 64-bit block counter) disappear
+from every transition, leaving them to the entry routine and `_chain_ret` of T4a.
+
+```
+register map (example): s1 = A, s2..s7 = B, C, D, E, H, L, s8 = SP, s9 = flags, s10 = cyc
+entry routine: as T4a, then load s1..s10 from g;  _chain_ret: store them, then as T4a
+a region: reads its guest registers from s1..s10 at entry and leaves them there at every exit
+```
+
+**Why it is not built.** The book's allocator has no pre-coloured values at function boundaries: parameters and
+results travel in a0-a7 only, and its options (holes, coalesce, callSaves, remat, frequencies, shrinkWrap, floor,
+share, calleeSteal) include no reserved registers. T4b needs a fork of `regalloc.js` (reserve s1-s10, constrain the
+entry and exit values to them) and a convention for the C helpers. Passing the registers as arguments instead
+(a0-a7: g, entry and six packed values) costs as much in packing (about 13 instructions) and unpacking (about 17) as
+the loads and stores it removes (about 26). Its upper bound: SML enters about 57 regions per frame; 13 loads plus 10
+stores plus 7 for the counter is about 30 instructions per transition, about 1,700 per frame.
+
+**Prediction.** ⟨P4b⟩ — the upper bound above, priced by the model.
+
+## 5. How the predictions were made
+
+Every prediction comes from GBRV-003's cycle model (`costmodel/`, parameters `p4-v1`, validated within 8% of the
+board at the normal 256 KB L2) running the **firmware ELF** of the variant: the real link, the real addresses, the
+same 3,000 frames of the bench input (`START` keys, monkey 77:500, renderer none) as the board's bench. The driver
+(`costmodel/gbrun.js`) knows the engines `ours` and `oursc` (a model subagent added them; diary `log/05`), and
+`scripts/35-37` attribute cycles per function and per event class and diff two runs. The guest clock is compared
+with the host's after every frame, so a model run is also a correctness check of the ELF.
+
+The order for each technique: build it, pass the host gate (§7), build its firmware (`scripts/28`, with `OURS_ARGS`
+and `FW_DIR`), run the model, **write the prediction into this guide and the diary**, and only then measure on the
+board. For T2 and T3 the host gate (instruction counts) came before the prediction, the board after it.
+
+The model's known weakness is instruction fetch from a larger text through the L2 (GBRV-003 §13.5: 8-22% too fast
+at L2 128 KB); its baseline errors here are all negative (-1.7 to -2.7%), and it does not reproduce oursc's +1.9 µs
+over gcc (it says -0.1). Differences between variants of the same engine are what it is best at.
+
+## 6. Order of work
+
+1. T2 + T3 (chaining): the dispatcher is 21 µs of a 192 µs frame and chaining removes most of its calls.
+2. T4a: about 17 saves and restores per region entered.
+3. T1's far calls and cold placement: small, cheap, measured together with T4a.
+4. Metroid II and SML2 on `ours` in the firmware (§8), board hash lists and benches for all three.
+5. T4b only if the board still says gcc is faster.
+
+## 7. Acceptance gate and measurement protocol
+
+Every variant, before the board:
+
+1. `make cpu-test`; `scripts/20-ours-optest.sh` (1,151 opcode variants against `emit.js`).
+2. Stage 0 still identical where shared code changed: `scripts/15-ours-host-build.sh GAME`, `16-ours-check.sh`.
+3. Stage 1 in the book's RV32 interpreter: `scripts/26-ours-rv32-elf.sh GAME ours [options]`,
+   `27-ours-rv32-check.js GAME ours 8000 mix` — identical on all three games, calling-convention checks on.
+4. The model on the firmware ELF (`costmodel/gbrun.js ... --engine ours`), against the baseline: the prediction is
+   written into the diary *before* the board run.
+
+On the board (`tools/board-lock.sh acquire stage2` first, at most about 30 minutes, release after; flash our own
+firmware at the start of every session): GBRV-002 `scripts/24-board-hash-list.py GAME ours compiled
+build/hir/ref/GAME-compiled.txt 8000` ("0 differ"), then `tools/gbrv.py bench sml,metroid2,sml2 3000 none` with
+`engine ours` set on the console (the bench keeps the engine).
+
+## 8. Three games on `ours` in 8 MB
+
+The app partition is 8 MB (`firmware/partitions.csv`; it must not change: the user's `/files` partition follows
+it). The coordinator's Stage 1 board firmware had SML's gcc, ours and oursc regions and Metroid II's and SML2's gcc
+regions (the book's Phase B image was not built into it): 4.87 MB, 42% free. Stage 1 text for Metroid II and SML2
+is 0.75 and 1.23 MB plus 86 and 106 KB of jump tables, about 2.2 MB more; Stage 0 (`oursc`) for both would add about
+1.5 MB more and does not fit. So the three-game firmware has `ours` for all three games and `oursc` for SML only
+(`OURSC=0` in `scripts/28` for the other two, `OURS_GAMES="sml;metroid2;sml2"`, `HIR_GAMES=none`).
+
+## 9. References
+
+- First guide (`design-doc/01-*.md`) §7.2 (Stage 1 as built), diary `log/02` Steps 10-12.
+- GBRV-003 design doc §8 (the model's workload), §13 (results, validation, limits).
+- `imports/one-machine-many-targets/book/lib/hir/rv32/regalloc.js` (header comment: the allocator's steps and options).
+- `runtime/gb_run.c` `gb_run_frame` (the dispatcher's order of checks, which chaining must reproduce).
+- `recomp/emit.js` `emitRegion`, `emitSingle` (the C path's region shape), `recomp/regions.js` `successorsOf`.

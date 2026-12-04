@@ -2,7 +2,7 @@
 // (firmware/main/app_main.c run_script), with the firmware's own code from its ELF: gb_init, the engine chosen as
 // apply_mode does, the script of keys, gb_run_frame per frame, and offer_frame's copy of the picture every 32 frames.
 //
-//   node costmodel/gbrun.js --elf ELF --params P.json --info CAL.jsonl --game sml --engine gcc|book|bookc|interp
+//   node costmodel/gbrun.js --elf ELF --params P.json --info CAL.jsonl --game sml --engine gcc|book|bookc|ours|oursc|interp
 //        [--frames 3000] [--keys 100:start:5] [--monkey 77:500] [--hashes build/games/sml/hashes.txt]
 //        [--renderer none] [--lcd 1] [--l2 262144] [--out OUT.json] [--top 25]
 //
@@ -21,6 +21,12 @@ function groupOf(name) {
     if (!name || name === "?") return "driver"; // stub calls from the driver itself (offer_frame's copy)
     name = name.replace(/\.(part|isra|constprop|cold|lto_priv)\.\d+.*$/, "");
     if (/^gbrv_[a-z0-9]+_r\d+/.test(name)) return "gcc regions";
+    // GBRV-004 (model view for Stage 2): our own regions, gbrv_GAME_ours_rN (Stage 1, the book's RV32 backend) and
+    // gbrv_GAME_oursc_rN (Stage 0, as C through gcc); same regions as gcc's gbrv_GAME_rN, other code
+    const our = /^gbrv_[a-z0-9]+_(ours|oursc)_r\d+/.exec(name);
+    if (our) return `${our[1]} regions`;
+    // GBRV-004 Stage 2: the chaining helpers and the entry routine of our regions (hir/ours/chain.js)
+    if (/^gbrv_[a-z0-9]+_(ours|oursc)_(chain_[a-z]+|enter)$/.test(name)) return "ours chain";
     // engine book: the book's RV32 image (hir/rv32, labels gbx_GAME_rgn_N, its dispatcher gbx_GAME_run);
     // engine bookc: the same module through toC and gcc (static functions rgn_N and run)
     if (/^(gbx_[a-z0-9]+_rgn_\d+|gbx_[a-z0-9]+_run)$/.test(name)) return "book image";
@@ -55,12 +61,15 @@ function main(argv) {
     // --off OFF.json (scripts/10-gb-offsets.sh): gb_t offsets from the ELF itself, for a build not yet run on the board
     const G = m.sym("G"), off = opt.off ? JSON.parse(fs.readFileSync(opt.off, "utf8")) : info.off;
 
-    // the game's entry in gbrv_games (7 words each)
+    // the game's entry in gbrv_games (7 words each; 9 since GBRV-004 added ours and oursc: the stride comes from the
+    // table's symbol size, n entries and a terminator)
     const tbl = m.sym("gbrv_games"), n = m.mem.r32(m.sym("gbrv_ngames"));
+    const tsz = m.symByName.get("gbrv_games").size, stride = tsz && tsz % (n + 1) === 0 ? tsz / (n + 1) : 28;
     let gm = null;
     for (let i = 0; i < n; i++) {
-        const e = tbl + 28 * i, w = k => m.mem.r32(e + 4 * k) >>> 0;
-        if (readCStr(m, w(0)) === opt.game) gm = { name: opt.game, rom: w(2), romEnd: w(3), prog: w(4), hir: w(5), hirc: w(6) };
+        const e = tbl + stride * i, w = k => m.mem.r32(e + 4 * k) >>> 0;
+        if (readCStr(m, w(0)) === opt.game) gm = { name: opt.game, rom: w(2), romEnd: w(3), prog: w(4), hir: w(5), hirc: w(6),
+            ours: stride >= 36 ? w(7) : 0, oursc: stride >= 36 ? w(8) : 0 };
     }
     if (!gm) throw new Error(`no game ${opt.game} in the firmware`);
     const romN = gm.romEnd - gm.rom, romCopy = hex(info.rom_copy), missBits = hex(info.miss_bits), tb = hex(info.tb);
@@ -72,16 +81,20 @@ function main(argv) {
     m.mem.w32(m.sym("miss_bits"), missBits);
     try { m.mem.w32(m.sym("miss_bits_n"), (romN >>> 3) + 1); } catch (e) { /* inlined away */ }
     for (let i = 0; i < (romN >>> 3) + 1; i++) m.mem.w8(missBits + i, 0);
-    const rc = m.call("gb_init", [G, romCopy, romN, gm.prog]);
+    const engine = opt.engine;
+    // GBRV-004: engines ours/oursc are other gb_programs for the same dispatcher (apply_mode -> use_program, which sets
+    // G.prog and empties G.lcache). gb_init with that program gives the same state: it clears gb_t and stores prog.
+    const prog = engine === "ours" ? gm.ours : engine === "oursc" ? gm.oursc : gm.prog;
+    if ((engine === "ours" || engine === "oursc") && !prog) throw new Error(`${opt.game} has no ${engine} program`);
+    const rc = m.call("gb_init", [G, romCopy, romN, prog]);
     if (rc !== 0) throw new Error(`gb_init returned ${rc}`);
     m.mem.w32(G + off.on_miss, m.sym("on_miss"));
     m.mem.w32(G + off.span, opt.renderer === "none" ? m.sym("span_none") : m.sym(opt.renderer));
-    const engine = opt.engine;
     const img = engine === "book" ? gm.hir : engine === "bookc" ? gm.hirc : 0;
     if ((engine === "book" || engine === "bookc") && !img) throw new Error(`${opt.game} has no ${engine} image`);
-    m.call("gbx_use", [G, img]);
+    if (m.symByName.has("gbx_use")) m.call("gbx_use", [G, img]); // a firmware without book images has no hir/gbx.c
     m.mem.w32(G + off.slice, img ? m.sym("gbx_slice") : 0);
-    m.mem.w8(G + off.use_blocks, engine === "gcc" ? 1 : 0);
+    m.mem.w8(G + off.use_blocks, engine === "gcc" || engine === "ours" || engine === "oursc" ? 1 : 0);
 
     // gb_script_init(&sc, keys, seed, start), done here: it parses with sscanf, whose newlib locking the model does not
     // run. The struct is filled as runtime/gb_script.c fills it (press[64] of {frame, dur, keys} = 12 bytes each).
@@ -170,4 +183,4 @@ function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { groupOf };
+module.exports = { groupOf, main }; // main: for wrappers (GBRV-004 scripts/35-model-attrib.js)
