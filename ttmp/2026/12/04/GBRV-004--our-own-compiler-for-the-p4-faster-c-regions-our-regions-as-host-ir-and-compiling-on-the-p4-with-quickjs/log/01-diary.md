@@ -319,3 +319,51 @@ unchanged, as the measurement predicted.
 
 ### Technical details
 - N/A
+
+## Step 6: A4 part 1 — one-block regions without switches
+
+A region of one block (SML 108, Metroid II 266, SML2 569 of them) carried an entry switch and an `again` path whose
+checks and one-case switch repeat what the dispatcher does next. Such a region is now emitted as a single block: a
+self-loop keeps a `goto top` after the horizon test, anything else returns. All checks pass; host instructions per
+frame fall a further 0.4-0.6%. Part 2 of A4 (blocks the training never executed out of hot regions, in a cold section)
+is left for the board: its only gain would be fewer cache misses, which the host does not show.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Track A item A4, the part the host can measure.
+**Inferred user intent:** Faster compiled mode where it is cheap and safe.
+**Commit (code):** see the commit after this entry ("A4: one-block regions without switches")
+
+### What I did
+- `recomp/emit.js emitSingle`, called by `emitRegion` for a group of one block; same signature
+  `uint16_t f(gb_t *, unsigned entry)`, so the bank tables are unchanged; `region_blocks` still counted.
+
+### Why
+- A self-loop needs only the horizon test (A2), as a region's direct jump does; EI, HALT and STOP end blocks.
+
+### What worked
+- Gate (`scripts/40-track-a-gate.sh a4`): `cpu-test: PASS`; lockstep 0 failures; equivalence IDENTICAL; all six
+  reference hash lists identical. Host instructions per frame: SML 42,322 -> 42,053; Metroid II 58,507 -> 58,271;
+  SML2 85,160 -> 84,826 (various/track-a-a4.txt). Cumulative against the baseline: -7.8%, -9.8%, -12.4%.
+
+### What didn't work
+- N/A
+
+### What I learned
+- N/A
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- A return or `JP HL` back to the block's own start used to loop inside the region through `again`; it now goes
+  through the dispatcher (correct, rarely taken).
+
+### What should be done in the future
+- A4 part 2 and A6 (hot code in internal RAM) with board measurements, after GBRV-003 releases the board.
+
+### Code review instructions
+- `recomp/emit.js` (`emitSingle`).
+
+### Technical details
+- N/A

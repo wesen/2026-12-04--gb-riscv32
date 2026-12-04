@@ -128,7 +128,46 @@ function blockLines(b, out) {
 
 const OUT_KINDS = new Set(['halt', 'stop', 'ei', 'illegal']); // back to the dispatcher, always
 
+// A region of one block (GBRV-004 A4): no entry switch (the entry is always 0) and no `again` switch, whose one case
+// the dispatcher handles as well; a jump back to the block's own start stays inside after the same horizon test as a
+// direct jump in a larger region. Same signature as a region, so the tables do not change.
+//   uint16_t gbrv_sml_r7(gb_t *g, unsigned entry) {
+//     locals; uint32_t nb = 1;
+//   top:
+//     ... the block's instructions ...
+//     if (npc == 0x4a3c && !BEFORE(g->horizon, cyc + 24)) { nb++; goto top; }
+//   out: g->cyc = cyc; stores; g->stats.region_blocks += nb; return npc;
+//   }
+function emitSingle(fname, b) {
+  const defs = new Set();
+  for (const d of b.insns) for (const r of d.e.defs || []) defs.add(r);
+  const last = b.insns[b.insns.length - 1];
+  const selfLoop = ['jr', 'jp', 'jrcc', 'jpcc'].includes(last.e.kind) && last.target === b.pc;
+  const out = [];
+  out.push(`uint16_t ${fname}(gb_t *g, unsigned entry) {`);
+  out.push('  uint32_t cyc = g->cyc, nb = 1;');
+  out.push('  uint16_t npc;');
+  out.push('  uint8_t A = g->a, B = g->b, C = g->c, D = g->d, E = g->e, H = g->h, L = g->l;');
+  out.push('  uint8_t FZ = g->fz, FN = g->fn, FH = g->fh, FC = g->fc;');
+  out.push('  uint16_t SP = g->sp;');
+  out.push('  (void)entry;');
+  if (selfLoop) out.push('top:');
+  blockLines(b, out);
+  // the horizon test alone, as at a region's L-labels: a write that set GB_RESYNC_ALL clamped the horizon (A2), and a
+  // banked block left right after any write that may switch banks
+  if (selfLoop) out.push(`  if (npc == ${hex(b.pc, 4)} && !BEFORE(g->horizon, cyc + ${b.maxcyc})) { nb++; goto top; }`);
+  out.push('  goto out;');
+  out.push('out:');
+  const stores = REGS.filter((r) => defs.has(r)).map((r) => `g->${FIELD[r]} = ${r};`);
+  out.push(`  g->cyc = cyc;${stores.length ? ' ' + stores.join(' ') : ''}`);
+  out.push('  g->stats.region_blocks += nb;');
+  out.push('  return npc;');
+  out.push('}');
+  return out.join('\n');
+}
+
 function emitRegion(fname, group, byKey) {
+  if (group.length === 1) return emitSingle(fname, group[0]);
   const idx = new Map(group.map((b, i) => [R.blockKey(b), i]));
   const defs = new Set();
   for (const b of group) for (const d of b.insns) for (const r of d.e.defs || []) defs.add(r);
