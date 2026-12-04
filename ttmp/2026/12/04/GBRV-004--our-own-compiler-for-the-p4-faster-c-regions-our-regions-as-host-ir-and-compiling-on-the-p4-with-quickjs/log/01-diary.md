@@ -643,3 +643,31 @@ sound on); Metroid II 210.2 vs 227.8; SML2 252.1 vs 270.6. All 8,000-frame hash 
 ### Remaining requirements and next action
 - Stage 3 (running); the user's listening test for sound; sound's cost with output on (SML gcc 202.6 -> 280.2 µs)
   is the largest single item now.
+
+## Step 14: Stage 3 merged — our compiler runs on the P4 under QuickJS
+
+Short form. The Stage 3 subagent (log/04-diary-p4-compiler.md, steps 1-11; guide design-doc/03 with results in §15)
+finished. Our compiler runs on the P4 under QuickJS (vendored as firmware/components/quickjs, built only with
+`-D GBRV_P4JIT=1`). It compiles SML's regions on the chip into an executable alias of PSRAM at 0x4a000000, with memory
+protection on. The game runs on them with identical 8,000-frame hash lists: the rest interpreted, the rest from the
+ahead-of-time `ours` engine, and regions installed while the game plays.
+
+### Evidence and commits
+- Subagent commits 650bcb7, 1ae1150, 04e8ce2, 9fcf18e, 141972f, 4179f54, 2184775; merged as 24a154d. Conflicts only
+  in this ticket's changelog.md and tasks.md (Stage 2 and Stage 3 both appended): both sides kept.
+- After the merge: `make cpu-test` PASS; main's default firmware (`GBRV_P4JIT` off, gcc engine, sound) builds,
+  3,906,144 bytes (53% free).
+- Its numbers: QuickJS image 3.6 MB; the 716 KB compiler bundle loads in 2.4-2.6 s; JS 31-48x slower than QuickJS on
+  the host; region 0 compiles in 53 s on the chip to the same bytes as node; regions 0-19 (79% of the profile's heat)
+  in 12.3 min; speed 298.4 vs 290.3 µs per frame for the same regions from `ours` (+2.8%: no RVC in the device encoder,
+  +8% instruction-cache misses); compiling on core 0 slows the emulator by 9.5%.
+
+### Noteworthy decisions or failures
+- Diary numbering: Stage 2's helpers took log/04 and log/05 in their worktree while Stage 3 wrote
+  log/04-diary-p4-compiler.md in its own; both files are kept (different names, same number).
+- Bugs it found and fixed on the board: wrong `esp_mmu_map` flags; a compiler-task stack taken at boot left the LCD
+  without buffers (boot loop); `p4 status` after `p4 stop` hung the console.
+
+### Remaining requirements and next action
+- B3.8 (all of SML on the chip: about 65 min today; fold and gvn are 76% of O2 there), B3.9 (RVC in the device
+  encoder; Metroid II and SML2), keeping compiled code across reboots (would write flash: the user's decision).
