@@ -1,0 +1,2950 @@
+{
+ "node": "v24.18.0",
+ "frames": 600,
+ "script": "START held frames 200-204 and 400-404",
+ "results": [
+  {
+   "rom": "Metroid II - Return of Samus (World)",
+   "bytes": 262144,
+   "banks": 16,
+   "cartType": "03",
+   "ramSize": "02",
+   "engine": "step",
+   "frames": 600,
+   "lcdOffFrames": 8,
+   "error": null,
+   "wallMs": 682,
+   "fps": 880,
+   "msPerFrame": {
+    "mean": 1.09,
+    "p50": 0.92,
+    "p95": 1.72,
+    "max": 10.26
+   },
+   "distinctFrames": 13,
+   "hashes": [
+    {
+     "frame": 60,
+     "hash": "4b94679170a4",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 120,
+     "hash": "366854406749",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 180,
+     "hash": "0d3f62c78df6",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 240,
+     "hash": "d61a955cfaba",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 300,
+     "hash": "b8b88a035281",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 360,
+     "hash": "b8b88a035281",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 420,
+     "hash": "b8b88a035281",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 480,
+     "hash": "b8b88a035281",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 540,
+     "hash": "d61a955cfaba",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 600,
+     "hash": "d61a955cfaba",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    }
+   ],
+   "finalState": {
+    "pc": "031D",
+    "sp": "DFFD",
+    "bank": 4,
+    "mode": 1,
+    "ime": 1,
+    "ie": "01",
+    "if": "01",
+    "lcdc": "E3",
+    "ramOn": false,
+    "mbcMode": 0
+   },
+   "stats": {
+    "steps": 1536200,
+    "mcycles": 10711090,
+    "catchups": 64545,
+    "atSync": 63955,
+    "atHorizon": 590,
+    "syncs": 63955,
+    "requests": 592,
+    "haltedMcycles": 7159128,
+    "awakeFraction": 0.332
+   },
+   "stopOrLock": null,
+   "mbc": {
+    "romBankLow": {
+     "writes": 12676,
+     "values": {
+      "04": 1180,
+      "01": 7080,
+      "05": 961,
+      "08": 1,
+      "02": 1569,
+      "07": 2,
+      "06": 2,
+      "0F": 705,
+      "03": 1176
+     }
+    },
+    "ramEnable": {
+     "writes": 5,
+     "values": {
+      "0A": 3,
+      "00": 2
+     }
+    }
+   },
+   "banksMapped": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    15
+   ],
+   "sramWrites": 1,
+   "sramWritesWhileDisabled": 0,
+   "unusableWrites": 96,
+   "serialSCwrites": {
+    "00": 1
+   },
+   "serialSCreads": 0,
+   "serialText": 0,
+   "soundIO": {
+    "reads": 26,
+    "writes": 1581
+   },
+   "joypadReads": 5880,
+   "unmodelledIO": {
+    "w:FF7F": 1
+   },
+   "ioTouched": {
+    "FF00": {
+     "r": 5880,
+     "w": 1764,
+     "model": "joypad"
+    },
+    "FF01": {
+     "r": 0,
+     "w": 1,
+     "model": "serial SB"
+    },
+    "FF02": {
+     "r": 0,
+     "w": 1,
+     "model": "serial SC (write 0x81 logs SB; reads 0xFF; never completes, no IRQ)"
+    },
+    "FF04": {
+     "r": 192,
+     "w": 0,
+     "model": "timer"
+    },
+    "FF06": {
+     "r": 0,
+     "w": 1,
+     "model": "timer"
+    },
+    "FF0F": {
+     "r": 0,
+     "w": 2,
+     "model": "IF"
+    },
+    "FF10": {
+     "r": 0,
+     "w": 33,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF11": {
+     "r": 0,
+     "w": 28,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF12": {
+     "r": 0,
+     "w": 34,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF13": {
+     "r": 0,
+     "w": 178,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF14": {
+     "r": 0,
+     "w": 184,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF16": {
+     "r": 0,
+     "w": 26,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF17": {
+     "r": 0,
+     "w": 31,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF18": {
+     "r": 0,
+     "w": 176,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF19": {
+     "r": 0,
+     "w": 181,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1A": {
+     "r": 0,
+     "w": 62,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1B": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1C": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1D": {
+     "r": 0,
+     "w": 175,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1E": {
+     "r": 0,
+     "w": 175,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF20": {
+     "r": 0,
+     "w": 27,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF21": {
+     "r": 0,
+     "w": 32,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF22": {
+     "r": 0,
+     "w": 27,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF23": {
+     "r": 0,
+     "w": 32,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF24": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF25": {
+     "r": 26,
+     "w": 32,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF26": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF30": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF31": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF32": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF33": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF34": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF35": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF36": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF37": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF38": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF39": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3A": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3B": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3C": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3D": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3E": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3F": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF40": {
+     "r": 394,
+     "w": 7,
+     "model": "ppu"
+    },
+    "FF41": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu"
+    },
+    "FF42": {
+     "r": 0,
+     "w": 591,
+     "model": "ppu"
+    },
+    "FF43": {
+     "r": 0,
+     "w": 591,
+     "model": "ppu"
+    },
+    "FF44": {
+     "r": 6489,
+     "w": 0,
+     "model": "ppu"
+    },
+    "FF46": {
+     "r": 0,
+     "w": 590,
+     "model": "OAM DMA (instant)"
+    },
+    "FF47": {
+     "r": 0,
+     "w": 590,
+     "model": "ppu palette/window"
+    },
+    "FF48": {
+     "r": 0,
+     "w": 590,
+     "model": "ppu palette/window"
+    },
+    "FF49": {
+     "r": 0,
+     "w": 590,
+     "model": "ppu palette/window"
+    },
+    "FF4A": {
+     "r": 0,
+     "w": 394,
+     "model": "ppu palette/window"
+    },
+    "FF4B": {
+     "r": 0,
+     "w": 592,
+     "model": "ppu palette/window"
+    },
+    "FF7F": {
+     "r": 0,
+     "w": 1,
+     "model": "UNMODELLED"
+    },
+    "FFFF": {
+     "r": 2,
+     "w": 6,
+     "model": "IE"
+    }
+   },
+   "pngs": [
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/metroid-ii-return-of-samus-world-step-f0120.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/metroid-ii-return-of-samus-world-step-f0300.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/metroid-ii-return-of-samus-world-step-f0600.png"
+   ]
+  },
+  {
+   "rom": "Metroid II - Return of Samus (World)",
+   "bytes": 262144,
+   "banks": 16,
+   "cartType": "03",
+   "ramSize": "02",
+   "engine": "blocks",
+   "frames": 600,
+   "lcdOffFrames": 8,
+   "error": null,
+   "wallMs": 638,
+   "fps": 940.5,
+   "msPerFrame": {
+    "mean": 1.02,
+    "p50": 0.63,
+    "p95": 1.58,
+    "max": 34.24
+   },
+   "distinctFrames": 13,
+   "hashes": [
+    {
+     "frame": 60,
+     "hash": "4b94679170a4",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 120,
+     "hash": "366854406749",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 180,
+     "hash": "0d3f62c78df6",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 240,
+     "hash": "d61a955cfaba",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 300,
+     "hash": "b8b88a035281",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 360,
+     "hash": "b8b88a035281",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 420,
+     "hash": "b8b88a035281",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 480,
+     "hash": "b8b88a035281",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 540,
+     "hash": "d61a955cfaba",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 600,
+     "hash": "d61a955cfaba",
+     "pc": "031D",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    }
+   ],
+   "finalState": {
+    "pc": "031D",
+    "sp": "DFFD",
+    "bank": 4,
+    "mode": 1,
+    "ime": 1,
+    "ie": "01",
+    "if": "01",
+    "lcdc": "E3",
+    "ramOn": false,
+    "mbcMode": 0
+   },
+   "stats": {
+    "steps": 373221,
+    "mcycles": 10711090,
+    "catchups": 64545,
+    "atSync": 63955,
+    "atHorizon": 590,
+    "syncs": 63955,
+    "requests": 592,
+    "specialized": 667,
+    "blocks": 322478,
+    "haltedMcycles": 7159128,
+    "awakeFraction": 0.332
+   },
+   "stopOrLock": null,
+   "mbc": {
+    "romBankLow": {
+     "writes": 12676,
+     "values": {
+      "04": 1180,
+      "01": 7080,
+      "05": 961,
+      "08": 1,
+      "02": 1569,
+      "07": 2,
+      "06": 2,
+      "0F": 705,
+      "03": 1176
+     }
+    },
+    "ramEnable": {
+     "writes": 5,
+     "values": {
+      "0A": 3,
+      "00": 2
+     }
+    }
+   },
+   "banksMapped": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    15
+   ],
+   "sramWrites": 1,
+   "sramWritesWhileDisabled": 0,
+   "unusableWrites": 96,
+   "serialSCwrites": {
+    "00": 1
+   },
+   "serialSCreads": 0,
+   "serialText": 0,
+   "soundIO": {
+    "reads": 26,
+    "writes": 1581
+   },
+   "joypadReads": 5880,
+   "unmodelledIO": {
+    "w:FF7F": 1
+   },
+   "ioTouched": {
+    "FF00": {
+     "r": 5880,
+     "w": 1764,
+     "model": "joypad"
+    },
+    "FF01": {
+     "r": 0,
+     "w": 1,
+     "model": "serial SB"
+    },
+    "FF02": {
+     "r": 0,
+     "w": 1,
+     "model": "serial SC (write 0x81 logs SB; reads 0xFF; never completes, no IRQ)"
+    },
+    "FF04": {
+     "r": 192,
+     "w": 0,
+     "model": "timer"
+    },
+    "FF06": {
+     "r": 0,
+     "w": 1,
+     "model": "timer"
+    },
+    "FF0F": {
+     "r": 0,
+     "w": 2,
+     "model": "IF"
+    },
+    "FF10": {
+     "r": 0,
+     "w": 33,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF11": {
+     "r": 0,
+     "w": 28,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF12": {
+     "r": 0,
+     "w": 34,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF13": {
+     "r": 0,
+     "w": 178,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF14": {
+     "r": 0,
+     "w": 184,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF16": {
+     "r": 0,
+     "w": 26,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF17": {
+     "r": 0,
+     "w": 31,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF18": {
+     "r": 0,
+     "w": 176,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF19": {
+     "r": 0,
+     "w": 181,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1A": {
+     "r": 0,
+     "w": 62,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1B": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1C": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1D": {
+     "r": 0,
+     "w": 175,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1E": {
+     "r": 0,
+     "w": 175,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF20": {
+     "r": 0,
+     "w": 27,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF21": {
+     "r": 0,
+     "w": 32,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF22": {
+     "r": 0,
+     "w": 27,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF23": {
+     "r": 0,
+     "w": 32,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF24": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF25": {
+     "r": 26,
+     "w": 32,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF26": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF30": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF31": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF32": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF33": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF34": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF35": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF36": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF37": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF38": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF39": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3A": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3B": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3C": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3D": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3E": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3F": {
+     "r": 0,
+     "w": 6,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF40": {
+     "r": 394,
+     "w": 7,
+     "model": "ppu"
+    },
+    "FF41": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu"
+    },
+    "FF42": {
+     "r": 0,
+     "w": 591,
+     "model": "ppu"
+    },
+    "FF43": {
+     "r": 0,
+     "w": 591,
+     "model": "ppu"
+    },
+    "FF44": {
+     "r": 6489,
+     "w": 0,
+     "model": "ppu"
+    },
+    "FF46": {
+     "r": 0,
+     "w": 590,
+     "model": "OAM DMA (instant)"
+    },
+    "FF47": {
+     "r": 0,
+     "w": 590,
+     "model": "ppu palette/window"
+    },
+    "FF48": {
+     "r": 0,
+     "w": 590,
+     "model": "ppu palette/window"
+    },
+    "FF49": {
+     "r": 0,
+     "w": 590,
+     "model": "ppu palette/window"
+    },
+    "FF4A": {
+     "r": 0,
+     "w": 394,
+     "model": "ppu palette/window"
+    },
+    "FF4B": {
+     "r": 0,
+     "w": 592,
+     "model": "ppu palette/window"
+    },
+    "FF7F": {
+     "r": 0,
+     "w": 1,
+     "model": "UNMODELLED"
+    },
+    "FFFF": {
+     "r": 2,
+     "w": 6,
+     "model": "IE"
+    }
+   },
+   "pngs": [
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/metroid-ii-return-of-samus-world-blocks-f0120.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/metroid-ii-return-of-samus-world-blocks-f0300.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/metroid-ii-return-of-samus-world-blocks-f0600.png"
+   ]
+  },
+  {
+   "rom": "Super Mario Land 2 - 6 Golden Coins (USA, Europe) (Rev 2)",
+   "bytes": 524288,
+   "banks": 32,
+   "cartType": "03",
+   "ramSize": "02",
+   "engine": "step",
+   "frames": 600,
+   "lcdOffFrames": 17,
+   "error": null,
+   "wallMs": 734,
+   "fps": 817,
+   "msPerFrame": {
+    "mean": 1.18,
+    "p50": 0.8,
+    "p95": 2.32,
+    "max": 8.67
+   },
+   "distinctFrames": 190,
+   "hashes": [
+    {
+     "frame": 60,
+     "hash": "f4410f183f8f",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 120,
+     "hash": "f4410f183f8f",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 180,
+     "hash": "f4410f183f8f",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 240,
+     "hash": "577fee863b6b",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "83",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 300,
+     "hash": "9411dcba4311",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "83",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 360,
+     "hash": "9411dcba4311",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "83",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 420,
+     "hash": "1ebdc1ebafd2",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "83",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 480,
+     "hash": "0701d62571dd",
+     "pc": "69F4",
+     "bank": 15,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 0,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 540,
+     "hash": "772584ac3991",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 600,
+     "hash": "857a2d332211",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    }
+   ],
+   "finalState": {
+    "pc": "0300",
+    "sp": "A8FD",
+    "bank": 4,
+    "mode": 1,
+    "ime": 1,
+    "ie": "01",
+    "if": "01",
+    "lcdc": "E3",
+    "ramOn": true,
+    "mbcMode": 0
+   },
+   "stats": {
+    "steps": 1616824,
+    "mcycles": 10888920,
+    "catchups": 81057,
+    "atSync": 80476,
+    "atHorizon": 581,
+    "syncs": 80476,
+    "requests": 583,
+    "haltedMcycles": 7229633,
+    "awakeFraction": 0.336
+   },
+   "stopOrLock": null,
+   "mbc": {
+    "ramEnable": {
+     "writes": 1,
+     "values": {
+      "0A": 1
+     }
+    },
+    "romBankLow": {
+     "writes": 32907,
+     "values": {
+      "18": 6,
+      "00": 1,
+      "04": 582,
+      "01": 1561,
+      "05": 387,
+      "0C": 1824,
+      "07": 1,
+      "06": 1,
+      "1B": 2,
+      "0F": 14460,
+      "0D": 14082
+     }
+    }
+   },
+   "banksMapped": [
+    1,
+    4,
+    5,
+    6,
+    7,
+    12,
+    13,
+    15,
+    24,
+    27
+   ],
+   "sramWrites": 243416,
+   "sramWritesWhileDisabled": 0,
+   "unusableWrites": 96,
+   "serialSCwrites": {
+    "00": 1
+   },
+   "serialSCreads": 0,
+   "serialText": 0,
+   "soundIO": {
+    "reads": 0,
+    "writes": 1079
+   },
+   "joypadReads": 5670,
+   "unmodelledIO": {
+    "w:FF7F": 1
+   },
+   "ioTouched": {
+    "FF00": {
+     "r": 5670,
+     "w": 1701,
+     "model": "joypad"
+    },
+    "FF01": {
+     "r": 0,
+     "w": 1,
+     "model": "serial SB"
+    },
+    "FF02": {
+     "r": 0,
+     "w": 1,
+     "model": "serial SC (write 0x81 logs SB; reads 0xFF; never completes, no IRQ)"
+    },
+    "FF04": {
+     "r": 140,
+     "w": 0,
+     "model": "timer"
+    },
+    "FF06": {
+     "r": 0,
+     "w": 1,
+     "model": "timer"
+    },
+    "FF0F": {
+     "r": 0,
+     "w": 2,
+     "model": "IF"
+    },
+    "FF10": {
+     "r": 0,
+     "w": 14,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF11": {
+     "r": 0,
+     "w": 21,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF12": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF13": {
+     "r": 0,
+     "w": 21,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF14": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF16": {
+     "r": 0,
+     "w": 24,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF17": {
+     "r": 0,
+     "w": 28,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF18": {
+     "r": 0,
+     "w": 24,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF19": {
+     "r": 0,
+     "w": 28,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1A": {
+     "r": 0,
+     "w": 23,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1B": {
+     "r": 0,
+     "w": 9,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1C": {
+     "r": 0,
+     "w": 44,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1D": {
+     "r": 0,
+     "w": 9,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1E": {
+     "r": 0,
+     "w": 9,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF20": {
+     "r": 0,
+     "w": 42,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF21": {
+     "r": 0,
+     "w": 46,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF22": {
+     "r": 0,
+     "w": 42,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF23": {
+     "r": 0,
+     "w": 46,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF24": {
+     "r": 0,
+     "w": 577,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF25": {
+     "r": 0,
+     "w": 5,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF26": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF30": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF31": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF32": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF33": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF34": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF35": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF36": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF37": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF38": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF39": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3A": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3B": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3C": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3D": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3E": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3F": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF40": {
+     "r": 3,
+     "w": 9,
+     "model": "ppu"
+    },
+    "FF41": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu"
+    },
+    "FF42": {
+     "r": 0,
+     "w": 583,
+     "model": "ppu"
+    },
+    "FF43": {
+     "r": 0,
+     "w": 583,
+     "model": "ppu"
+    },
+    "FF44": {
+     "r": 7013,
+     "w": 0,
+     "model": "ppu"
+    },
+    "FF46": {
+     "r": 0,
+     "w": 582,
+     "model": "OAM DMA (instant)"
+    },
+    "FF47": {
+     "r": 0,
+     "w": 583,
+     "model": "ppu palette/window"
+    },
+    "FF48": {
+     "r": 0,
+     "w": 583,
+     "model": "ppu palette/window"
+    },
+    "FF49": {
+     "r": 0,
+     "w": 583,
+     "model": "ppu palette/window"
+    },
+    "FF4A": {
+     "r": 0,
+     "w": 3,
+     "model": "ppu palette/window"
+    },
+    "FF4B": {
+     "r": 0,
+     "w": 3,
+     "model": "ppu palette/window"
+    },
+    "FF7F": {
+     "r": 0,
+     "w": 1,
+     "model": "UNMODELLED"
+    },
+    "FFFF": {
+     "r": 3,
+     "w": 8,
+     "model": "IE"
+    }
+   },
+   "pngs": [
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-2-6-golden-coins-usa-europe-rev-2-step-f0120.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-2-6-golden-coins-usa-europe-rev-2-step-f0300.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-2-6-golden-coins-usa-europe-rev-2-step-f0600.png"
+   ]
+  },
+  {
+   "rom": "Super Mario Land 2 - 6 Golden Coins (USA, Europe) (Rev 2)",
+   "bytes": 524288,
+   "banks": 32,
+   "cartType": "03",
+   "ramSize": "02",
+   "engine": "blocks",
+   "frames": 600,
+   "lcdOffFrames": 17,
+   "error": null,
+   "wallMs": 645,
+   "fps": 930.4,
+   "msPerFrame": {
+    "mean": 1.03,
+    "p50": 0.5,
+    "p95": 2.38,
+    "max": 37.39
+   },
+   "distinctFrames": 190,
+   "hashes": [
+    {
+     "frame": 60,
+     "hash": "f4410f183f8f",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 120,
+     "hash": "f4410f183f8f",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 180,
+     "hash": "f4410f183f8f",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 240,
+     "hash": "577fee863b6b",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "83",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 300,
+     "hash": "9411dcba4311",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "83",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 360,
+     "hash": "9411dcba4311",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "83",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 420,
+     "hash": "1ebdc1ebafd2",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "83",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 480,
+     "hash": "0701d62571dd",
+     "pc": "69F4",
+     "bank": 15,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 0,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 540,
+     "hash": "772584ac3991",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    },
+    {
+     "frame": 600,
+     "hash": "857a2d332211",
+     "pc": "0300",
+     "bank": 4,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "01"
+    }
+   ],
+   "finalState": {
+    "pc": "0300",
+    "sp": "A8FD",
+    "bank": 4,
+    "mode": 1,
+    "ime": 1,
+    "ie": "01",
+    "if": "01",
+    "lcdc": "E3",
+    "ramOn": true,
+    "mbcMode": 0
+   },
+   "stats": {
+    "steps": 417328,
+    "mcycles": 10888920,
+    "catchups": 81057,
+    "atSync": 80476,
+    "atHorizon": 581,
+    "syncs": 80476,
+    "requests": 583,
+    "specialized": 735,
+    "blocks": 366905,
+    "haltedMcycles": 7229633,
+    "awakeFraction": 0.336
+   },
+   "stopOrLock": null,
+   "mbc": {
+    "ramEnable": {
+     "writes": 1,
+     "values": {
+      "0A": 1
+     }
+    },
+    "romBankLow": {
+     "writes": 32907,
+     "values": {
+      "18": 6,
+      "00": 1,
+      "04": 582,
+      "01": 1561,
+      "05": 387,
+      "0C": 1824,
+      "07": 1,
+      "06": 1,
+      "1B": 2,
+      "0F": 14460,
+      "0D": 14082
+     }
+    }
+   },
+   "banksMapped": [
+    1,
+    4,
+    5,
+    6,
+    7,
+    12,
+    13,
+    15,
+    24,
+    27
+   ],
+   "sramWrites": 243416,
+   "sramWritesWhileDisabled": 0,
+   "unusableWrites": 96,
+   "serialSCwrites": {
+    "00": 1
+   },
+   "serialSCreads": 0,
+   "serialText": 0,
+   "soundIO": {
+    "reads": 0,
+    "writes": 1079
+   },
+   "joypadReads": 5670,
+   "unmodelledIO": {
+    "w:FF7F": 1
+   },
+   "ioTouched": {
+    "FF00": {
+     "r": 5670,
+     "w": 1701,
+     "model": "joypad"
+    },
+    "FF01": {
+     "r": 0,
+     "w": 1,
+     "model": "serial SB"
+    },
+    "FF02": {
+     "r": 0,
+     "w": 1,
+     "model": "serial SC (write 0x81 logs SB; reads 0xFF; never completes, no IRQ)"
+    },
+    "FF04": {
+     "r": 140,
+     "w": 0,
+     "model": "timer"
+    },
+    "FF06": {
+     "r": 0,
+     "w": 1,
+     "model": "timer"
+    },
+    "FF0F": {
+     "r": 0,
+     "w": 2,
+     "model": "IF"
+    },
+    "FF10": {
+     "r": 0,
+     "w": 14,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF11": {
+     "r": 0,
+     "w": 21,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF12": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF13": {
+     "r": 0,
+     "w": 21,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF14": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF16": {
+     "r": 0,
+     "w": 24,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF17": {
+     "r": 0,
+     "w": 28,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF18": {
+     "r": 0,
+     "w": 24,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF19": {
+     "r": 0,
+     "w": 28,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1A": {
+     "r": 0,
+     "w": 23,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1B": {
+     "r": 0,
+     "w": 9,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1C": {
+     "r": 0,
+     "w": 44,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1D": {
+     "r": 0,
+     "w": 9,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1E": {
+     "r": 0,
+     "w": 9,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF20": {
+     "r": 0,
+     "w": 42,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF21": {
+     "r": 0,
+     "w": 46,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF22": {
+     "r": 0,
+     "w": 42,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF23": {
+     "r": 0,
+     "w": 46,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF24": {
+     "r": 0,
+     "w": 577,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF25": {
+     "r": 0,
+     "w": 5,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF26": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF30": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF31": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF32": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF33": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF34": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF35": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF36": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF37": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF38": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF39": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3A": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3B": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3C": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3D": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3E": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3F": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF40": {
+     "r": 3,
+     "w": 9,
+     "model": "ppu"
+    },
+    "FF41": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu"
+    },
+    "FF42": {
+     "r": 0,
+     "w": 583,
+     "model": "ppu"
+    },
+    "FF43": {
+     "r": 0,
+     "w": 583,
+     "model": "ppu"
+    },
+    "FF44": {
+     "r": 7013,
+     "w": 0,
+     "model": "ppu"
+    },
+    "FF46": {
+     "r": 0,
+     "w": 582,
+     "model": "OAM DMA (instant)"
+    },
+    "FF47": {
+     "r": 0,
+     "w": 583,
+     "model": "ppu palette/window"
+    },
+    "FF48": {
+     "r": 0,
+     "w": 583,
+     "model": "ppu palette/window"
+    },
+    "FF49": {
+     "r": 0,
+     "w": 583,
+     "model": "ppu palette/window"
+    },
+    "FF4A": {
+     "r": 0,
+     "w": 3,
+     "model": "ppu palette/window"
+    },
+    "FF4B": {
+     "r": 0,
+     "w": 3,
+     "model": "ppu palette/window"
+    },
+    "FF7F": {
+     "r": 0,
+     "w": 1,
+     "model": "UNMODELLED"
+    },
+    "FFFF": {
+     "r": 3,
+     "w": 8,
+     "model": "IE"
+    }
+   },
+   "pngs": [
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-2-6-golden-coins-usa-europe-rev-2-blocks-f0120.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-2-6-golden-coins-usa-europe-rev-2-blocks-f0300.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-2-6-golden-coins-usa-europe-rev-2-blocks-f0600.png"
+   ]
+  },
+  {
+   "rom": "Super Mario Land (World) (Rev 1)",
+   "bytes": 65536,
+   "banks": 4,
+   "cartType": "01",
+   "ramSize": "00",
+   "engine": "step",
+   "frames": 600,
+   "lcdOffFrames": 12,
+   "error": null,
+   "wallMs": 425,
+   "fps": 1410.3,
+   "msPerFrame": {
+    "mean": 0.67,
+    "p50": 0.38,
+    "p95": 1.23,
+    "max": 7.06
+   },
+   "distinctFrames": 12,
+   "hashes": [
+    {
+     "frame": 60,
+     "hash": "dab13a1a5714",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "03"
+    },
+    {
+     "frame": 120,
+     "hash": "dab13a1a5714",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "03"
+    },
+    {
+     "frame": 180,
+     "hash": "dab13a1a5714",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "03"
+    },
+    {
+     "frame": 240,
+     "hash": "d79598b27ea0",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 300,
+     "hash": "a6efff0e03e4",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 360,
+     "hash": "a8e2d1be2516",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 420,
+     "hash": "d8ffd3f71081",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 480,
+     "hash": "d8ffd3f71081",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 540,
+     "hash": "d8ffd3f71081",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 600,
+     "hash": "d8ffd3f71081",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    }
+   ],
+   "finalState": {
+    "pc": "0297",
+    "sp": "CFFF",
+    "bank": 2,
+    "mode": 1,
+    "ime": 1,
+    "ie": "07",
+    "if": "01",
+    "lcdc": "E3",
+    "ramOn": false,
+    "mbcMode": 0
+   },
+   "stats": {
+    "steps": 777752,
+    "mcycles": 10771883,
+    "catchups": 48923,
+    "atSync": 47319,
+    "atHorizon": 1604,
+    "syncs": 47319,
+    "requests": 1605,
+    "haltedMcycles": 9011194,
+    "awakeFraction": 0.163
+   },
+   "stopOrLock": null,
+   "mbc": {
+    "romBankLow": {
+     "writes": 3211,
+     "values": {
+      "03": 1431,
+      "02": 1780
+     }
+    },
+    "ramEnable": {
+     "writes": 844,
+     "values": {
+      "03": 422,
+      "07": 422
+     }
+    }
+   },
+   "banksMapped": [
+    2,
+    3
+   ],
+   "sramWrites": 0,
+   "sramWritesWhileDisabled": 8192,
+   "unusableWrites": 96,
+   "serialSCwrites": {},
+   "serialSCreads": 0,
+   "serialText": 0,
+   "soundIO": {
+    "reads": 0,
+    "writes": 367
+   },
+   "joypadReads": 4696,
+   "unmodelledIO": {
+    "w:FF7F": 1
+   },
+   "ioTouched": {
+    "FF00": {
+     "r": 4696,
+     "w": 1761,
+     "model": "joypad"
+    },
+    "FF06": {
+     "r": 0,
+     "w": 2,
+     "model": "timer"
+    },
+    "FF07": {
+     "r": 0,
+     "w": 1,
+     "model": "timer"
+    },
+    "FF0F": {
+     "r": 0,
+     "w": 6,
+     "model": "IF"
+    },
+    "FF10": {
+     "r": 0,
+     "w": 5,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF11": {
+     "r": 0,
+     "w": 9,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF12": {
+     "r": 0,
+     "w": 14,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF13": {
+     "r": 0,
+     "w": 9,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF14": {
+     "r": 0,
+     "w": 14,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF16": {
+     "r": 0,
+     "w": 22,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF17": {
+     "r": 0,
+     "w": 27,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF18": {
+     "r": 0,
+     "w": 22,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF19": {
+     "r": 0,
+     "w": 27,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1A": {
+     "r": 0,
+     "w": 38,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1B": {
+     "r": 0,
+     "w": 16,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1C": {
+     "r": 0,
+     "w": 16,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1D": {
+     "r": 0,
+     "w": 16,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1E": {
+     "r": 0,
+     "w": 16,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF20": {
+     "r": 0,
+     "w": 20,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF21": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF22": {
+     "r": 0,
+     "w": 20,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF23": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF24": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF25": {
+     "r": 0,
+     "w": 8,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF26": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF30": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF31": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF32": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF33": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF34": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF35": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF36": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF37": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF38": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF39": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3A": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3B": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3C": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3D": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3E": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3F": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF40": {
+     "r": 1,
+     "w": 10,
+     "model": "ppu"
+    },
+    "FF41": {
+     "r": 4884,
+     "w": 1,
+     "model": "ppu"
+    },
+    "FF42": {
+     "r": 0,
+     "w": 587,
+     "model": "ppu"
+    },
+    "FF43": {
+     "r": 0,
+     "w": 1174,
+     "model": "ppu"
+    },
+    "FF44": {
+     "r": 2106,
+     "w": 0,
+     "model": "ppu"
+    },
+    "FF45": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu"
+    },
+    "FF46": {
+     "r": 0,
+     "w": 586,
+     "model": "OAM DMA (instant)"
+    },
+    "FF47": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu palette/window"
+    },
+    "FF48": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu palette/window"
+    },
+    "FF49": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu palette/window"
+    },
+    "FF4A": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu palette/window"
+    },
+    "FF4B": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu palette/window"
+    },
+    "FF7F": {
+     "r": 0,
+     "w": 1,
+     "model": "UNMODELLED"
+    },
+    "FFFF": {
+     "r": 0,
+     "w": 2,
+     "model": "IE"
+    }
+   },
+   "pngs": [
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-world-rev-1-step-f0120.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-world-rev-1-step-f0300.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-world-rev-1-step-f0600.png"
+   ]
+  },
+  {
+   "rom": "Super Mario Land (World) (Rev 1)",
+   "bytes": 65536,
+   "banks": 4,
+   "cartType": "01",
+   "ramSize": "00",
+   "engine": "blocks",
+   "frames": 600,
+   "lcdOffFrames": 12,
+   "error": null,
+   "wallMs": 487,
+   "fps": 1233.2,
+   "msPerFrame": {
+    "mean": 0.77,
+    "p50": 0.35,
+    "p95": 1.94,
+    "max": 30.23
+   },
+   "distinctFrames": 12,
+   "hashes": [
+    {
+     "frame": 60,
+     "hash": "dab13a1a5714",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "03"
+    },
+    {
+     "frame": 120,
+     "hash": "dab13a1a5714",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "03"
+    },
+    {
+     "frame": 180,
+     "hash": "dab13a1a5714",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "03"
+    },
+    {
+     "frame": 240,
+     "hash": "d79598b27ea0",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 300,
+     "hash": "a6efff0e03e4",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 360,
+     "hash": "a8e2d1be2516",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "C3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 420,
+     "hash": "d8ffd3f71081",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 480,
+     "hash": "d8ffd3f71081",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 540,
+     "hash": "d8ffd3f71081",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    },
+    {
+     "frame": 600,
+     "hash": "d8ffd3f71081",
+     "pc": "0297",
+     "bank": 2,
+     "lcdc": "E3",
+     "ly": 144,
+     "mode": 1,
+     "ime": 1,
+     "ie": "07"
+    }
+   ],
+   "finalState": {
+    "pc": "0297",
+    "sp": "CFFF",
+    "bank": 2,
+    "mode": 1,
+    "ime": 1,
+    "ie": "07",
+    "if": "01",
+    "lcdc": "E3",
+    "ramOn": false,
+    "mbcMode": 0
+   },
+   "stats": {
+    "steps": 234111,
+    "mcycles": 10771883,
+    "catchups": 48923,
+    "atSync": 47319,
+    "atHorizon": 1604,
+    "syncs": 47319,
+    "requests": 1605,
+    "specialized": 825,
+    "blocks": 177716,
+    "haltedMcycles": 9011194,
+    "awakeFraction": 0.163
+   },
+   "stopOrLock": null,
+   "mbc": {
+    "romBankLow": {
+     "writes": 3211,
+     "values": {
+      "03": 1431,
+      "02": 1780
+     }
+    },
+    "ramEnable": {
+     "writes": 844,
+     "values": {
+      "03": 422,
+      "07": 422
+     }
+    }
+   },
+   "banksMapped": [
+    2,
+    3
+   ],
+   "sramWrites": 0,
+   "sramWritesWhileDisabled": 8192,
+   "unusableWrites": 96,
+   "serialSCwrites": {},
+   "serialSCreads": 0,
+   "serialText": 0,
+   "soundIO": {
+    "reads": 0,
+    "writes": 367
+   },
+   "joypadReads": 4696,
+   "unmodelledIO": {
+    "w:FF7F": 1
+   },
+   "ioTouched": {
+    "FF00": {
+     "r": 4696,
+     "w": 1761,
+     "model": "joypad"
+    },
+    "FF06": {
+     "r": 0,
+     "w": 2,
+     "model": "timer"
+    },
+    "FF07": {
+     "r": 0,
+     "w": 1,
+     "model": "timer"
+    },
+    "FF0F": {
+     "r": 0,
+     "w": 6,
+     "model": "IF"
+    },
+    "FF10": {
+     "r": 0,
+     "w": 5,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF11": {
+     "r": 0,
+     "w": 9,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF12": {
+     "r": 0,
+     "w": 14,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF13": {
+     "r": 0,
+     "w": 9,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF14": {
+     "r": 0,
+     "w": 14,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF16": {
+     "r": 0,
+     "w": 22,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF17": {
+     "r": 0,
+     "w": 27,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF18": {
+     "r": 0,
+     "w": 22,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF19": {
+     "r": 0,
+     "w": 27,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1A": {
+     "r": 0,
+     "w": 38,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1B": {
+     "r": 0,
+     "w": 16,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1C": {
+     "r": 0,
+     "w": 16,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1D": {
+     "r": 0,
+     "w": 16,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF1E": {
+     "r": 0,
+     "w": 16,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF20": {
+     "r": 0,
+     "w": 20,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF21": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF22": {
+     "r": 0,
+     "w": 20,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF23": {
+     "r": 0,
+     "w": 25,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF24": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF25": {
+     "r": 0,
+     "w": 8,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF26": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF30": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF31": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF32": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF33": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF34": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF35": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF36": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF37": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF38": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF39": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3A": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3B": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3C": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3D": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3E": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF3F": {
+     "r": 0,
+     "w": 1,
+     "model": "sound (reads 0xFF, writes ignored)"
+    },
+    "FF40": {
+     "r": 1,
+     "w": 10,
+     "model": "ppu"
+    },
+    "FF41": {
+     "r": 4884,
+     "w": 1,
+     "model": "ppu"
+    },
+    "FF42": {
+     "r": 0,
+     "w": 587,
+     "model": "ppu"
+    },
+    "FF43": {
+     "r": 0,
+     "w": 1174,
+     "model": "ppu"
+    },
+    "FF44": {
+     "r": 2106,
+     "w": 0,
+     "model": "ppu"
+    },
+    "FF45": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu"
+    },
+    "FF46": {
+     "r": 0,
+     "w": 586,
+     "model": "OAM DMA (instant)"
+    },
+    "FF47": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu palette/window"
+    },
+    "FF48": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu palette/window"
+    },
+    "FF49": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu palette/window"
+    },
+    "FF4A": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu palette/window"
+    },
+    "FF4B": {
+     "r": 0,
+     "w": 1,
+     "model": "ppu palette/window"
+    },
+    "FF7F": {
+     "r": 0,
+     "w": 1,
+     "model": "UNMODELLED"
+    },
+    "FFFF": {
+     "r": 0,
+     "w": 2,
+     "model": "IE"
+    }
+   },
+   "pngs": [
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-world-rev-1-blocks-f0120.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-world-rev-1-blocks-f0300.png",
+    "ttmp/2026/12/04/GBRV-001--compile-metroid-ii-and-super-mario-land-to-rv32-on-a-serial-connected-esp32-p4/various/book-smoke/super-mario-land-world-rev-1-blocks-f0600.png"
+   ]
+  }
+ ],
+ "agreement": {
+  "Metroid II - Return of Samus (World)": {
+   "sameEvery60thFrame": true,
+   "firstDifferentCheckpoint": null,
+   "speedup": 1.07
+  },
+  "Super Mario Land 2 - 6 Golden Coins (USA, Europe) (Rev 2)": {
+   "sameEvery60thFrame": true,
+   "firstDifferentCheckpoint": null,
+   "speedup": 1.14
+  },
+  "Super Mario Land (World) (Rev 1)": {
+   "sameEvery60thFrame": true,
+   "firstDifferentCheckpoint": null,
+   "speedup": 0.87
+  }
+ }
+}

@@ -11,3 +11,5 @@ out/
 node_modules/
 __pycache__/
 backups/
+# local screenshots of commercial games from the book smoke test (GBRV-001)
+ttmp/**/various/book-smoke/

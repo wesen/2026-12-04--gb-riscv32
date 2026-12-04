@@ -1,0 +1,197 @@
+{
+ "frames": 600,
+ "results": {
+  "Metroid II - Return of Samus (World)": {
+   "ppu_span_ref": {
+    "ok": true,
+    "perPixel": 55.18,
+    "pixelsPerSpan": 148.7,
+    "spans": 92971,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_ref": 55.18
+    },
+    "ms": 16831
+   },
+   "ppu_span": {
+    "ok": true,
+    "perPixel": 24.78,
+    "pixelsPerSpan": 148.7,
+    "spans": 92971,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span": 24.78
+    },
+    "ms": 8081
+   },
+   "ppu_span_packed": {
+    "ok": true,
+    "perPixel": 13.12,
+    "pixelsPerSpan": 148.7,
+    "spans": 92971,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_packed": 13.12
+    },
+    "ms": 4704
+   },
+   "ppu_span_words": {
+    "ok": true,
+    "perPixel": 11.36,
+    "pixelsPerSpan": 148.7,
+    "spans": 92971,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_words": 4.58,
+     "row_words": 6.78
+    },
+    "ms": 4679
+   },
+   "ppu_span_vec": {
+    "ok": true,
+    "perPixel": 8.56,
+    "pixelsPerSpan": 148.7,
+    "spans": 92971,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_vec": 4.65,
+     "row_vec": 3.9
+    },
+    "ms": 5222
+   }
+  },
+  "Super Mario Land 2 - 6 Golden Coins (USA, Europe) (Rev 2)": {
+   "ppu_span_ref": {
+    "ok": true,
+    "perPixel": 53.95,
+    "pixelsPerSpan": 141.3,
+    "spans": 97843,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_ref": 53.95
+    },
+    "ms": 15098
+   },
+   "ppu_span": {
+    "ok": true,
+    "perPixel": 24.71,
+    "pixelsPerSpan": 141.3,
+    "spans": 97843,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span": 24.71
+    },
+    "ms": 7710
+   },
+   "ppu_span_packed": {
+    "ok": true,
+    "perPixel": 12.61,
+    "pixelsPerSpan": 141.3,
+    "spans": 97843,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_packed": 12.61
+    },
+    "ms": 4643
+   },
+   "ppu_span_words": {
+    "ok": true,
+    "perPixel": 11.14,
+    "pixelsPerSpan": 141.3,
+    "spans": 97843,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_words": 4.01,
+     "row_words": 7.12
+    },
+    "ms": 4720
+   },
+   "ppu_span_vec": {
+    "ok": true,
+    "perPixel": 8.06,
+    "pixelsPerSpan": 141.3,
+    "spans": 97843,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_vec": 4.09,
+     "row_vec": 3.97
+    },
+    "ms": 5731
+   }
+  },
+  "Super Mario Land (World) (Rev 1)": {
+   "ppu_span_ref": {
+    "ok": true,
+    "perPixel": 51.57,
+    "pixelsPerSpan": 151.4,
+    "spans": 91300,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_ref": 51.57
+    },
+    "ms": 14105
+   },
+   "ppu_span": {
+    "ok": true,
+    "perPixel": 24.11,
+    "pixelsPerSpan": 151.4,
+    "spans": 91300,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span": 24.11
+    },
+    "ms": 7425
+   },
+   "ppu_span_packed": {
+    "ok": true,
+    "perPixel": 12.02,
+    "pixelsPerSpan": 151.4,
+    "spans": 91300,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_packed": 12.02
+    },
+    "ms": 4664
+   },
+   "ppu_span_words": {
+    "ok": true,
+    "perPixel": 10.28,
+    "pixelsPerSpan": 151.4,
+    "spans": 91300,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_words": 3.47,
+     "row_words": 6.81
+    },
+    "ms": 3936
+   },
+   "ppu_span_vec": {
+    "ok": true,
+    "perPixel": 7.46,
+    "pixelsPerSpan": 151.4,
+    "spans": 91300,
+    "pixels": 13824000,
+    "where": {
+     "ppu_frame_start": 0,
+     "ppu_span_vec": 3.54,
+     "row_vec": 3.92
+    },
+    "ms": 4573
+   }
+  }
+ }
+}

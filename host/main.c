@@ -1,0 +1,341 @@
+/* gbrv-host — run a Game Boy ROM on the gb-riscv32 runtime on the host, headless.
+ *
+ *   gbrv-host ROM [options]
+ *     --frames N            frames to run (default 600)
+ *     --keys SCRIPT         key presses: "FRAME:KEYS:DURATION,..." with KEYS like start, a+right
+ *     --hash-every K        print the frame hash every K frames (default 60)
+ *     --png F1,F2,...       write frames F1, F2, ... as PNG into --png-dir (default .)
+ *     --renderer NAME       ref | span | packed | words (default words)
+ *     --no-blocks           interpreter only, even if compiled blocks are linked in
+ *     --step                the reference machine: gb_interp_step one instruction at a time
+ *     --lockstep            check every compiled block against the interpreter on a copy of the machine
+ *     --profile FILE        (GB_PROFILE builds) write the ROM instructions executed and the control-flow
+ *                           targets reached, for the recompiler's discovery
+ *     --misses FILE         write the (bank, pc) places where the dispatcher found no compiled block
+ *     --sav FILE            load cartridge RAM from FILE if it exists, write it back at exit
+ * Output: JSON lines on stdout ({"frame":..,"hash":..} and a final {"stats":..}).
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "gb.h"
+
+extern const gb_program gbrv_program __attribute__((weak));
+
+/* ------------------------------------------------------------------ PNG (stored deflate, no dependencies) */
+static uint32_t crc_tab[256];
+static void crc_init(void) {
+  for (uint32_t n = 0; n < 256; n++) {
+    uint32_t c = n;
+    for (int k = 0; k < 8; k++) c = (c & 1) ? 0xedb88320u ^ (c >> 1) : c >> 1;
+    crc_tab[n] = c;
+  }
+}
+static uint32_t crc_upd(uint32_t c, const uint8_t *p, size_t n) {
+  for (size_t i = 0; i < n; i++) c = crc_tab[(c ^ p[i]) & 0xff] ^ (c >> 8);
+  return c;
+}
+static void put32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
+static void chunk(FILE *f, const char *type, const uint8_t *data, uint32_t n) {
+  uint8_t h[8];
+  put32(h, n);
+  memcpy(h + 4, type, 4);
+  fwrite(h, 1, 8, f);
+  if (n) fwrite(data, 1, n, f);
+  uint32_t c = crc_upd(0xffffffffu, (const uint8_t *)type, 4);
+  c = crc_upd(c, data, n) ^ 0xffffffffu;
+  put32(h, c);
+  fwrite(h, 1, 4, f);
+}
+static int write_png(const char *path, const uint8_t *shades, int w, int h) {
+  static const uint8_t gray[4] = {255, 170, 85, 0};
+  size_t raw_n = (size_t)h * (w + 1);
+  uint8_t *raw = malloc(raw_n);
+  for (int y = 0; y < h; y++) {
+    raw[y * (w + 1)] = 0;
+    for (int x = 0; x < w; x++) raw[y * (w + 1) + 1 + x] = gray[shades[y * w + x] & 3];
+  }
+  size_t nblk = (raw_n + 65534) / 65535, z_n = 2 + raw_n + nblk * 5 + 4;
+  uint8_t *z = malloc(z_n), *q = z;
+  *q++ = 0x78; *q++ = 0x01;
+  uint32_t s1 = 1, s2 = 0;
+  for (size_t off = 0; off < raw_n;) {
+    size_t len = raw_n - off > 65535 ? 65535 : raw_n - off;
+    *q++ = off + len == raw_n;
+    *q++ = len & 0xff; *q++ = len >> 8; *q++ = ~len & 0xff; *q++ = (~len >> 8) & 0xff;
+    memcpy(q, raw + off, len);
+    for (size_t i = 0; i < len; i++) { s1 = (s1 + raw[off + i]) % 65521; s2 = (s2 + s1) % 65521; }
+    q += len; off += len;
+  }
+  put32(q, (s2 << 16) | s1); q += 4;
+  FILE *f = fopen(path, "wb");
+  if (!f) { free(raw); free(z); return -1; }
+  static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+  fwrite(sig, 1, 8, f);
+  uint8_t ihdr[13];
+  put32(ihdr, w); put32(ihdr + 4, h);
+  ihdr[8] = 8; ihdr[9] = 0; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  chunk(f, "IHDR", ihdr, 13);
+  chunk(f, "IDAT", z, (uint32_t)(q - z));
+  chunk(f, "IEND", NULL, 0);
+  fclose(f);
+  free(raw); free(z);
+  return 0;
+}
+
+/* ------------------------------------------------------------------ key script */
+typedef struct { uint32_t frame, dur; uint8_t keys; } press_t;
+static press_t presses[256];
+static int npresses;
+
+static uint8_t key_bits(const char *s) {
+  static const struct { const char *n; uint8_t b; } K[] = {
+      {"right", GB_RIGHT}, {"left", GB_LEFT}, {"up", GB_UP}, {"down", GB_DOWN},
+      {"a", GB_A}, {"b", GB_B}, {"select", GB_SELECT}, {"start", GB_START}};
+  uint8_t bits = 0;
+  char buf[64];
+  snprintf(buf, sizeof buf, "%s", s);
+  for (char *t = strtok(buf, "+"); t; t = strtok(NULL, "+"))
+    for (size_t i = 0; i < sizeof K / sizeof K[0]; i++)
+      if (!strcmp(t, K[i].n)) bits |= K[i].b;
+  return bits;
+}
+static void parse_keys(const char *script) {
+  char *s = strdup(script), *save = NULL;
+  for (char *item = strtok_r(s, ",", &save); item && npresses < 256; item = strtok_r(NULL, ",", &save)) {
+    char keys[64] = {0};
+    unsigned f = 0, d = 1;
+    if (sscanf(item, "%u:%63[a-z+]:%u", &f, keys, &d) >= 2)
+      presses[npresses++] = (press_t){f, d, key_bits(keys)};
+  }
+  free(s);
+}
+static uint8_t keys_at(uint32_t frame) {
+  uint8_t k = 0;
+  for (int i = 0; i < npresses; i++)
+    if (frame >= presses[i].frame && frame < presses[i].frame + presses[i].dur) k |= presses[i].keys;
+  return k;
+}
+
+/* ------------------------------------------------------------------ profile: what the interpreter executed */
+static uint8_t *exec_bits, *lead_bits; /* one bit per (bank, offset) of the ROM; leaders: reached by a transfer */
+static uint32_t prof_prev_next = 0xffffffffu;
+static uint8_t LEN[256];
+static void len_init(void) {
+  for (int i = 0; i < 256; i++) LEN[i] = 1;
+  const uint8_t two[] = {0x06, 0x0e, 0x10, 0x16, 0x18, 0x1e, 0x20, 0x26, 0x28, 0x2e, 0x30, 0x36, 0x38, 0x3e,
+                         0xc6, 0xcb, 0xce, 0xd6, 0xde, 0xe0, 0xe6, 0xe8, 0xee, 0xf0, 0xf6, 0xf8, 0xfe};
+  const uint8_t three[] = {0x01, 0x08, 0x11, 0x21, 0x31, 0xc2, 0xc3, 0xc4, 0xca, 0xcc, 0xcd,
+                           0xd2, 0xd4, 0xda, 0xdc, 0xea, 0xfa};
+  for (size_t i = 0; i < sizeof two; i++) LEN[two[i]] = 2;
+  for (size_t i = 0; i < sizeof three; i++) LEN[three[i]] = 3;
+}
+static int64_t rom_off(gb_t *g, uint16_t pc) {
+  if (pc < 0x4000) return (int64_t)g->rom0_bank * 0x4000 + pc;
+  if (pc < 0x8000) return (int64_t)g->rom_bank * 0x4000 + (pc - 0x4000);
+  return -1;
+}
+static void on_insn(gb_t *g, uint16_t pc) {
+  int64_t off = rom_off(g, pc);
+  if (off >= 0) {
+    exec_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
+    if (pc != prof_prev_next) lead_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
+  }
+  prof_prev_next = (uint16_t)(pc + LEN[gb_peek(g, pc)]);
+}
+static void write_profile(gb_t *g, const char *path) {
+  FILE *f = fopen(path, "w");
+  if (!f) return;
+  fprintf(f, "# gbrv profile: I bank pc = executed instruction, L bank pc = reached by a control transfer\n");
+  for (uint32_t off = 0; off < g->rom_size; off++) {
+    uint32_t bank = off / 0x4000, pc = bank ? 0x4000 + (off & 0x3fff) : off;
+    if (exec_bits[off >> 3] & (1u << (off & 7))) fprintf(f, "I %u %04x\n", bank, pc);
+    if (lead_bits[off >> 3] & (1u << (off & 7))) fprintf(f, "L %u %04x\n", bank, pc);
+  }
+  fclose(f);
+}
+
+/* ------------------------------------------------------------------ misses */
+static uint8_t *miss_bits;
+static void on_miss(gb_t *g, uint32_t bank, uint16_t pc) {
+  uint32_t off = bank * 0x4000 + (pc & 0x3fff);
+  if (off < g->rom_size) miss_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
+}
+
+/* ------------------------------------------------------------------ lockstep: block versus interpreter */
+static gb_t *shadow;
+static uint64_t lockstep_blocks, lockstep_fail;
+static void clone_into(gb_t *dst, const gb_t *src) {
+  memcpy(dst, src, sizeof *dst);
+  const uint8_t *lo = (const uint8_t *)src, *hi = lo + sizeof *src;
+  ptrdiff_t d = (const uint8_t *)dst - lo;
+  for (int p = 0; p < 256; p++) {
+    if (dst->rmap[p] && (const uint8_t *)dst->rmap[p] >= lo && (const uint8_t *)dst->rmap[p] < hi)
+      dst->rmap[p] = (const uint8_t *)dst->rmap[p] + d;
+    if (dst->wmap[p] && (uint8_t *)dst->wmap[p] >= lo && (uint8_t *)dst->wmap[p] < hi) dst->wmap[p] += d;
+  }
+  dst->on_block = NULL;
+  dst->on_insn = NULL;
+  dst->on_miss = NULL;
+}
+static void on_block(gb_t *g, const gb_block_ent *b, int after) {
+  if (!after) { clone_into(shadow, g); return; }
+  lockstep_blocks++;
+  /* run the interpreter on the copy for as long as the block ran */
+  int guard = 0;
+  while (BEFORE(shadow->cyc, g->cyc) && guard++ < 10000) {
+    void gb_interp_one(gb_t *);
+    gb_interp_one(shadow);
+    shadow->resync = 0;
+  }
+  const char *why = NULL;
+#define CMP(f) if (!why && shadow->f != g->f) why = #f
+  CMP(a); CMP(b); CMP(c); CMP(d); CMP(e); CMP(h); CMP(l);
+  CMP(fz); CMP(fn); CMP(fh); CMP(fc); CMP(sp); CMP(pc); CMP(cyc); CMP(ime); CMP(ei_pending); CMP(halted);
+  CMP(if_); CMP(rom_bank); CMP(ly); CMP(tima);
+  if (!why && memcmp(shadow->wram, g->wram, sizeof g->wram)) why = "wram";
+  if (!why && memcmp(shadow->hram, g->hram, sizeof g->hram)) why = "hram";
+  if (!why && memcmp(shadow->ppu.vram, g->ppu.vram, sizeof g->ppu.vram)) why = "vram";
+  if (!why && memcmp(shadow->ppu.oam, g->ppu.oam, sizeof g->ppu.oam)) why = "oam";
+  if (!why && memcmp(shadow->eram, g->eram, sizeof g->eram)) why = "eram";
+  if (why) {
+    lockstep_fail++;
+    if (lockstep_fail <= 20)
+      fprintf(stderr, "lockstep: block bank %u pc %04x differs in %s (block pc=%04x cyc=%u; interp pc=%04x cyc=%u)\n",
+              g->rom_bank, b->pc, why, g->pc, g->cyc, shadow->pc, shadow->cyc);
+  }
+}
+
+/* ------------------------------------------------------------------ main */
+static uint8_t *read_file(const char *path, uint32_t *n) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  fseek(f, 0, SEEK_END);
+  long sz = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  uint8_t *p = malloc(sz > 0 ? (size_t)sz : 1);
+  if (fread(p, 1, (size_t)sz, f) != (size_t)sz) { fclose(f); free(p); return NULL; }
+  fclose(f);
+  *n = (uint32_t)sz;
+  return p;
+}
+
+int main(int argc, char **argv) {
+  if (argc < 2) { fprintf(stderr, "usage: gbrv-host ROM [options] (see host/main.c)\n"); return 2; }
+  const char *rom_path = argv[1], *png_list = NULL, *png_dir = ".", *renderer = "words", *profile = NULL,
+             *misses = NULL, *sav = NULL;
+  uint32_t frames = 600, hash_every = 60;
+  int no_blocks = 0, step = 0, lockstep = 0;
+  for (int i = 2; i < argc; i++) {
+    const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+    if (!strcmp(a, "--frames") && v) { frames = (uint32_t)atoi(v); i++; }
+    else if (!strcmp(a, "--keys") && v) { parse_keys(v); i++; }
+    else if (!strcmp(a, "--hash-every") && v) { hash_every = (uint32_t)atoi(v); i++; }
+    else if (!strcmp(a, "--png") && v) { png_list = v; i++; }
+    else if (!strcmp(a, "--png-dir") && v) { png_dir = v; i++; }
+    else if (!strcmp(a, "--renderer") && v) { renderer = v; i++; }
+    else if (!strcmp(a, "--profile") && v) { profile = v; i++; }
+    else if (!strcmp(a, "--misses") && v) { misses = v; i++; }
+    else if (!strcmp(a, "--sav") && v) { sav = v; i++; }
+    else if (!strcmp(a, "--no-blocks")) no_blocks = 1;
+    else if (!strcmp(a, "--step")) step = 1;
+    else if (!strcmp(a, "--lockstep")) lockstep = 1;
+    else { fprintf(stderr, "unknown option %s\n", a); return 2; }
+  }
+  uint32_t rom_n = 0;
+  uint8_t *rom = read_file(rom_path, &rom_n);
+  if (!rom) { fprintf(stderr, "cannot read %s\n", rom_path); return 1; }
+  const gb_program *prog = &gbrv_program ? &gbrv_program : NULL;
+  if (prog && prog->rom_crc32 != gb_crc32(rom, rom_n)) {
+    fprintf(stderr, "compiled program %s was made from another ROM; running interpreter only\n", prog->name);
+    prog = NULL;
+  }
+  static gb_t G;
+  gb_t *g = &G;
+  int rc = gb_init(g, rom, rom_n, no_blocks ? NULL : prog);
+  if (rc) { fprintf(stderr, "gb_init failed: %d (cartridge type 0x%02x)\n", rc, rom[0x147]); return 1; }
+  if (!strcmp(renderer, "ref")) g->span = ppu_span_ref;
+  else if (!strcmp(renderer, "span")) g->span = ppu_span;
+  else if (!strcmp(renderer, "packed")) g->span = ppu_span_packed;
+  else g->span = ppu_span_words;
+  if (sav && g->eram_size) {
+    uint32_t n = 0;
+    uint8_t *s = read_file(sav, &n);
+    if (s) { memcpy(g->eram, s, n < g->eram_size ? n : g->eram_size); free(s); }
+  }
+  crc_init();
+  len_init();
+  if (profile) {
+#ifndef GB_PROFILE
+    fprintf(stderr, "--profile needs a GB_PROFILE build (make host-profile)\n");
+    return 2;
+#endif
+    exec_bits = calloc(rom_n / 8 + 1, 1);
+    lead_bits = calloc(rom_n / 8 + 1, 1);
+    g->on_insn = on_insn;
+    /* interrupt vectors and the entry are leaders */
+  }
+  if (misses) { miss_bits = calloc(rom_n / 8 + 1, 1); g->on_miss = on_miss; }
+  if (lockstep) { shadow = malloc(sizeof *shadow); g->on_block = on_block; }
+
+  int want_png[4096] = {0};
+  if (png_list) {
+    char *s = strdup(png_list);
+    for (char *t = strtok(s, ","); t; t = strtok(NULL, ",")) { int f = atoi(t); if (f >= 0 && f < 4096) want_png[f] = 1; }
+    free(s);
+  }
+  printf("{\"rom\":\"%s\",\"crc32\":\"%08x\",\"banks\":%u,\"eram\":%u,\"program\":%s,\"renderer\":\"%s\"}\n", rom_path,
+         gb_crc32(rom, rom_n), g->rom_banks, g->eram_size, g->prog ? "true" : "false", renderer);
+  struct timespec t0, t1;
+  clock_gettime(CLOCK_MONOTONIC, &t0);
+  uint32_t done = 0;
+  for (uint32_t f = 1; f <= frames; f++) {
+    gb_set_keys(g, keys_at(f));
+    if (step) {
+      uint32_t start = g->frames, limit = g->cyc + GB_CYCLES_PER_FRAME;
+      while (g->frames == start && BEFORE(g->cyc, limit)) gb_interp_step(g);
+    } else {
+      gb_run_frame(g);
+    }
+    done = f;
+    if (hash_every && f % hash_every == 0)
+      printf("{\"frame\":%u,\"hash\":\"%08x\",\"cyc\":%u,\"pc\":\"%04x\",\"bank\":%u,\"lcd\":%u}\n", f, gb_frame_hash(g),
+             g->cyc, g->pc, g->rom_bank, g->lcd_on);
+    if (f < 4096 && want_png[f]) {
+      char path[512];
+      snprintf(path, sizeof path, "%s/frame-%05u.png", png_dir, f);
+      write_png(path, g->ppu.fb, PPU_W, PPU_H);
+    }
+  }
+  clock_gettime(CLOCK_MONOTONIC, &t1);
+  double secs = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
+  const gb_stats *s = &g->stats;
+  double run = (double)s->block_cycles + (double)s->interp_cycles;
+  printf("{\"stats\":{\"frames\":%u,\"seconds\":%.3f,\"fps\":%.1f,\"blocks_run\":%llu,\"block_cycles\":%llu,"
+         "\"interp_insns\":%llu,\"interp_cycles\":%llu,\"halt_cycles\":%llu,\"irqs\":%llu,\"lookups\":%llu,"
+         "\"lookup_misses\":%llu,\"horizon_refusals\":%llu,\"compiled_share\":%.4f,\"lockstep_blocks\":%llu,"
+         "\"lockstep_fail\":%llu}}\n",
+         done, secs, done / (secs > 0 ? secs : 1), (unsigned long long)s->blocks_run,
+         (unsigned long long)s->block_cycles, (unsigned long long)s->interp_insns,
+         (unsigned long long)s->interp_cycles, (unsigned long long)s->halt_cycles, (unsigned long long)s->irqs,
+         (unsigned long long)s->lookups, (unsigned long long)s->lookup_misses,
+         (unsigned long long)s->horizon_refusals, run > 0 ? s->block_cycles / run : 0.0,
+         (unsigned long long)lockstep_blocks, (unsigned long long)lockstep_fail);
+  if (profile) write_profile(g, profile);
+  if (misses) {
+    FILE *f = fopen(misses, "w");
+    if (f) {
+      for (uint32_t off = 0; off < rom_n; off++)
+        if (miss_bits[off >> 3] & (1u << (off & 7)))
+          fprintf(f, "M %u %04x\n", off / 0x4000, off / 0x4000 ? 0x4000 + (off & 0x3fff) : off);
+      fclose(f);
+    }
+  }
+  if (sav && g->eram_size && g->eram_dirty) {
+    FILE *f = fopen(sav, "wb");
+    if (f) { fwrite(g->eram, 1, g->eram_size, f); fclose(f); }
+  }
+  return lockstep_fail ? 3 : 0;
+}
