@@ -1,0 +1,518 @@
+---
+Title: 'Diary: hir-backend-survey'
+Ticket: GBRV-002
+Status: active
+Topics:
+    - gameboy
+    - riscv
+    - esp32-p4
+    - recompilation
+DocType: log
+Intent: long-term
+Owners: []
+RelatedFiles: []
+ExternalSources: []
+Summary: ""
+LastUpdated: 2026-12-04T02:27:34.10592518-05:00
+WhatFor: ""
+WhenToUse: ""
+---
+
+# Diary: hir-backend-survey
+
+Subagent diary for GBRV-002 (role: survey of the book's Host IR -> RV32 backend and what an ESP32-P4 output
+stage would need). Format from `/AGENTS.md`. Scratch work lives only in `build/hirsurvey/` (ignored). This agent
+does not commit and does not touch the serial port, the board, `runtime/`, `recomp/`, `host/` or `firmware/`.
+
+## Step 1: Task received, scope and plan
+
+The main agent asked me to do the groundwork for phase two of GBRV-002: emitting RV32 directly through the
+book's own Host IR pipeline instead of C+gcc. I have to read the updated book workspace (Chapters 9, 10, 11, 13
+and `lib/hir/`), run the book's pipeline on one of our ROMs on the host, and write a reference doc that
+answers five questions with file:line evidence.
+
+Plan: (1) read the chapters and code paths from `machine()`/`hosted()` to the RV32 image; (2) write a small
+driver under `build/hirsurvey/` that trains on Super Mario Land, builds the regions engine and runs the
+backend, recording sizes, times and failures; (3) study the image format, register use and host-import ABI
+against ilp32f/ESP-IDF; (4) compare two integration designs; (5) write the reference doc.
+
+### Prompt Context
+**User prompt (verbatim):** (from the main agent) "You are a research subagent on ticket GBRV-002 in
+/home/manuel/code/wesen/2026-12-04--gb-riscv32. Read AGENTS.md first and obey it. The diary is mandatory:
+`docmgr doc add --ticket GBRV-002 --doc-type log --title \"Diary: hir-backend-survey\"` and write entries in
+the AGENTS.md format as you work. Do NOT commit, do NOT touch the serial port or the board, do NOT modify
+runtime/, recomp/, host/, firmware/ (the main agent is editing recomp/ and runtime/gb_run.c now). Scratch work
+only under build/hirsurvey/. Run node scripts from the repository root with paths as arguments (the book
+workspace is trusted upstream code the user supplied). [...context paragraph...] Questions to answer, with
+file:line evidence: 1. The pipeline end to end [...] 2. Can the book's pipeline handle OUR games? Try it on the
+host [...] Start with Super Mario Land (64 KB). If tools/hir/machine.js's measure() can run on our ROM, report
+its per-frame instruction counts. Keep runs bounded (a few hundred frames). 3. What a P4 output stage needs:
+(a) GNU assembler text vs ELF relocatable object vs a position-dependent blob [...] (b) how globals [...] map
+onto memory the firmware owns; (c) the calling convention and register use of the book's code vs the RISC-V
+ilp32f ABI used by ESP-IDF [...] (d) how host imports (ppu_draw, ppu_vblank, any others) would call our C
+[...] (e) jump tables and absolute addresses needing relocation. 4. Two integration designs to compare: (i)
+whole machine in Host IR (devices.js) with only drawing in C [...] (ii) only the CPU regions in Host IR calling
+our C runtime's bus/device functions [...] 5. Effort estimate per step and a recommended order. Write a
+reference doc: `docmgr doc add --ticket GBRV-002 --doc-type reference --title \"Direct RV32 emission: the
+book's Host IR backend and what the P4 needs\"` [...] Final report to me (<= 400 words) [...]" (bracketed
+ellipses elide the long context paragraph; the full text is in the main agent's prompt.)
+**Assistant interpretation:** Research only: read the book's backend, try it on SML, write a reference doc.
+**Inferred user intent:** De-risk the second phase (direct RV32 emission) before the main agent starts it.
+**Commit (code):** N/A (this agent does not commit)
+
+### What I did
+Read `/AGENTS.md`, listed the GBRV-002 ticket (empty index/tasks; one sibling diary from the
+device-fastpaths survey), created this diary with `docmgr doc add`.
+
+### Why
+AGENTS.md requires a per-subagent diary before work starts.
+
+### What worked
+`docmgr doc add` created `log/02-diary-hir-backend-survey.md`.
+
+### What didn't work
+A shell glob in a variable assignment (`T=ttmp/2026/12/04/GBRV-002*`) did not expand under zsh, so the first
+`cat` failed with "No such file or directory"; I switched to the full path.
+
+### What I learned
+N/A
+
+### What was tricky to build
+N/A
+
+### What warrants a second pair of eyes
+N/A
+
+### What should be done in the future
+N/A
+
+### Code review instructions
+N/A
+
+### Technical details
+N/A
+
+## Step 2: Reading the pipeline, from `machine()` to the RV32 image
+
+I read Chapters 11 and 13 and the code path a module takes to bytes: `lib/hir/devices.js` `machine()` (or
+`lib/hir/hosted.js` `hosted()`) builds a Host IR module on top of `lib/hir/engines.js` `regions()`;
+`lib/hir/passes.js` `optimize(m, O2)` runs the passes; `lib/hir/rv32/index.js` `compile(m)` selects, allocates,
+cleans up and calls `emit.js` `emit(m, mfs)`, which returns `{ text, data, syms, funcs, imports, relocations }`
+with text at 0 and data at `IR.DATA` = 0x100000. The interpreter (`tools/host/rv32-interp.js`) intercepts calls
+to host functions at the offsets listed in `relocations`.
+
+The decisive detail for a P4 output stage: global addresses are folded into plain constants at selection time.
+`select.js:168-170` turns `gaddr g` into `li rd, layout.at.get(g)`, `known()` (`select.js:84-95`) folds
+`gaddr + K` into one `li`, and `address()` (`select.js:307-322`) splits a known address into `li hi` + a 12-bit
+offset. None of these carry a symbol, so the image has no relocation record for any data address. Function
+addresses (`la`, `faddr`), jump tables (`lahi` + `lw ...sym`) and handler/region tables (`g.refs`, written as
+absolute text offsets at `emit.js:207-213`) are absolute too.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Answer question 1 (the pipeline end to end) and gather evidence for question 3.
+**Inferred user intent:** Know exactly what the book's emitter produces before designing a P4 output stage.
+**Commit (code):** N/A
+
+### What I did
+Read `chapters/11-backend.md`, `chapters/13-machine.md`; `lib/hir/rv32/{index,emit,isa,select}.js` in full;
+`lib/hir/{game,hosted,host}.js`; the headers, `cart()`, `HOST`, `machine()` and `machineHost()` of
+`lib/hir/devices.js`; `regions()`/`regionFunction()` of `lib/hir/engines.js`; `layout()` in `lib/hir/ir.js`;
+`tools/hir/machine.js`; `lib/gb/full.js`. On our side: `runtime/gb.h`, `runtime/gb_run.c`, `runtime/ppu_span.h`,
+and section 5 of the GBRV-001 platform reference (code from PSRAM).
+
+### Why
+Question 1 asks for the end-to-end path with file:line evidence; question 3 depends on what is absolute in the image.
+
+### What worked
+The code is small and well commented; every step is one function.
+
+### What didn't work
+N/A
+
+### What I learned
+- `IR.layout(m, base = DATA)` (`ir.js:461-472`) already takes a base, but `compile()` (`rv32/index.js:38`) and
+  `emit()` (`emit.js:23`) call it with the default, so the data base is fixed at 0x100000 unless both are changed.
+- The ROM itself is a global (`runtime.js:41`, `global ROM rom u8[N] = base64:...`), so the data image contains
+  the whole cartridge.
+- `RGNX` is `nbanks * 0x8000` u32 entries (`engines.js:559`): 512 KB for SML (4 banks), 2 MB for Metroid II
+  (16), 4 MB for SML2 (32). `RGN0` is 64 KB.
+- The allocator never touches gp/tp (`isa.js:41-49`; Chapter 11 §11.6), keeps t4-t6 as scratch, rounds frames
+  to 16 bytes (`regalloc.js:534-535`), and treats a host call as clobbering every caller-saved register
+  (`rv32/index.js:59-61`) -- the ilp32 convention. No floating-point registers are used at all.
+- `lib/gb/full.js` supports MBC1 (`full.js:92, 135-138`) but not MBC1 mode-1 remapping of bank 0, and sound
+  registers read 0xFF (`full.js:128`); our runtime models both differently (`runtime/gb.h:82-91, 125-126`).
+
+### What was tricky to build
+N/A
+
+### What warrants a second pair of eyes
+Whether the book's MBC1 subset and "sound reads 0xFF" are enough for our three games (affects design (i)).
+
+### What should be done in the future
+N/A
+
+### Code review instructions
+N/A (reading only)
+
+### Technical details
+Driver written for Step 3: `build/hirsurvey/run.js` (scratch, ignored).
+
+## Step 3: The book's pipeline on our ROMs (host, RV32 interpreter)
+
+I wrote `build/hirsurvey/run.js`, which does what `tools/hir/machine.js`'s `playMachine()` does but on our ROMs
+and bounded: `train` (FullMachine, a key script of its own), `gameBlocks(..., {basic:true})`, `groupsOf(..., 32)`,
+`machine()` or `hosted()` with `engine:'regions'`, `optimize(m, O2)`, `compile(m)`, then the image in the book's
+RV32 interpreter with `machineHost()`/`host()`, each frame checked against `FullMachine` brought to the same
+M-cycle (picture md5, frame count, CPU registers, IE/IF), exactly the book's `same()`.
+
+It works on our games without any change to the book. Super Mario Land and Metroid II both ran 300 frames with
+every frame identical to the book's full machine. The images are large (1.4-1.6 MB of text) because discovery
+plus training finds 2,154 (SML) and 3,023 (Metroid II) basic blocks, and the region tables are sized by bank count.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Question 2: try the book's pipeline on our ROMs and record sizes, times, failures.
+**Inferred user intent:** Know whether phase two can start from the book's code as-is.
+**Commit (code):** N/A
+
+### What I did
+```
+node build/hirsurvey/run.js --rom "roms/Super Mario Land (World) (Rev 1).gb" --train 400 --frames 300 \
+  --mode machine --out build/hirsurvey/sml-machine.json --keep build/hirsurvey/sml-img
+node build/hirsurvey/run.js --rom "roms/Super Mario Land (World) (Rev 1).gb" --train 400 --frames 300 \
+  --mode hosted --out build/hirsurvey/sml-hosted.json
+node --max-old-space-size=16000 build/hirsurvey/run.js --rom "roms/Metroid II - Return of Samus (World).gb" \
+  --train 600 --frames 300 --mode machine --train-keys "280:start:5,380:start:5,450:start:5,500:right:60,520:a:10" \
+  --keys "300:start:5,400:start:5" --out build/hirsurvey/metroid2-machine.json
+(SML2 the same, still running at the time of writing)
+```
+
+### Why
+Question 2, and the numbers the reference doc needs (marked measured there).
+
+### What worked
+- SML, `machine()`: found 606 entries, 2,154 basic blocks, 8,828 instructions, 538 groups (largest 32).
+  Host IR 451,424 instructions before O2, 262,743 after (largest region function 7,520). Times: train 1.1 s,
+  gameBlocks 0.9 s, build 1.0 s, O2 24.7 s (gvn 7.7 s, fold 7.6 s), RV32 backend 11.6 s; whole run 41.7 s,
+  RSS 1.19 GB. Image: text 1,434,192 B, data 781,792 B (RGNX 524,288; ROM 65,536; RGN0 65,536; RAM 32,768;
+  SRAM 8,192; jump tables 83,024), 4,577 spilled values, largest frame 1,088 B, 90 jump tables (20,755 entries),
+  3 host-call sites (`ppu_draw` x2, `ppu_vblank`), 8,219 `li` of a data address. 300/300 frames identical.
+  RV32 instructions per frame (not drawing): mean 148,987, last-100 mean 175,331, max 5,561,517 (a frame with the
+  LCD off runs until the PPU makes a frame); per frame: blocks 81,583, cpu 13,344, devices 54,060; hottest
+  `catch_up` 28,679, `run` 13,167, `ppu_line_start` 9,733; `wr_far` 133.6 and `rd_far` 31.1 calls a frame; awake
+  29.6 % of M-cycles.
+- SML, `hosted()` (devices in the host, JS): text 1,533,096 B, data 771,360 B, 6,059 spills; CPU-only
+  100,401 RV32 instructions a frame, 17.82 per awake M-cycle; 300/300 frames identical (O2 57 s, backend 27 s,
+  slower because three runs shared the CPU).
+- Metroid II, `machine()`: 411 entries, 3,023 blocks, 11,747 instructions, 882 groups; text 1,616,796 B, data
+  2,563,856 B (RGNX 2 MB); O2 58.6 s, backend 24.7 s, 94 s wall, 1.2 GB RSS; per frame mean 120,279, last-100
+  101,508 (blocks 75,365, cpu 10,280, devices 34,634); 300/300 frames identical.
+- The encoded text never reads or writes gp or tp (`gpTouched: 0, tpTouched: 0`, decoded from the image);
+  RV32M is used 8 times; 1,062 `auipc` (calls to callees more than 1 MiB away, `emit.js:91-99`).
+
+### What didn't work
+My first `--cap` parser incremented `i` twice (`+argv[++i - 0]`); fixed before the first run.
+
+### What I learned
+- SML is awake 29.6 % of the time, against 1.8-3.7 % for the book's games: its CPU work dominates far more.
+- The devices in Host IR cost 54 K (SML) / 35 K (Metroid II) instructions a frame, mostly `catch_up`,
+  `ppu_line_start` and `set_horizon`, and SML writes to the far bus 134 times a frame (the book's games: 9-10).
+- Our recompiler found 1,599 blocks / 6,833 instructions for SML from profiles (`build/recompile-sml.log`);
+  the book's discovery + training finds more (2,154 / 8,828), and every one is compiled.
+
+### What was tricky to build
+Reproducing `same()` with a reason in the error (which of t, frames, picture, registers differs).
+
+### What warrants a second pair of eyes
+The key scripts are mine, not the book's (`TRAIN`/`SCRIPT` in `run.js`); the training run and the measured run use
+different keys, as the book does.
+
+### What should be done in the future
+Compare the 1.4 MB text with our gcc build's text for the same game (firmware map).
+
+### Code review instructions
+`build/hirsurvey/run.js` (scratch). Results: `build/hirsurvey/{sml-machine,sml-hosted,metroid2-machine}.json`.
+
+### Technical details
+The `--keep build/hirsurvey/sml-img` directory holds text.bin/data.bin/meta.json of the SML image; data.bin
+contains the ROM, so it stays in ignored `build/` only.
+
+## Step 4: SML2, relocatability, text/data overlap, and the two device models compared
+
+SML2 finished: the book's pipeline ran it unchanged too (300/300 frames identical to `FullMachine`; text
+3,131,344 B, data 4,914,352 B of which RGNX is 4 MB; O2 90.7 s, backend 23.3 s, 127 s wall, 2.0 GB RSS; per frame
+mean 132,358 RV32 instructions, `wr_far` 320 and `rd_far` 149 calls a frame). That makes the three images
+2.2 MB + 4.2 MB + 8.0 MB = 14.4 MB against an 8 MB `factory` partition (`firmware/partitions.csv`) and a current
+firmware of 3.2 MB (`build/fw/gbrv-p4.bin`).
+
+Then I tested the property the output stage depends on: if the same O2 module is compiled with the data at two
+different bases (0x100000 and 0x7f000000), the machine functions have the same shape and differ only in 8,219 `li`
+of a data address (6,044 of them 4 KB-aligned upper halves for a load/store offset), by exactly the base
+difference: 0 shape differences, 0 other differences. Every address the text depends on is therefore a `li` of a
+data address, an `la`/`lahi` of a function or table, or a table word -- all printable as symbolic relocations.
+
+Two findings came from that run. Linking the printed `.S` with text at 0 and data at 0x100000 (the book's layout)
+failed: `riscv32-esp-elf-ld: section .data LMA [00100000,001beddf] overlaps section .text LMA
+[00000000,0015e257]`. SML's text is 1.43 MB, more than the 1 MB the book's layout leaves below the data; the book's
+interpreter fetches code from a separate buffer (`tools/host/rv32-interp.js:294-296`), so the overlap never showed.
+And the device models differ: our runtime (interpreter only) and the book's `FullMachine` agree on the first frame
+(t = 65,668, same FNV) but after SML switches the LCD back on their VBlanks keep a constant 36 T-cycle offset
+(ours 1,070,040, book 1,070,076, then every 70,224 in both); our runtime also returns a "frame" every 70,224
+cycles with the LCD off. 387 of the book's 414 distinct pictures in 1,200 frames also occur in ours, but frames do
+not line up by time.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Questions 2-4: finish the runs, check relocatability, check what equivalence we can
+expect from each integration design.
+**Inferred user intent:** Choose an integration design whose result we can verify against our runtime.
+**Commit (code):** N/A
+
+### What I did
+- `build/hirsurvey/asm-proto.js`: builds SML's O2 module, compiles it at two data bases and compares the machine
+  functions; prints the allocated machine functions as GNU assembler (symbolic `%hi/%lo(gbx_data+off)`, `.word`
+  relocations for region/handler/jump tables, `.incbin` of the ROM file for the ROM global so no ROM bytes are
+  printed), assembles with `riscv32-esp-elf-as -march=rv32im -mabi=ilp32`, links, and compares with the book's
+  bytes; also assembles with RVC; also replays frames with the interpreter's ABI checks forced on.
+- `build/hirsurvey/model-diff.js`: our host binary (a snapshot copy, `--no-blocks`) vs `FullMachine`, FNV-1a of
+  the shades per frame, matched by index and by T-cycle.
+- Read GBRV-001's CPU oracle diary (`log/04-diary-cpu-oracle-test.md:71-79, 163-164`): our interpreter matches the
+  book's spec on state and on the T offset of every bus access (0 mismatches in 1,462,272 vectors), HALT/STOP aside.
+
+### Why
+Relocatability decides the output format; model equivalence decides how design (i) and (ii) can be verified.
+
+### What worked
+The relocatability check (numbers above). `riscv32-esp-elf-as` assembled the 8.7 MB `.S` into a 2.8 MB `.o`.
+
+### What didn't work
+- `ld` refused the book's layout (overlap, exact text above). Fix in the prototype: `--no-check-sections` and
+  extract each section separately; a real P4 link puts the sections in different memories anyway.
+- Matching frames by index between the two models is meaningless across LCD-off periods (our runtime counts LCD-off
+  frames, the book's `runFrames` does not); matching by time showed the 36-cycle phase offset instead.
+
+### What I learned
+- Design (ii) (the book's CPU regions + our C devices) can be checked against our existing per-frame hashes and
+  cycle counts, because both CPUs come from the same specification down to access timing.
+- Design (i) (the book's devices) cannot be checked against our hashes without first aligning the two device
+  models (LCD-enable phase at least; the book also has no serial transfer and reads sound registers as 0xFF).
+  Its oracle is the book's `FullMachine`, as in the book.
+
+### What was tricky to build
+Making the non-RVC printer reproduce the book's relaxation choices: each `call` and `bcc` takes the form the book's
+emitter chose (`emit.js:67-103`), read back from the book's own encoded word at the tracked address.
+
+### What warrants a second pair of eyes
+The phase offset may be a bug in either model, not a modelling choice; worth a look before choosing design (i).
+
+### What should be done in the future
+N/A
+
+### Code review instructions
+`build/hirsurvey/asm-proto.js`, `build/hirsurvey/model-diff.js`; results in `build/hirsurvey/asm/asm-proto.json`,
+`build/hirsurvey/model-diff-sml.json`.
+
+### Technical details
+VBlank times, ours: 65668 1048840 1070040 1140264 ...; book: 65668 1070076 1140300 1210524 ... (T-cycles).
+
+## Step 5: Assembler-text prototype (relocations, RVC, ABI checks)
+
+The prototype prints SML's allocated machine functions (`img.mfs`) as GNU assembler and builds them with the ESP
+toolchain (`esp-14.2.0_20241119` binutils). The output stage I propose in the reference doc is this, plus a
+selection change. Results: `riscv32-esp-elf-as` assembles the 8.3 MB, 456,466-line `.S` in 0.69 s. The object has
+8,309 R_RISCV_HI20, 2,265 LO12_I, 1,062 CALL_PLT, 2,961 JAL and 23,420 R_RISCV_32 relocations. With RVC and
+linker relaxation the text is 1,147,116 B, 0.80 of the book's 1,434,192 B. The book's image replayed 60 frames
+with the interpreter's calling-convention checks forced on (sp 16-aligned at every call, ra and sp/gp/tp/s0-s11
+preserved), and all 60 frames matched `FullMachine`.
+
+The non-RVC link was 8 bytes longer than the book's text. A disassembly diff found the cause: two branches whose
+offsets are exactly +4,092 and -4,096 bytes. gas expanded both to an inverted branch over a `jal`; the book's
+relaxation (`emit.js:87`, long only when `off < -4096 || off > 4094`) keeps them short. I switched exact mode to
+print short branches as `.insn b 0x63, f3, rs1, rs2, label`, which gas does not relax, and reran (result in
+Step 6).
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Question 3(a)/(c)/(e): show concretely what an output stage needs and that it works.
+**Inferred user intent:** Start phase two from a working, measured output stage instead of a sketch.
+**Commit (code):** N/A
+
+### What I did
+```
+node build/hirsurvey/asm-proto.js --rom "roms/Super Mario Land (World) (Rev 1).gb" --frames 60
+objdump -b binary -m riscv:rv32 -M no-aliases -D  (book text vs gas text), diff of the mnemonic column
+riscv32-esp-elf-as -march=rv32imafc_zicsr_zifencei -mabi=ilp32f  (flags: 0x3, RVC, single-float ABI)
+```
+
+### Why
+The .S route only works if (1) every absolute address is expressible as a relocation, (2) the printer reproduces
+the book's code exactly, and (3) the code respects the C ABI at its edges.
+
+### What worked
+Relocatability (Step 4), assembling, RVC (0.80x), ABI checks (60/60 frames).
+
+### What didn't work
+- First run: `riscv32-esp-elf-ld: section .data LMA [00100000,001beddf] overlaps section .text LMA
+  [00000000,0015e257]` (see Step 4). Fixed with `--no-check-sections`.
+- Second run: `riscv32-esp-elf-objcopy: /dev/stdout: No such device or address`. objcopy seeks its output, so I
+  write to files.
+- Third run: text 1,434,200 B vs 1,434,192 B, `firstDiff {"at":76,"gas":"c4080e7","book":"bc080e7"}`. That is a
+  far call's `jalr` offset, shifted 8 bytes by the two boundary branches above.
+
+### What I learned
+- gas and the book disagree only at the exact edge of the B-type range. In production (RVC, relax), letting gas
+  relax is fine; only the byte-exact check needs `.insn`.
+- With RVC, gas+ld turn most of the book's `jal`/branches into compressed forms (12,546 RVC_JUMP and 1,151
+  RVC_BRANCH relocations), which is where most of the 20 % comes from. The allocator hands out t0-t3 first
+  (`isa.js:46`, order at `regalloc.js:371`), and t0-t2 are the image's most-written registers (50,896 / 34,191 /
+  20,597 writes), but RVC's 3-bit register fields cover only x8-x15 (s0, s1, a0-a5). Many ALU and memory
+  instructions therefore cannot be compressed; an allocation order that prefers x8-x15 might raise the saving
+  (derived, untested).
+
+### What was tricky to build
+Following the book's per-site relaxation choices without access to `emit()`'s internal items: block addresses
+come from `img.labels`, and each `call`/`bcc` form is read back from the book's encoded word.
+
+### What warrants a second pair of eyes
+The ABI check covers the image's internal calls and the host-call sites in the interpreter (`rv32-interp.js:301-305`
+checks sp alignment at imports). It does not cover interrupts on the chip; ISRs save their own context.
+
+### What should be done in the future
+Move the printer from `build/hirsurvey/` into the repository once the selection change exists (§5 of the doc).
+
+### Code review instructions
+`build/hirsurvey/asm-proto.js`: `printS()` and `build()`. Output: `build/hirsurvey/asm/asm-proto.json`.
+
+### Technical details
+The two boundary branches, in the book's text: `56ea8: beq t1,zero,0x57ea4` (+4092) and
+`56fd0: beq t0,t1,0x55fd0` (-4096).
+
+## Step 6: The printer is byte-exact
+
+The rerun of Step 5's prototype with the boundary branches fixed shows the printer is byte-exact. The `.S` printed
+from the image compiled with its data at 0x7f000000, assembled by `riscv32-esp-elf-as` and linked by
+`riscv32-esp-elf-ld` with the data at 0x100000, equals the book's own image compiled at 0x100000: text
+1,434,192 B and data 781,792 B, both identical. So the symbolic relocations cover every address dependency, and
+the linker can place the generated code and data anywhere (data 4 KB aligned).
+
+`.insn b` did not avoid gas's branch expansion (`56ea8: bne t1,zero,0x56eb0; jal zero,0x57eac` in the gas text).
+What worked was printing the two branches within 8 bytes of the B-type limit as the book's own encoded word.
+That is PC-relative, so the word is the same wherever the text lands.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Close the question left open in Step 5.
+**Inferred user intent:** A verified output stage, not an approximate one.
+**Commit (code):** N/A
+
+### What I did
+Changed exact mode in `build/hirsurvey/asm-proto.js` to print boundary branches as `.word`; reran:
+`node build/hirsurvey/asm-proto.js --rom "roms/Super Mario Land (World) (Rev 1).gb" --frames 60`.
+
+### Why
+Byte equality is the strongest cheap check of a printer.
+
+### What worked
+`"textIdenticalToBookImage":true,"dataIdenticalToBookImage":true`. RVC 1,147,116 B (0.80); ABI checks 60/60 frames.
+
+### What didn't work
+`.insn b 0x63, f3, rs1, rs2, label` was still relaxed by gas (text again 1,434,200 B).
+
+### What I learned
+gas relaxes any B-type with a symbolic target in the same section, `.insn` included.
+
+### What was tricky to build
+N/A
+
+### What warrants a second pair of eyes
+N/A
+
+### What should be done in the future
+In production, let gas relax (RVC on); keep the exact mode as a regression test of the printer.
+
+### Code review instructions
+`build/hirsurvey/asm/asm-proto.json` holds the result.
+
+### Technical details
+Relocations in the non-RVC object: R_RISCV_HI20 8,309; LO12_I 2,265; CALL_PLT 1,062; JAL 2,961; R_RISCV_32 23,420.
+
+## Step 7: The same O2 module through toC() and gcc
+
+To make plan steps 3 and 5 concrete, I checked that the book's `toC()` (`lib/hir/c.js`) prints the same O2 module
+the RV32 backend compiles, and that gcc compiles it. For SML's `hosted()` module it does. 20,590,191 B of C come
+out in 0.55 s. gcc -O2 for x86 takes 90.0 s (`.text` 1,248,418 B). `riscv32-esp-elf-gcc -O2
+-march=rv32imafc_zicsr_zifencei -mabi=ilp32f` takes 115.6 s (`.text` 1,137,444 B with RVC; `.rodata` 682,048 B
+for the ROM and the region and jump tables). The book's backend took 11.6-27 s for the same module and makes
+1,533,096 B without RVC, about 1.23 MB with RVC at the measured 0.80 (derived).
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Questions 4-5: how to verify design (ii)'s glue before flashing, and how to set up the
+backend comparison.
+**Inferred user intent:** A comparison of backends on the same IR, and a host-side check before the board.
+**Commit (code):** N/A
+
+### What I did
+`node build/hirsurvey/toc-check.js --rom "roms/Super Mario Land (World) (Rev 1).gb" --mode hosted`, then
+`objdump -h` on both objects.
+
+### Why
+An x86 build of the very module the backend compiles lets the C glue be tested against our runtime on the host; the
+RV32 build of it is the gcc side of a like-for-like A/B on the chip.
+
+### What worked
+Both compiles, no source changes. `riscv32-esp-elf-size` reports text+rodata together (1,819,492); the section split
+came from `objdump -h`.
+
+### What didn't work
+N/A
+
+### What I learned
+- gcc is 4-10x slower than the book's backend on this IR, and its code is of similar size.
+- `toC()` prints host functions as `static` functions with their stand-in bodies (`c.js:33-38`); for a real link
+  they must become `extern` declarations (a small fork of `toC`).
+
+### What was tricky to build
+N/A
+
+### What warrants a second pair of eyes
+Whether 2-minute gcc compiles of 20 MB C files per game are acceptable in the firmware build (ESP-IDF compiles them
+on every clean build).
+
+### What should be done in the future
+N/A
+
+### Code review instructions
+`build/hirsurvey/toc-check.js`; result `build/hirsurvey/toc-hosted.json`; objects in `build/hirsurvey/toc/`.
+
+### Technical details
+x86 sections: `.text` 1,248,418, `.data.rel.ro.local` 1,179,648 (8-byte pointers in RGNX/RGN0), `.rodata` 94,272.
+
+## Step 8: Reference doc written
+
+I wrote `reference/01-direct-rv32-emission-the-book-s-host-ir-backend-and-what-the-p4-needs.md`. It covers the
+pipeline with a data-flow diagram and file:line evidence (§1), the measured runs on all three games (§2), the
+output stage with the byte-exact prototype, the globals placement, the ABI and the host-import glue (§3), the two
+integration designs with evidence for how each can be verified (§4), an ordered plan with effort (§5), the risks
+(§6), and the commands (§7). Numbers are measured unless marked derived. I related 17 files with notes;
+`docmgr doctor --ticket GBRV-002` reports "All checks passed".
+
+### Evidence and commits
+- Doc: `ttmp/2026/12/04/GBRV-002--*/reference/01-direct-rv32-emission-the-book-s-host-ir-backend-and-what-the-p4-needs.md`.
+- Scratch tools and results (ignored): `build/hirsurvey/{run,asm-proto,model-diff,toc-check}.js`,
+  `build/hirsurvey/*.json`, `build/hirsurvey/asm/asm-proto.json`.
+- No commits (this agent does not commit).
+
+### Noteworthy decisions or failures
+- Recommended design (ii) first (`hosted()` regions + our C devices). The deciding evidence is that our CPU
+  matches the book's spec down to access timing, while the device models differ (36 T-cycle VBlank phase after
+  LCD-on, no serial).
+- Recommended GNU assembler text over an ELF writer or a run-time blob. The blob loader stays in reserve for the
+  8 MB partition budget.
+- While reviewing the doc I corrected two of my own drafts: `dev_rd`/`dev_wr` must call `gb_read8`/`gb_write8`,
+  not the `_slow` functions; and the emulation task's 16 KB stack is `emu`'s (`app_main.c:521`), not the main task's.
+
+### Remaining requirements and next action
+Main agent: decide whether to keep the scratch tools (copy them to the ticket's `scripts/`). Phase two starts with
+plan step 1 (fork the selection into our tree with symbolic data addresses).

@@ -89,7 +89,7 @@ int gb_run_frame(gb_t *g) {
         if (!BEFORE(g->horizon, g->cyc + b->maxcyc)) {
           uint32_t c0 = g->cyc;
           if (g->on_block) g->on_block(g, b, 0);
-          g->pc = b->fn(g);
+          g->pc = b->fn(g, b->entry);
           if (g->on_block) g->on_block(g, b, 1);
           g->stats.blocks_run++;
           g->stats.block_cycles += g->cyc - c0;

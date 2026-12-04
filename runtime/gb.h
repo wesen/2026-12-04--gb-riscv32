@@ -35,12 +35,15 @@ enum {
 
 typedef struct gb gb_t;
 /* A compiled block: runs from its start PC, returns the next PC, keeps g->cyc and the registers. */
-typedef uint16_t (*gb_block_fn)(gb_t *g);
+/* A compiled region (GBRV-002): a group of blocks in one function. `entry` says which of its blocks to start with;
+ * it returns the PC where it stopped. */
+typedef uint16_t (*gb_block_fn)(gb_t *g, unsigned entry);
 
 typedef struct {
   uint16_t pc;     /* the block's first instruction */
   uint16_t maxcyc; /* the most T-cycles any path through the block takes */
-  gb_block_fn fn;
+  uint16_t entry;  /* the block's index in its region */
+  gb_block_fn fn;  /* the region */
 } gb_block_ent;
 
 typedef struct {
@@ -57,7 +60,8 @@ typedef struct {
 } gb_program;
 
 typedef struct {
-  uint64_t blocks_run, block_cycles; /* compiled blocks and the T-cycles they ran */
+  uint64_t blocks_run, block_cycles; /* calls of compiled regions and the T-cycles they ran */
+  uint64_t region_blocks;            /* blocks run inside those calls (>= blocks_run: direct jumps within a region) */
   uint64_t interp_insns, interp_cycles;
   uint64_t halt_cycles, irqs, lookups, lookup_misses, horizon_refusals;
 } gb_stats;
@@ -170,13 +174,17 @@ uint32_t gb_ppu_next_event(gb_t *g);
 void gb_ppu_write(gb_t *g, uint16_t a, uint8_t v, uint32_t cyc);
 uint8_t gb_ppu_read(gb_t *g, uint16_t a, uint32_t cyc);
 
-/* ---- bus access with the page-table fast path; cyc is the time of the access */
-static inline uint8_t gb_read8(gb_t *g, uint16_t a, uint32_t cyc) {
+/* ---- bus access with the page-table fast path; cyc is the time of the access.
+ * always_inline: a region (GBRV-002) is one large function, and past gcc's inlining budget for large functions these
+ * became real calls on every guest load and store (Metroid II, regions of 32 blocks: 1,477 calls to gb_read8 and
+ * 1,144 to gb_write8 left in the code, and the game ran slower than with one block per function). */
+#define GB_ALWAYS_INLINE static inline __attribute__((always_inline))
+GB_ALWAYS_INLINE uint8_t gb_read8(gb_t *g, uint16_t a, uint32_t cyc) {
   const uint8_t *p = g->rmap[a >> 8];
   if (__builtin_expect(p != NULL, 1)) return p[a & 0xff];
   return gb_read_slow(g, a, cyc);
 }
-static inline void gb_write8(gb_t *g, uint16_t a, uint8_t v, uint32_t cyc) {
+GB_ALWAYS_INLINE void gb_write8(gb_t *g, uint16_t a, uint8_t v, uint32_t cyc) {
   uint8_t *p = g->wmap[a >> 8];
   if (__builtin_expect(p != NULL, 1)) {
     p[a & 0xff] = v;

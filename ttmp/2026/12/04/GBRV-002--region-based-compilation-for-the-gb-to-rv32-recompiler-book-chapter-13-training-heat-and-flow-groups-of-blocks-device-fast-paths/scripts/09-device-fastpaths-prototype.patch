@@ -1,0 +1,198 @@
+--- a/runtime/gb_core.c	2026-12-04 02:28:00.549942325 -0500
++++ b/runtime/gb_core.c	2026-12-04 02:36:55.736669627 -0500
+@@ -12,16 +12,41 @@
+ 
+ /* ------------------------------------------------------------------ memory map */
+ static void map_eram(gb_t *g) {
++#ifdef FP_MBC
++  /* the sizes are powers of two (ERAM_SIZES, clamped to 0x8000): a mask instead of a % per page */
++  if (g->mbc_ram_en && g->eram_size) {
++    uint32_t bank = (g->mbc_mode && g->eram_size > 0x2000) ? (g->mbc_hi & 3) : 0, m = g->eram_size - 1;
++    for (int p = 0xa0; p < 0xc0; p++) {
++      uint8_t *q = g->eram + ((bank * 0x2000 + (uint32_t)(p - 0xa0) * 256) & m);
++      g->rmap[p] = q;
++#ifdef FP_ERAMW
++      g->wmap[p] = q;
++#else
++      g->wmap[p] = NULL;
++#endif
++    }
++#ifdef FP_ERAMW
++    g->eram_dirty = 1; /* writable through the page table: dirty from the moment it is enabled */
++#endif
++  } else {
++    for (int p = 0xa0; p < 0xc0; p++) { g->rmap[p] = NULL; g->wmap[p] = NULL; }
++  }
++#else
+   for (int p = 0xa0; p < 0xc0; p++) {
+     g->wmap[p] = NULL; /* writes take the slow path, which marks the save RAM dirty */
+     if (g->mbc_ram_en && g->eram_size) {
+       uint32_t bank = (g->mbc_mode && g->eram_size > 0x2000) ? (g->mbc_hi & 3) : 0;
+       uint32_t off = (bank * 0x2000 + (uint32_t)(p - 0xa0) * 256) % g->eram_size;
+       g->rmap[p] = g->eram + off;
++#ifdef FP_ERAMW
++      g->wmap[p] = g->eram + off;
++      g->eram_dirty = 1;
++#endif
+     } else {
+       g->rmap[p] = NULL;
+     }
+   }
++#endif
+ }
+ 
+ void gb_map_rom(gb_t *g) {
+@@ -60,6 +85,22 @@
+   uint32_t mask = g->rom_banks - 1; /* the bank count is a power of two */
+   uint32_t bank = (((uint32_t)g->mbc_hi << 5) | g->mbc_lo) & mask;
+   uint32_t bank0 = g->mbc_mode ? (((uint32_t)g->mbc_hi << 5) & mask) : 0;
++#ifdef FP_MBC
++  /* only the half whose bank changed; the RAM mapping only for a write that can change it (not 2000-3FFF) */
++  if (bank0 != g->rom0_bank) {
++    g->rom0_bank = bank0;
++    const uint8_t *r0 = g->rom + (bank0 * 0x4000u) % g->rom_size;
++    for (int p = 0; p < 0x40; p++) g->rmap[p] = r0 + p * 256;
++    g->resync = 1;
++  }
++  if (bank != g->rom_bank) {
++    g->rom_bank = bank;
++    const uint8_t *rx = g->rom + (bank * 0x4000u) % g->rom_size;
++    for (int p = 0x40; p < 0x80; p++) g->rmap[p] = rx + (p - 0x40) * 256;
++    g->resync = 1; /* a block in 0x4000-0x7FFF must not run on into the new bank */
++  }
++  if (a >= 0x4000) map_eram(g);
++#else
+   if (bank != g->rom_bank || bank0 != g->rom0_bank) {
+     g->rom_bank = bank;
+     g->rom0_bank = bank0;
+@@ -67,6 +108,7 @@
+     g->resync = 1; /* a block in 0x4000-0x7FFF must not run on into the new bank */
+   }
+   map_eram(g);
++#endif
+ }
+ 
+ /* ------------------------------------------------------------------ timer */
+@@ -212,6 +254,12 @@
+     gb_ppu_catch_up(g, cyc);
+     g->io[0x46] = v;
+     uint16_t src = (uint16_t)(v << 8);
++#ifdef FP_DMA
++    /* the 160 bytes lie in one 256-byte page: when the page table maps it, one copy (devices.js 974-997 does WRAM) */
++    const uint8_t *pg = g->rmap[v];
++    if (pg) memcpy(g->ppu.oam, pg, 0xa0);
++    else
++#endif
+     for (int i = 0; i < 0xa0; i++) g->ppu.oam[i] = gb_peek(g, (uint16_t)(src + i));
+     g->ppu.lineOf = -1;
+     return;
+--- a/runtime/gb_interp.c	2026-12-04 02:28:00.549942325 -0500
++++ b/runtime/gb_interp.c	2026-12-04 02:47:32.058451455 -0500
+@@ -40,6 +40,38 @@
+   g->stats.interp_cycles += cyc - c0;
+ }
+ 
+-void gb_interp_run(gb_t *g, uint32_t horizon) { interp(g, horizon, 0xffffffffu); }
++void gb_interp_run(gb_t *g, uint32_t horizon) {
++#ifdef FP_DMAWAIT
++  /* OAM DMA's wait loop, DEC A / JR NZ,-3, run from RAM by nearly every game (the book's §13.4 "hypersimulation"):
++   * the dispatcher would call us once per pass, 16 T-cycles each, with nothing else able to happen before the
++   * horizon. Do the taken passes whose DEC ends before the horizon at once; the last pass (A = 1) and any pass
++   * that reaches the horizon are left to the interpreter, so the instruction boundaries the dispatcher sees at or
++   * after the horizon are the ones it would have seen. */
++  uint16_t pc = g->pc;
++  if (pc >= 0x8000 && gb_peek(g, pc) == 0x3d && gb_peek(g, (uint16_t)(pc + 1)) == 0x20 &&
++      gb_peek(g, (uint16_t)(pc + 2)) == 0xfd
++#ifdef GB_PROFILE
++      && !g->on_insn
++#endif
++  ) {
++    uint32_t passes = g->a ? g->a : 256u; /* DECs until A is 0 */
++    uint32_t room = horizon - g->cyc;     /* > 0: the dispatcher calls us only before the horizon */
++    if (passes > 1 && BEFORE(g->cyc, horizon) && room > 4) {
++      uint32_t k = (room - 5) / 16 + 1; /* pass j's DEC ends at cyc + 16 (j - 1) + 4, which must be < horizon */
++      if (k > passes - 1) k = passes - 1;
++      uint8_t a = (uint8_t)(g->a - k);
++      g->a = a;
++      g->fz = 0; /* a >= 1 */
++      g->fn = 1;
++      g->fh = (uint8_t)((a & 0x0f) == 0x0f); /* as DEC8: the last DEC's half-borrow */
++      g->cyc += 16 * k;
++      g->stats.interp_insns += 2 * k;
++      g->stats.interp_cycles += 16 * k;
++      return; /* PC stays at the DEC */
++    }
++  }
++#endif
++  interp(g, horizon, 0xffffffffu);
++}
+ 
+ void gb_interp_one(gb_t *g) { interp(g, g->cyc + GB_NEVER, 1); }
+--- a/runtime/gb_ppu.c	2026-12-04 02:28:00.549942325 -0500
++++ b/runtime/gb_ppu.c	2026-12-04 02:36:55.735669622 -0500
+@@ -10,12 +10,23 @@
+ 
+ static void stat_update(gb_t *g) {
+   uint8_t s = g->stat;
++#ifdef FP_QUIET
++  /* no source selected: the line is low (the book's `quiet`, devices.js 205-216, without the stat_line test) */
++  if (!(s & 0x78)) { g->stat_line = 0; return; }
++#endif
+   int line = ((s & 0x40) && g->ly == g->lyc) || ((s & 0x08) && g->mode == 0) || ((s & 0x20) && g->mode == 2) ||
+              ((s & 0x10) && g->mode == 1);
+   if (line && !g->stat_line) g->if_ |= 0x02;
+   g->stat_line = (uint8_t)line;
+ }
+ 
++/* a mode change within a line: LY and LYC are unchanged, so with no mode source selected the line cannot change */
++#ifdef FP_MODEQUIET
++#define MODE_STAT(g) do { if ((g)->stat & 0x38) stat_update(g); } while (0)
++#else
++#define MODE_STAT(g) stat_update(g)
++#endif
++
+ static void line_start(gb_t *g) {
+   g->drawn = 0;
+   if (g->ly == 0) ppu_frame_start(&g->ppu);
+@@ -35,12 +46,31 @@
+   while (BEFORE(g->ppu_now, t)) {
+     uint32_t dot = g->ppu_now - g->line_t;
+     uint32_t end;
++#ifdef FP_LINES
++    /* t is at or past this line's end: every point left in it, the rest of its pixels in one span (devices.js 145-185) */
++    end = g->line_t + GB_CYCLES_PER_LINE;
++    if (!BEFORE(t, end)) {
++      if (g->ly < 144) {
++        if (dot < 80) { g->mode = 3; MODE_STAT(g); }
++        if (dot < 252) {
++          if (g->drawn < PPU_W) { g->span(&g->ppu, g->ly, g->drawn, PPU_W); g->drawn = PPU_W; }
++          g->mode = 0;
++          MODE_STAT(g);
++        }
++      }
++      g->ppu_now = end;
++      g->line_t = end;
++      g->ly = (uint8_t)(g->ly == 153 ? 0 : g->ly + 1);
++      line_start(g);
++      continue;
++    }
++#endif
+     if (g->ly < 144 && dot < 80) {
+       end = g->line_t + 80;
+       if (BEFORE(t, end)) { g->ppu_now = t; return; }
+       g->ppu_now = end;
+       g->mode = 3;
+-      stat_update(g);
++      MODE_STAT(g);
+     } else if (g->ly < 144 && dot < 252) {
+       end = g->line_t + 252;
+       uint32_t upto = BEFORE(t, end) ? t : end;
+@@ -53,7 +83,7 @@
+       g->ppu_now = upto;
+       if (upto != end) return;
+       g->mode = 0;
+-      stat_update(g);
++      MODE_STAT(g);
+     } else {
+       end = g->line_t + GB_CYCLES_PER_LINE;
+       if (BEFORE(t, end)) { g->ppu_now = t; return; }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # recompile-game.sh GAME [FRAMES] [SEEDS] — the host side of the pipeline for one game:
 #   1. profile: run the interpreter (gbrv-host-profile) with seeded random input, recording what executes
-#   2. recompile: node recomp/gbrv-recomp.js -> build/games/GAME/gen/*.c (plus any device miss lists in prof/)
+#   2. recompile: node recomp/gbrv-recomp.js -> build/games/GAME/gen/*.c (plus any device miss lists in prof/);
+#      regions of at most REGION_CAP blocks (environment, default 32; GBRV-002)
 #   3. build the host binary with the compiled blocks linked in
 #   4. check: lockstep (every block against the interpreter) and frame-hash equality with the interpreter
 set -euo pipefail
@@ -22,7 +23,7 @@ for s in $seeds; do
     --profile "$out/prof/monkey$s.txt" > /dev/null
 done
 profs=(); for f in "$out"/prof/*.txt; do profs+=(--profile "$f"); done
-node recomp/gbrv-recomp.js --rom "$rom" --name "$game" --out "$out/gen" "${profs[@]}"
+node recomp/gbrv-recomp.js --rom "$rom" --name "$game" --out "$out/gen" --region-cap "${REGION_CAP:-32}" "${profs[@]}"
 make -s host-game GAME="$game"
 bin=build/host/gbrv-host-$game
 echo "lockstep:"; "$bin" "$rom" --frames 4000 --keys "$start" --monkey 99:500 --hash-every 0 --lockstep | tail -1

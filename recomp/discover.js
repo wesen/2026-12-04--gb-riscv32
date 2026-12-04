@@ -30,17 +30,41 @@ function readerOf(rom) {
   };
 }
 
+// A profile also carries the training data for regions (GBRV-002): `H bank pc n`, the instruction there started n
+// times, and `F bank pc bank pc n`, n transfers from the first instruction to the second. Both are summed over all
+// profiles given (mergeProfile).
 function parseProfile(text) {
-  const executed = new Set(), leaders = new Set();
+  const executed = new Set(), leaders = new Set(), heat = new Map(), flow = new Map();
   for (const line of text.split('\n')) {
+    const h = /^H (\d+) ([0-9a-f]{4}) (\d+)$/.exec(line.trim());
+    if (h) { const k = keyOf(+h[1], parseInt(h[2], 16)); heat.set(k, (heat.get(k) || 0) + +h[3]); continue; }
+    const f = /^F (\d+) ([0-9a-f]{4}) (\d+) ([0-9a-f]{4}) (\d+)$/.exec(line.trim());
+    if (f) {
+      const a = keyOf(+f[1], parseInt(f[2], 16)), b = keyOf(+f[3], parseInt(f[4], 16));
+      if (!flow.has(a)) flow.set(a, new Map());
+      flow.get(a).set(b, (flow.get(a).get(b) || 0) + +f[5]);
+      continue;
+    }
     const m = /^([ILM]) (\d+) ([0-9a-f]{4})$/.exec(line.trim());
     if (!m) continue;
     const k = keyOf(+m[2], parseInt(m[3], 16));
     if (m[1] === 'I') executed.add(k);
     else leaders.add(k); // L (profile) and M (dispatcher misses) both mark places control arrives
   }
-  return { executed, leaders };
+  return { executed, leaders, heat, flow };
 }
+function mergeProfile(into, one) {
+  one.executed.forEach((k) => into.executed.add(k));
+  one.leaders.forEach((k) => into.leaders.add(k));
+  for (const [k, n] of one.heat) into.heat.set(k, (into.heat.get(k) || 0) + n);
+  for (const [a, m] of one.flow) {
+    if (!into.flow.has(a)) into.flow.set(a, new Map());
+    const t = into.flow.get(a);
+    for (const [b, n] of m) t.set(b, (t.get(b) || 0) + n);
+  }
+  return into;
+}
+const emptyProfile = () => ({ executed: new Set(), leaders: new Set(), heat: new Map(), flow: new Map() });
 
 // Walk the code. Returns Map key -> decoded instruction (with .bank), and the leader set.
 function discover(rom, profile, { maxInsns = 400000 } = {}) {
@@ -125,4 +149,4 @@ function blocks(found, { maxLen = 48 } = {}) {
   return out;
 }
 
-module.exports = { discover, blocks, parseProfile, keyOf, parseKey, readerOf, ROM_VECTORS };
+module.exports = { discover, blocks, parseProfile, mergeProfile, emptyProfile, keyOf, parseKey, readerOf, ROM_VECTORS };

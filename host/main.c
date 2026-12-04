@@ -118,9 +118,26 @@ static int64_t rom_off(gb_t *g, uint16_t pc) {
 static uint16_t irq_ret[16];
 static int irq_n;
 static uint8_t prof_prev_op;
+/* GBRV-002: the training data for regions. heat[off] counts how often the instruction at ROM offset `off` started;
+ * the flow table counts each transfer from the instruction that made it to the place it arrived (both as ROM
+ * offsets). Falling through is not recorded (the recompiler knows it); neither is the entry into an interrupt
+ * handler nor the return from one (they can happen anywhere and say nothing about which blocks belong together). */
+static uint32_t *heat;
+#define FLOW_N (1 << 18)
+static struct { uint32_t from, to, n; } *flow; /* from/to are ROM offsets + 1; 0 = empty */
+static int64_t prof_prev_off = -1;
+static int irq_skip;
+static void flow_add(uint32_t from, uint32_t to) {
+  uint32_t h = ((from * 2654435761u) ^ (to * 40503u)) & (FLOW_N - 1);
+  for (int probe = 0; probe < FLOW_N; probe++, h = (h + 1) & (FLOW_N - 1)) {
+    if (flow[h].from == from + 1 && flow[h].to == to + 1) { flow[h].n++; return; }
+    if (!flow[h].from) { flow[h].from = from + 1; flow[h].to = to + 1; flow[h].n = 1; return; }
+  }
+}
 static void on_irq_prof(gb_t *g, uint16_t ret_pc) {
   if (irq_n == 16) { memmove(irq_ret, irq_ret + 1, 15 * sizeof irq_ret[0]); irq_n--; } /* drop the oldest */
   irq_ret[irq_n++] = ret_pc;
+  irq_skip = 1;
 }
 static void on_insn(gb_t *g, uint16_t pc) {
   int64_t off = rom_off(g, pc);
@@ -133,18 +150,30 @@ static void on_insn(gb_t *g, uint16_t pc) {
   if (off >= 0) {
     exec_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
     if (leader) lead_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
+    heat[off]++;
+    if (leader && !irq_skip && prof_prev_off >= 0) flow_add((uint32_t)prof_prev_off, (uint32_t)off);
   }
+  irq_skip = 0;
+  prof_prev_off = off;
   prof_prev_op = gb_peek(g, pc);
   prof_prev_next = (uint16_t)(pc + LEN[prof_prev_op]);
 }
 static void write_profile(gb_t *g, const char *path) {
   FILE *f = fopen(path, "w");
   if (!f) return;
-  fprintf(f, "# gbrv profile: I bank pc = executed instruction, L bank pc = reached by a control transfer\n");
+  fprintf(f, "# gbrv profile: I bank pc = executed instruction, L bank pc = reached by a control transfer,\n"
+             "# H bank pc n = the instruction started n times, F bank pc bank pc n = n transfers from the first to the second\n");
   for (uint32_t off = 0; off < g->rom_size; off++) {
     uint32_t bank = off / 0x4000, pc = bank ? 0x4000 + (off & 0x3fff) : off;
     if (exec_bits[off >> 3] & (1u << (off & 7))) fprintf(f, "I %u %04x\n", bank, pc);
     if (lead_bits[off >> 3] & (1u << (off & 7))) fprintf(f, "L %u %04x\n", bank, pc);
+    if (heat[off]) fprintf(f, "H %u %04x %u\n", bank, pc, heat[off]);
+  }
+  for (uint32_t i = 0; i < FLOW_N; i++) {
+    if (!flow[i].from) continue;
+    uint32_t a = flow[i].from - 1, b = flow[i].to - 1;
+    uint32_t ab = a / 0x4000, ap = ab ? 0x4000 + (a & 0x3fff) : a, bb = b / 0x4000, bp = bb ? 0x4000 + (b & 0x3fff) : b;
+    fprintf(f, "F %u %04x %u %04x %u\n", ab, ap, bb, bp, flow[i].n);
   }
   fclose(f);
 }
@@ -224,6 +253,8 @@ static int bs_cmp(const void *x, const void *y) {
   return a->calls < b->calls ? 1 : a->calls > b->calls ? -1 : 0;
 }
 
+static void span_none(struct ppu *p, int y, int p0, int p1) { (void)p; (void)y; (void)p0; (void)p1; }
+
 /* ------------------------------------------------------------------ main */
 static uint8_t *read_file(const char *path, uint32_t *n) {
   FILE *f = fopen(path, "rb");
@@ -275,7 +306,8 @@ int main(int argc, char **argv) {
   gb_t *g = &G;
   int rc = gb_init(g, rom, rom_n, no_blocks ? NULL : prog);
   if (rc) { fprintf(stderr, "gb_init failed: %d (cartridge type 0x%02x)\n", rc, rom[0x147]); return 1; }
-  if (!strcmp(renderer, "ref")) g->span = ppu_span_ref;
+  if (!strcmp(renderer, "none")) g->span = span_none; /* the CPU alone, as the firmware's "renderer none" */
+  else if (!strcmp(renderer, "ref")) g->span = ppu_span_ref;
   else if (!strcmp(renderer, "span")) g->span = ppu_span;
   else if (!strcmp(renderer, "packed")) g->span = ppu_span_packed;
   else g->span = ppu_span_words;
@@ -294,6 +326,8 @@ int main(int argc, char **argv) {
 #endif
     exec_bits = calloc(rom_n / 8 + 1, 1);
     lead_bits = calloc(rom_n / 8 + 1, 1);
+    heat = calloc(rom_n, sizeof *heat);
+    flow = calloc(FLOW_N, sizeof *flow);
     g->on_insn = on_insn;
     g->on_irq = on_irq_prof;
     /* interrupt vectors and the entry are leaders */
@@ -335,12 +369,12 @@ int main(int argc, char **argv) {
   double secs = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
   const gb_stats *s = &g->stats;
   double run = (double)s->block_cycles + (double)s->interp_cycles;
-  printf("{\"stats\":{\"frames\":%u,\"seconds\":%.3f,\"fps\":%.1f,\"blocks_run\":%llu,\"block_cycles\":%llu,"
+  printf("{\"stats\":{\"frames\":%u,\"seconds\":%.3f,\"fps\":%.1f,\"blocks_run\":%llu,\"region_blocks\":%llu,\"block_cycles\":%llu,"
          "\"interp_insns\":%llu,\"interp_cycles\":%llu,\"halt_cycles\":%llu,\"irqs\":%llu,\"lookups\":%llu,"
          "\"lookup_misses\":%llu,\"horizon_refusals\":%llu,\"compiled_share\":%.4f,\"lockstep_blocks\":%llu,"
          "\"lockstep_fail\":%llu}}\n",
          done, secs, done / (secs > 0 ? secs : 1), (unsigned long long)s->blocks_run,
-         (unsigned long long)s->block_cycles, (unsigned long long)s->interp_insns,
+         (unsigned long long)s->region_blocks, (unsigned long long)s->block_cycles, (unsigned long long)s->interp_insns,
          (unsigned long long)s->interp_cycles, (unsigned long long)s->halt_cycles, (unsigned long long)s->irqs,
          (unsigned long long)s->lookups, (unsigned long long)s->lookup_misses,
          (unsigned long long)s->horizon_refusals, run > 0 ? s->block_cycles / run : 0.0,
