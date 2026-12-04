@@ -139,15 +139,60 @@ load_image(rom_crc):
 **Failure is always safe:** a missing, stale or corrupt image leaves the game on the gcc engine, or on the interpreter
 for games without one.
 
-### 3.5 Storage on the SD card
+### 3.5 Storage on the SD card, uploads from the host, and many versions side by side
 
-- **Layout:** `/gbrv/<rom-crc>/<abi-hash>.img`, plus `/gbrv/<rom-crc>/profile.txt` for on-device profiles.
-- **The host writes complete images.** Copy them to the card, or send them over serial (a `put` console command with a
-  CRC), so the firmware no longer needs rebuilding per set of games and the 8 MB partition limit no longer applies to
-  game code.
-- **The chip writes incrementally.** It appends each newly compiled region to a journal file and rewrites the image when
-  idle. A power cut can lose the last regions, never make the image wrong: the journal records carry their own CRCs.
-- The SD card is accessed only from core 0 (the LCD and compiler task side); the emulator on core 1 never waits on it.
+The user's direction: "chip compiled and cpu compiled and all those versions go onto the sd card ... that way we can
+really try out many different versions." Every variant is an image file on the card, chosen at run time without
+reflashing:
+- the host's compiler with different options;
+- the chip's compiler;
+- older and newer compiler versions.
+
+**Layout:**
+
+```
+/gbrv/<rom-crc>/images/<name>.img     any number of named images per game (the header holds the name, a description,
+                                      the compiler options and compiler_hash; §3.3)
+/gbrv/<rom-crc>/chip.journal          regions the chip compiled, appended (each record with its CRC)
+/gbrv/<rom-crc>/chip.img              the chip's image, rewritten from the journal when idle
+/gbrv/<rom-crc>/profile.txt           on-device profiles
+/gbrv/<rom-crc>/save.sav              battery RAM (GBRV-007 item 2)
+```
+
+**Console and tools:**
+
+| Where | Command | What it does |
+|---|---|---|
+| firmware | `images` | list a game's images: name, size, options, valid or stale (`abi_hash`) |
+| firmware | `image use NAME`, `image info` | load another image and switch to it; the status bar shows the image's name |
+| host | `tools/gbrv.py put-image GAME FILE NAME` | upload an image |
+| host | `tools/gbrv.py bench --images a,b,c` | A/B any number of variants in one board session: same firmware, same input, hash lists checked for each |
+
+**Uploading from the host,** in the order to build them:
+
+1. **Binary transfer over the existing serial link.**
+   - `recv PATH SIZE CRC`: the firmware switches the UART to a higher rate (921,600 baud or 2-3 Mbaud; the CH343 and
+     the P4's UART allow it) for the transfer.
+   - Then 4-8 KB binary blocks, each with its CRC and a windowed acknowledgement; core 0 writes them to the card.
+   - At 2 Mbaud that is about 200 KB/s: a 1 MB image in about 5 s.
+   - It needs no hardware change and works under the board lease. It replaces ds-js-os's `tools/device/p4put.py`
+     approach (base64 lines of 680 bytes at 115,200 baud, one acknowledgement per line: a few KB/s, minutes per image).
+2. **The card in a reader**, as a manual fallback: copy the `/gbrv` tree.
+3. **USB mass storage** through the P4's USB OTG port (TinyUSB MSC): the host sees the card as a drive, at card speed.
+   Only if that port is reachable on this PicoCalc build. The USB-Serial-JTAG pins GPIO24/25 drive the LCD (GBRV-001
+   platform reference); the high-speed OTG pins and their connector must be checked. The firmware must not touch the
+   card while the host has it mounted.
+4. **Wi-Fi** through the module's ESP32-C6 (esp_hosted) with an HTTP PUT endpoint: fast and cable-free, but a network
+   stack, RAM and credentials. Later, if wanted.
+
+**The chip writes incrementally.** It appends each newly compiled region to `chip.journal` and rewrites `chip.img` when
+idle. A power cut can lose the last regions, but cannot make an image wrong.
+
+**Card access.** Only core 0 touches the card (the LCD and compiler task side); the emulator on core 1 never waits on it.
+
+**Open: which SD slot and which bus.** The PicoCalc mainboard has a card slot wired to the Pico socket (SPI), and the
+P4 module may have its own (SDMMC). ds-js-os has no SD card support on the P4, only on its PaperS3 port. Map the pins
+through the Pico-socket-to-Waveshare adapter (GBRV-005 cites a pin map), measure read and write speed, and choose.
 
 ### 3.6 On the P4: the missing pieces
 
@@ -192,7 +237,7 @@ for games without one.
 |---|---|---|
 | 1 | encoder: RVC, relaxation, fixed-point layout; byte equality with `as`/`ld` | 1-2 days |
 | 2 | Stage 2 at the machine level; helpers in the firmware; Stage 2 defaults | 1 day |
-| 3 | image format, host writer, firmware loader, SD layout, `put` over serial; `ours` default | 1-2 days |
+| 3 | image format, host writer, firmware loader; SD driver (slot and bus to be determined), layout, `recv` binary upload, `images`/`image use`; `ours` default | 2-3 days |
 | 4 | board: parity with linked `ours`, refusal tests | 0.5-1 day |
 | 5 | P4: compact discovery, on-device profiling | 2-3 days |
 | 6 | P4: tiers and faster passes; incremental linking; lockstep self-check | 3-5 days |
