@@ -446,3 +446,83 @@ needs a power cycle by the user.
 
 ### Technical details
 - Lease: acquired 12:51:29, released 12:56:32.
+
+## Step 8: The book's engine on the host; what sound costs in host instructions
+
+Two loose ends on the host. The book's Host IR engine (`bookc`, GBRV-002 Phase B) also makes the interpreter's
+samples. And the host instruction counts that GBRV-004 uses as its CPU-only metric move with this change: I measured
+by how much, against a binary of this branch's parent built from the same generated regions, and found that my own
+host code computed the chained sample hash on every frame (as costly as the samples); it now does so only with
+`--sound-hash`.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Complete V6 for every engine the host can run; record the cost.
+**Inferred user intent:** No engine left unchecked; numbers others can compare against.
+**Commit (code):** b9dc35c — "Host: the chained sample hash only with --sound-hash (it cost as much as making the
+samples)"
+
+### What I did
+- `node hir/build.js --rom SML --name sml --flat` then GBRV-002 `scripts/21-hir-host-build.sh sml` (O2 204,485
+  instructions of Host IR, 19.7 MB of C, built at -O1 in 25 s); `scripts/05-v6-engines-sound.sh 8000 sml`.
+- GBRV-002 `scripts/03-instr-count.sh GAME 3000 --renderer none [--sound off]`; baseline: `git archive` of 220b0dc's
+  `runtime host` into the scratchpad, built with this branch's `build/games/GAME/gen` and counted the same way.
+- `valgrind --tool=callgrind` on SML (3,000 frames), `callgrind_annotate --auto=yes`.
+
+### Why
+- The Stage 2/3 agents compare host instruction counts; after the merge their baseline moves.
+
+### What worked
+- `sml bookc: samples identical; frames = interp` (`{"gbx":{"slices":135095,...}}`).
+- Counts (x86 instructions per frame): before 42,052 / 58,300 / 84,839; `--sound off` 47,804 / 61,261 / 88,511;
+  `--sound on` 70,265 / 73,710 / 122,866 (SML / Metroid II / SML2). The 220b0dc binaries give exactly the main
+  tree's `build/track-a/main-merged.txt` numbers.
+
+### What didn't work
+- First counts with sound on were 90,561 / 94,016 / 143,154: `sound_frame` chained `gb_apu_hash` over every frame's
+  2,196 bytes whether or not `--sound-hash` was given. Fixed (b9dc35c).
+- A `git show` loop and a `git archive | tar` were refused by the worktree guard as too complex; `git archive -o FILE`
+  alone, then `tar` in a separate command, worked.
+- My first commit message for b9dc35c claimed the WAV DC blocker, which was already in f62bd8b; I amended the
+  message (my own, unpushed commit).
+
+### What I learned
+- In SML the noise channel often has a period below 128 T-cycles, so stage 4 adds it one sample at a time; the hottest
+  line is `x4 = JUMP_LO[x4 & 255] ^ JUMP_HI[x4 >> 8]` (7.4 M of 82.9 M instructions in the unit over 3,000 frames).
+  Muted, `clocks_to` still steps the LFSR 14 clocks at a time (about 70 jumps a span for a period of 8), which is
+  most of the 3-6k instructions a frame of `--sound off`.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- Whether the muted upkeep (3-6k host instructions a frame) matters to GBRV-004's comparisons; a lazy LFSR for the
+  muted case would remove most of it.
+
+### What should be done in the future
+- Optional: a cheaper `lfsr_clocks` for long runs (a jump table by powers of two), which would help both mute and the
+  spans' `clocks_to`.
+
+### Code review instructions
+- `ttmp/.../scripts/05-v6-engines-sound.sh`; design doc §13.4.
+
+### Technical details
+- Callgrind: `catch_up` inclusive 82,927,298 of 210,774,134 instructions for 3,000 SML frames with sound on.
+
+## Step 9: Results section, upload, report
+
+Short form: the guide's §5.3 got its outcome, §7.4 the controls as built, and a new §13 with every number of
+Steps 3-8; uploaded as a new document; tasks and changelog updated with docmgr.
+
+### Evidence and commits
+- `remarquee upload bundle ... --name "GBRV-005 Sound intern guide with results" --remote-dir /ai/2026/12/04/GBRV-005`:
+  "OK: uploaded GBRV-005 Sound intern guide with results.pdf -> /ai/2026/12/04/GBRV-005".
+- `docmgr task add/check` (9 done, 2 open: the user's listening, and the book/ours engines on the board, whose images
+  this branch did not build); `docmgr changelog update` x2; `index.md` overview.
+
+### Noteworthy decisions or failures
+- No re-baselining: the reference lists are still right after the change (§13.2).
+
+### Remaining requirements and next action
+- The user power-cycles the PicoCalc (wedged keyboard) and listens (design doc §13.6; the report's steps).
+- The main agent merges this branch; the `ours` modules are regenerated for the new `gb_t` layout by their scripts.

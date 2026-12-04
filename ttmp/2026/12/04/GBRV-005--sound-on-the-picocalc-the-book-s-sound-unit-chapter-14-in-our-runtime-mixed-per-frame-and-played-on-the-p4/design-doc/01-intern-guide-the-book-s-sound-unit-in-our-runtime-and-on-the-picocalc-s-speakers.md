@@ -345,6 +345,11 @@ The measurement of §5.2 predicts that the lists will **not** change for this in
 way, the main tree's references must be replaced by the ones this branch validates when it merges, because the old
 runtime is no longer the machine.
 
+**Outcome (§13.2):** the lists did not change. Every engine's frame hashes, on the host and on the board, equal the
+reference lists made before the unit existed, with sound on and with sound off. The reference lists stay as they are;
+no re-baselining was needed for this input. A different input that makes a game read NR52 could still differ from a
+pre-sound list, and would then be right.
+
 ## 6. The PicoCalc's audio hardware with the ESP32-P4 core
 
 Facts found by a read-only survey of local sources (the user's ds-js-os, a cloned PicoCalc repository, the P4
@@ -454,11 +459,15 @@ sample is played once, and nothing is resampled. With sound off, the `esp_timer`
 ### 7.4 Controls
 
 - Console: `sound on|off` (on: `mute = 0`, I2S enabled, audio pacing; off: `mute = 1`, I2S disabled, timer pacing),
-  `volume N` (0-16), `sound` alone prints the state (rate, writes, underruns, drops).
+  `volume N` (0-16), `sound tone [HZ] [MS]`, `sound clear` (restarts the statistics), `sound` alone prints a
+  `#SOUND {...}` line: on, volume, samples accepted and dropped, DMA buffers sent, the measured `played_hz`,
+  underruns, the longest blocking write.
 - Key: **F10** (code 0x90 in the PicoCalc keyboard firmware, `keyboard.h:59`) toggles sound.
-- Status bar: the bottom bar's right side shows `SND 8` (on, volume 8) or `SND OFF` next to the LCD rate.
-- `run ... ` with sound on prints `#SND frame hash n` lines next to `#HASH` (a per-frame FNV-1a of the raw samples),
-  so the board's samples can be compared with the host's.
+- Status bar: the bottom bar's right side shows `SND 8` (on, volume 8) or `SND OFF`, where the LCD rate was (26
+  columns hold no more); the LCD rate moved to the help page (F9), which also lists F10.
+- With `sound hash on`, `run` prints `#SND frame hash chained-hash n` beside each `#HASH`: the frame's own sample hash
+  and the hash of every sample so far, so that a print every 50 frames still covers every sample. The host prints the
+  same per frame with `--sound-hash` (`{"sframe":F,"shash":H,"scum":C,"n":N}`).
 
 ## 8. CPU cost
 
@@ -555,4 +564,80 @@ uint32_t        gb_apu_hash(const uint32_t *s, uint32_t n);               /* FNV
 
 ## 13. Results
 
-(Filled in at the end of the ticket.)
+All numbers below were measured in this ticket; the commands are in the diary (`log/02-diary-sound.md`) and the
+scripts in `scripts/`.
+
+### 13.1 The fork equals the book's unit
+
+| Check | Input | Result |
+|---|---|---|
+| V1: fork vs `lib/gb/apu.js` on FullMachine's streams (`scripts/03-v1-fork-vs-js.sh 10000`) | 10,000 frames per game | SML 5,505,462 samples, 7,650 writes; Metroid II 5,496,186 samples, 13,151 writes, 280 reads; SML2 5,567,952 samples, 21,769 writes: **identical**, for stages 1, 2, 3, 4 and stage 4 rebasing every 2^20 T-cycles; a muted twin kept the same state at every frame end |
+| V2: our runtime's streams through the JS unit (`scripts/04-apu-replay.js`) | 8,000 frames per game | SML 4,387,619 samples; Metroid II 4,388,512 samples, 214 reads; SML2 4,387,060 samples: **identical** |
+
+### 13.2 Frame hashes and engines
+
+| Check | Result |
+|---|---|
+| `make cpu-test` | PASS |
+| `tools/recompile-game.sh` x3 | lockstep 0 failures (163,512 / 182,408 / 238,730 blocks); equivalence IDENTICAL over 8,000 frames |
+| GBRV-002 `19-hash-lists.sh check build/hir/ref` | all six lists identical (no re-baselining) |
+| interpreter, `--sound on` and `--sound off`, against the reference lists | identical, all three games |
+| GBRV-004 Stage 0 (`ours` host build, scripts 15-16) | compiled and interp identical over 8,000 frames, lockstep 0 failures (modules regenerated for the new `gb_t`) |
+| V6, per-frame sample hashes, 8,000 frames (`scripts/05-v6-engines-sound.sh`) | gcc regions and `oursc` = interpreter on all three games; the book's Host IR as C (`bookc` on the host) = interpreter on SML |
+| V7, board = host (`scripts/06-board-sound.py check`) | 3,000 frames, every 50th: frame hashes and chained sample hashes identical for SML, Metroid II, SML2 (compiled) and SML2 (interpreted); 1.64 M samples each |
+
+Why nothing changed: no game reads NR52 in 8,000 frames of the standard input, no game writes DIV, and Metroid II's
+214 reads of NR51 return what it wrote while the unit was on.
+
+### 13.3 The P4 output
+
+- The driver starts: `I2S0 PDM TX: 32768 Hz from the APLL, L GPIO23 R GPIO22, 6 x 256 samples`.
+- Measured rate: `played_hz` **32,768.0** (DMA buffers finished per second, 10 s and 20 s windows); in 20 s of paced
+  SML play, 0 underruns, 0 dropped samples, longest blocking write 22.8 ms; the game runs at **59.73** frames a
+  second paced by the audio clock; core 1 load 3.9%.
+- The rest of the analog path (pins -> buffer -> filter -> amplifiers -> speakers) cannot be observed from the
+  console: the user must listen (§13.6).
+
+### 13.4 Cost
+
+Board, `scripts/06-board-sound.py bench`, 3,000 unpaced frames, us per frame (sound off -> on); frames identical in
+every pair:
+
+| Game | renderer none, compiled | none, interp | pie, compiled | pie, interp | share of a 16.74 ms frame |
+|---|---|---|---|---|---|
+| Metroid II | 227.5 -> 286.0 | 853.1 -> 912.4 | 671.5 -> 731.4 | 1298.8 -> 1359.4 | +0.35% |
+| SML | 202.4 -> 280.3 | 644.3 -> 724.0 | 557.4 -> 636.4 | 998.4 -> 1078.8 | +0.47% |
+| SML2 | 270.2 -> 389.1 | 1071.8 -> 1192.3 | 629.2 -> 749.4 | 1429.8 -> 1550.3 | +0.72% |
+
+Sound costs **58-121 us a frame**, independent of the engine and the renderer: the unit's samples, the volume
+scaling and the copy to the DMA.
+
+Host, x86 instructions per frame (cachegrind, GBRV-002 `03-instr-count.sh GAME 3000 --renderer none`):
+
+| Game | before (220b0dc) | `--sound off` (mute) | `--sound on` |
+|---|---|---|---|
+| SML | 42,052 | 47,804 (+5,752) | 70,265 (+28,213) |
+| Metroid II | 58,300 | 61,261 (+2,961) | 73,710 (+15,410) |
+| SML2 | 84,839 | 88,511 (+3,672) | 122,866 (+38,027) |
+
+The games cost more than the book's tune (13,544 RV32 instructions a frame) because their noise channel often runs
+with a period shorter than a sample: stage 4 then adds it a sample at a time (`each()`; the hottest line in SML is
+the jump-table lookup `x4 = JUMP_LO[...] ^ JUMP_HI[...]`), and with the sound muted `clocks_to` still clocks the
+LFSR 14 clocks per step. **For anyone comparing host instruction counts across this change** (GBRV-004 Track A/B):
+counts made after it include the unit; compare like with like (`--sound off` on both sides is still +3-6k a frame
+against a pre-sound binary).
+
+### 13.5 What went wrong
+
+- A `tools/gbrv.py reset` (EN pulse) taken to read the boot log, while the firmware was polling the keyboard,
+  wedged the keyboard controller (as GBRV-001 recorded); the PicoCalc needs a power cycle. `gbrv.py reset` should send
+  `hold` first.
+- The fork needed one robustness change found by V1 (`unit_time`: a time behind the unit is "now"), and the host's
+  per-frame hash had to be made optional (it cost as much as the samples).
+
+### 13.6 Listening (the user)
+
+We cannot hear the speaker. After a power cycle (which also clears the wedged keyboard): the status bar shows
+`SND 8`; `python3 -I tools/gbrv.py cmd "sound tone 440 2000"` should give a 2-second A4 square wave on both speakers;
+then the games' music; F10 toggles; `volume 0-16`; headphones in the jack should silence the speakers (the keyboard
+controller does that). The PC alternative: `build/host/gbrv-host ROM --frames 2400 --keys K --wav out.wav`.
