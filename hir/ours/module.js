@@ -187,8 +187,10 @@ function machineOf(fb, g, L, fname) {
   return { read, write, ctx, ld, st };
 }
 
-// a block's instructions, as emit.js blockLines: each one's semantics, and after one whose write may set resync (and
-// is not the block's last) `if (<test>) { npc = next; goto out; }`, where the test is emit.js resyncTest: a block whose
+// a block's instructions, as emit.js blockLines: each one's semantics, and after one whose write may set resync
+// `if (<test>) { npc = next; goto out; }` (after the block's last instruction `if (<test>) goto out;`, npc being set
+// already: a block can end on a write and fall through within its region, GBRV-004 A1/A2 and script 24), where the
+// test is emit.js resyncTest: a block whose
 // code lies in 0x0000-0x3FFF stops only for GB_RESYNC_ALL (a switch of the bank at 0x4000-0x7FFF does not move it and
 // its reads there go through the page table), any other block for any bit (GBRV-004 A1)
 const inBank0 = (b) => b.insns.every((d) => d.next <= 0x4000 && d.pc < 0x4000);
@@ -202,12 +204,12 @@ function blockBody(fb, M, b, res, L, out) {
       M.st(8, 'state', L[ours[0]], fb.const(ours[1]));
       fb.lset('npc', fb.const(d.next));
     } else lowerStmts(fb, res[j], M.ctx);
-    if (!isLast && needsResyncCheck(d)) {
+    if (needsResyncCheck(d)) {
       const stop = fb.block(0, 'rs'), cont = fb.block(0, 'cont');
       const rs = M.ld(8, 'io', L.resync);
       fb.br(fb.ne(bank0 ? fb.and(rs, fb.const(L.resync_all)) : rs, fb.const(0)), stop, cont, [], [], 'unlikely');
       fb.at(stop);
-      fb.lset('npc', fb.const(d.next));
+      if (!isLast) fb.lset('npc', fb.const(d.next));
       fb.jump(out);
       fb.at(cont);
     }

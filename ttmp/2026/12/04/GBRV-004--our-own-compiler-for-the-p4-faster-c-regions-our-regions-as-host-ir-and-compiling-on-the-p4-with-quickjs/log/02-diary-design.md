@@ -612,3 +612,22 @@ with the new C path.
 
 ### Technical details
 - N/A
+
+## Step 9: Stage 0 mirrors the resync test after a block's last write (track-a b07076b)
+
+The main agent fixed the gap from Step 8 on `track-a` (b07076b: `emit.js` now tests resync after a resync-capable write
+also when it is a block's last instruction, `if (test) goto out;` with npc already set) and moved A3's DMA step out of
+line (4133f38). I merged `track-a` and changed `blockBody` the same way (after the last instruction no npc store).
+Rebuilt all three games in both printings (`15-ours-host-build.sh GAME`, then `--keep-c --opt none`) and ran
+`16-ours-check.sh` for both: compiled and interp lists identical for SML, Metroid II and SML2, lockstep 163,512 /
+182,408 / 238,730 region calls with 0 failures, the same for both printings.
+
+### Evidence and commits
+- Background run output: `sml compiled: identical (8000 frames)` ... `sml2 lockstep: "lockstep_blocks":238730,"lockstep_fail":0`, twice.
+- Commit: see the commit after this step ("GBRV-004 Stage 0: resync test after a block's last write too ...").
+
+### Noteworthy decisions or failures
+- None. The main agent's new instruction (Stage 1, B1.1-B1.3, host only) starts in Step 10.
+
+### Remaining requirements and next action
+- Stage 1: hir/ours/asm.js (the book's backend for our module), the interpreter check, the 8-bit masks, firmware prep.
