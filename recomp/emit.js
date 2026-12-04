@@ -161,9 +161,10 @@ function emitRegion(fname, group, byKey) {
   out.push('  }');
   group.forEach((b, i) => {
     out.push(`L${i}: /* ${b.bank}:${b.pc.toString(16).padStart(4, '0')} */`);
+    // One test: a write that set GB_RESYNC_ALL also clamped the horizon to its own time (gb_resync_all, GBRV-004 A2).
     // GB_RESYNC_ROMX cannot matter here: a banked block leaves right after any write that may switch banks, and a
     // bank-0 block's known successors are all in bank 0 (regions.js resolve)
-    out.push(`  if ((g->resync & GB_RESYNC_ALL) || BEFORE(g->horizon, cyc + ${b.maxcyc})) { npc = ${hex(b.pc, 4)}; goto out; }`);
+    out.push(`  if (BEFORE(g->horizon, cyc + ${b.maxcyc})) { npc = ${hex(b.pc, 4)}; goto out; }`);
     out.push('  nb++;');
     out.push(`E${i}:`);
     blockLines(b, out);

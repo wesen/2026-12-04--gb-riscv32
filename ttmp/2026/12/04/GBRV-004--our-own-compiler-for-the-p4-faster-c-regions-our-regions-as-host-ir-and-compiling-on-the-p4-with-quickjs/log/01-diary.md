@@ -162,3 +162,56 @@ worse, for a reason recorded below.
 
 ### Technical details
 - SML 8000 frames after the fix: `block_cycles` 94,749,932, `interp_insns` 737,674.
+
+## Step 3: A2 — one test per direct jump: ALL writes clamp the horizon
+
+Every direct jump between blocks of a region tested `g->resync || BEFORE(g->horizon, cyc + MAXCYC)`: two loads and
+two branches per block executed. A write that sets `GB_RESYNC_ALL` now also sets `g->horizon` to its own access time
+(`gb_resync_all`), so the horizon test alone sends the region back to the dispatcher. All checks pass; host
+instructions per frame fall a further 1.9-2.6%, more than the design doc's estimate of about two instructions per block.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Track A item A2.
+**Inferred user intent:** Faster compiled mode where it is cheap and safe.
+**Commit (code):** see the commit after this entry ("A2: one test per direct jump ...")
+
+### What I did
+- `runtime/gb.h`: `gb_resync_all(g, cyc)` sets the bit and `g->horizon = cyc`. `runtime/gb_core.c`: every ALL site
+  calls it; `mbc_write` takes the access time (its rom0 case). `runtime/gb_ppu.c`: the reschedule site.
+- `recomp/emit.js`: the L-check is `if (BEFORE(g->horizon, cyc + MAXCYC))`; `again` and the post-write tests unchanged.
+- Checked every reader of `g->horizon` first: the dispatcher sets it before every run (`gb_run.c:85`) and reads it for
+  its own block test before the run; the interpreter takes it by value; `hir/gbx.c` computes its room from it before
+  a slice. No reader sees a clamped value after the run that made it.
+
+### Why
+- After a clamp, `g->horizon` <= the write's time <= the block's `cyc`, so `BEFORE(g->horizon, cyc + MAXCYC)` is true.
+
+### What worked
+- `scripts/40-track-a-gate.sh a2`: `cpu-test: PASS`; lockstep 0 failures and equivalence IDENTICAL for all three
+  games; all six reference hash lists identical.
+- Host instructions per frame: SML 44,281 -> 43,213; Metroid II 60,802 -> 59,232; SML2 87,534 -> 85,877. Against the
+  baseline: -5.3%, -8.4%, -11.3% (various/track-a-a2.txt).
+
+### What didn't work
+- N/A
+
+### What I learned
+- The second load and branch per block mattered more than estimated (SML: 1,068 instructions per frame for about 409
+  blocks per frame, about 2.6 per block).
+
+### What was tricky to build
+- Making sure no code reads the horizon after a clamp expecting the dispatcher's value (list above).
+
+### What warrants a second pair of eyes
+- `gb_resync_all` writes `g->horizon` from inside device code; any future reader of `g->horizon` outside the
+  dispatcher's own step must take that into account.
+
+### What should be done in the future
+- A3 (the OAM DMA routine as one step), A4 (compact regions), A5 (EI leaders).
+
+### Code review instructions
+- `runtime/gb.h gb_resync_all`, its call sites, `recomp/emit.js` L-check.
+
+### Technical details
+- N/A

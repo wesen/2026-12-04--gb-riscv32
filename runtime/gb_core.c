@@ -44,7 +44,7 @@ static void map_all(gb_t *g) {
 }
 
 /* ------------------------------------------------------------------ MBC1 */
-static void mbc_write(gb_t *g, uint16_t a, uint8_t v) {
+static void mbc_write(gb_t *g, uint16_t a, uint8_t v, uint32_t cyc) {
   if (g->mbc_type == 0) return;
   if (a < 0x2000) {
     g->mbc_ram_en = (v & 0x0f) == 0x0a;
@@ -67,7 +67,7 @@ static void mbc_write(gb_t *g, uint16_t a, uint8_t v) {
     g->rom0_bank = bank0;
     const uint8_t *r0 = g->rom + (bank0 * 0x4000u) % g->rom_size;
     for (int p = 0; p < 0x40; p++) g->rmap[p] = r0 + p * 256;
-    g->resync |= GB_RESYNC_ALL;
+    gb_resync_all(g, cyc);
   }
   if (bank != g->rom_bank) {
     g->rom_bank = bank;
@@ -210,7 +210,7 @@ static void io_write(gb_t *g, uint8_t r, uint8_t v, uint32_t cyc) {
     g->sc = v & 0x81;
     if ((v & 0x81) == 0x81) { g->serial_busy = 1; g->serial_end = cyc + 4096; }
     gb_reschedule(g);
-    g->resync |= GB_RESYNC_ALL;
+    gb_resync_all(g, cyc);
     return;
   case 0x04: timer_catch_up(g, cyc); g->div_base = cyc; g->tima_t = cyc; break;
   case 0x05: timer_catch_up(g, cyc); g->tima = v; break;
@@ -237,7 +237,7 @@ static void io_write(gb_t *g, uint8_t r, uint8_t v, uint32_t cyc) {
   }
   /* timer and IF writes change when the next interrupt can come */
   gb_reschedule(g);
-  g->resync |= GB_RESYNC_ALL;
+  gb_resync_all(g, cyc);
 }
 
 uint8_t gb_read_slow(gb_t *g, uint16_t a, uint32_t cyc) {
@@ -250,7 +250,7 @@ uint8_t gb_read_slow(gb_t *g, uint16_t a, uint32_t cyc) {
 }
 
 void gb_write_slow(gb_t *g, uint16_t a, uint8_t v, uint32_t cyc) {
-  if (a < 0x8000) { mbc_write(g, a, v); return; }
+  if (a < 0x8000) { mbc_write(g, a, v, cyc); return; }
   if (a < 0xa000) { gb_ppu_catch_up(g, cyc); g->ppu.vram[a - 0x8000] = v; return; }
   if (a < 0xc000) {
     if (g->mbc_ram_en && g->eram_size) {
@@ -269,7 +269,7 @@ void gb_write_slow(gb_t *g, uint16_t a, uint8_t v, uint32_t cyc) {
     gb_catch_up(g, cyc);
     g->hram[0x7f] = v;
     gb_reschedule(g);
-    g->resync |= GB_RESYNC_ALL;
+    gb_resync_all(g, cyc);
     return;
   }
   if (a >= 0xff80) { g->hram[a - 0xff80] = v; return; }

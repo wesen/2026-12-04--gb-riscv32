@@ -191,6 +191,14 @@ uint8_t gb_ppu_read(gb_t *g, uint16_t a, uint32_t cyc);
  * became real calls on every guest load and store (Metroid II, regions of 32 blocks: 1,477 calls to gb_read8 and
  * 1,144 to gb_write8 left in the code, and the game ran slower than with one block per function). */
 #define GB_ALWAYS_INLINE static inline __attribute__((always_inline))
+/* A write that sets GB_RESYNC_ALL also pulls the horizon down to its own time (GBRV-004 A2), so compiled code's test
+ * before each direct jump, BEFORE(g->horizon, cyc + MAXCYC), catches it without a second load of resync. The
+ * dispatcher sets the horizon afresh before every run, so a clamp never outlives the run that made it. */
+static inline void gb_resync_all(gb_t *g, uint32_t cyc) {
+  g->resync |= GB_RESYNC_ALL;
+  g->horizon = cyc;
+}
+
 GB_ALWAYS_INLINE uint8_t gb_read8(gb_t *g, uint16_t a, uint32_t cyc) {
   const uint8_t *p = g->rmap[a >> 8];
   if (__builtin_expect(p != NULL, 1)) return p[a & 0xff];
