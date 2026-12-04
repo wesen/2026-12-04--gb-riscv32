@@ -122,3 +122,255 @@ and leave behind documentation an intern can learn the whole system from.
 ### Technical details
 - Board serial: `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5B61091051-if00`.
 - ESP32-P4 MAC e8:f6:0a:e0:ec:9f; flash manufacturer 0xc8 device 0x4019.
+
+## Step 2: Backups, subagents, and the runtime design
+
+Before touching the board's flash I backed up the user's current firmware, and I split the research into two
+subagents (book survey, PicoCalc platform survey) so I could design the runtime in parallel. Then I fixed the
+architecture: one SM83 table generating both engines, lazy devices with an event horizon, the book's span renderers.
+
+The design choices here carry the whole project, so they are recorded in detail; the design guide explains them for
+a newcomer.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1. Mid-step: "there is like a PIE PPU hing as well, right?" (answered: yes,
+Chapter 12's `ppu_span_vec` is a model of PIE in custom-0 encodings; a real-PIE port became a planned phase).
+**Assistant interpretation:** Build the system; keep the book's ideas, make them run on real hardware.
+**Inferred user intent:** A working, explainable pipeline from ROM to RV32 on the P4.
+**Commit (code):** N/A (design + backups).
+
+### What I did
+- `esptool --port <by-id> -b 2000000 read-flash 0x0 0x10000` and `read-flash 0x10000 0x800000` →
+  `backups/p4-bootloader-ptable-0x0-0x10000.bin` (sha256 80fc7a6d…) and `backups/picocalc-os-factory-0x10000.bin`
+  (sha256 84eab39c…), "Read 8388608 bytes from 0x00010000 in 80.6 seconds (832.5 kbit/s)". `backups/` is ignored.
+- Subagent `book-survey` → `reference/02-book-codebase-map-...md`, diary `log/03-diary-book-survey.md`.
+- Subagent `p4-platform-survey` → `reference/01-picocalc-esp32-p4-platform-reference.md`, diary `log/02-...`.
+- Decisions:
+  1. **One instruction table, two engines** (`recomp/sm83.js`): each instruction is a C snippet over macros
+     (`runtime/gb_cpu.h`). `gen-interp.js` makes the interpreter's `switch`; `emit.js` instantiates the same
+     snippets with constant operands for blocks. Registers live in C locals inside a block or the interpreter loop.
+  2. **Event horizon** (book Ch. 2 lookahead + Ch. 7 dispatcher): devices are lazy; `next_event` is the earliest
+     time a device can raise an *enabled* interrupt (or VBlank). A compiled block runs only if
+     `cyc + maxcyc <= horizon`; otherwise the interpreter steps. Interrupts are therefore taken at the same
+     instruction boundary in both engines.
+  3. **Hybrid discovery** (book §7.6): profile the interpreter with seeded random input, walk statically from what
+     ran, fall back to the interpreter for anything missed (and for RAM code: every game runs OAM DMA from HRAM).
+  4. **PPU**: the book's `span.c` vendored as `runtime/ppu_span.c`; my `gb_ppu.c` does timing and calls a span
+     renderer on every catch-up, exactly the book's FullPPU model.
+
+### Why
+- A hand-written interpreter plus a separate code generator would be two descriptions of the CPU that can drift;
+  one table makes "the block equals the interpreter" true by construction and testable by lockstep.
+- Running blocks only before the horizon keeps instruction-exact interrupt timing without per-instruction checks.
+
+### What worked
+- The backup completed; partition table recorded for restore.
+
+### What didn't work
+- N/A in this step.
+
+### What I learned
+- The book survey: the book's own discovery finds only 8-42% of the code these games execute (`JP HL` jump
+  tables, calls into banked ROM with unknown bank); SML2 keeps its stack in cartridge SRAM (SP=0xA8FD).
+- The platform survey: ST7365P 320x320 RGB565 big-endian on SPI2 (SPLL clock source required), STM32 keyboard at
+  I2C 0x1F with a 2 ms write-read gap, 360 MHz is the only CPU clock for a rev v1.3 P4 in IDF 5.4.2.
+
+### What was tricky to build
+- N/A (design).
+
+### What warrants a second pair of eyes
+- The horizon includes only interrupt sources whose IE bit is set; IF bits of disabled sources are computed lazily
+  when IF is read. Check this reasoning in `gb_reschedule` / `gb_ppu_next_event`.
+
+### What should be done in the future
+- N/A
+
+### Code review instructions
+- `runtime/gb.h` (state and API), `runtime/gb_cpu.h` (macros), `recomp/sm83.js` (table).
+
+### Technical details
+- `gb_t` is 107,776 bytes on the P4 (internal SRAM): page tables, 32 KB cartridge RAM, WRAM, HRAM, PPU state with
+  the 160x144 shade frame buffer, a 4096-entry block lookup cache.
+
+## Step 3: The runtime and the interpreter boot all three games
+
+I wrote the portable runtime (memory map, MBC1, timer, joypad, serial, interrupts, PPU timing, dispatcher), the
+interpreter generator, and a host harness. All three games booted to their title screens and into gameplay on the
+first run, which I checked by looking at a contact sheet of frames 150/450/900.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1.
+**Assistant interpretation:** Implement the runtime the recompiler targets.
+**Inferred user intent:** A correct machine before any compilation.
+**Commit (code):** 5271ac5 — "Portable DMG runtime and host harness: interpreter generated from one SM83 table"
+
+### What I did
+- `runtime/gb_core.c`, `gb_ppu.c`, `gb_interp.c`, `gb_run.c`, `gb.h`, `gb_cpu.h`; `recomp/gen-interp.js` →
+  `runtime/gen/interp_ops.inc` (255 + 256 cases); `host/main.c` (`gbrv-host`), `tools/shots.sh`,
+  `tools/contact_sheet.py`.
+- `make host && tools/shots.sh build/host/gbrv-host 900 "300:start:5,600:start:5" 150,450,900 build/shots`.
+
+### Why
+- The host harness is the test bed for everything else: frame hashes, PNGs, profiles, lockstep.
+
+### What worked
+- SML: title → World 1-1 → PAUSE; Metroid II: title → landing site; SML2: title → file select → map. 35-60k
+  frames/s on the host interpreter (the CPU halts most of each frame).
+
+### What didn't work
+- First compile: `ppu_span.h:8:11: error: expected identifier or '(' before numeric constant` — the book's
+  `#define H 144` collided with the register local `H`. Renamed to `PPU_W`/`PPU_H` in the header, kept `W`/`H` as
+  aliases inside `ppu_span.c` only.
+- The first contact sheet overwrote frames because all games wrote `frame-NNNNN.png` into one directory; fixed
+  with a per-game directory in `tools/shots.sh`.
+
+### What I learned
+- Nothing in these games needed sound to boot; sound registers are stored and read back with the DMG's OR masks.
+
+### What was tricky to build
+- VRAM and OAM writes must catch the PPU up first (slow path), or a write during a lazily-not-yet-drawn part of a
+  line would change pixels that real hardware had already drawn.
+
+### What warrants a second pair of eyes
+- `gb_ppu.c` LCD on/off handling and the STAT line (no DMG STAT-write quirk, no LY=153 quirk).
+
+### What should be done in the future
+- HALT bug is not modelled (found later by the CPU oracle subagent).
+
+### Code review instructions
+- `make host && ./build/host/gbrv-host "roms/Super Mario Land (World) (Rev 1).gb" --frames 900 --hash-every 150`.
+
+### Technical details
+- Post-boot state: A=01 F=B0 B=00 C=13 D=00 E=D8 H=01 L=4D SP=FFFE PC=0100, DIV=0xAB, IF=0xE1, LCDC=0x91.
+
+## Step 4: The recompiler, lockstep, and a frame-boundary divergence
+
+I wrote discovery (profile-seeded walk with bank context), block cutting and C emission, and checked them two ways:
+lockstep (each compiled block re-run by the interpreter on a copy of the machine, compared field by field) and
+end-to-end equivalence (frame hash and cycle count of every frame equal to an interpreter-only run). Lockstep passed
+at once, but equivalence failed at frame 2; the cause was a dispatcher-level difference, not instruction semantics.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1. Mid-step: "how much C / runtime do you need vs how much can our compiler
+generate?" (answered with the size table recorded below).
+**Assistant interpretation:** Compile the games and prove the compiled code equals the interpreter.
+**Inferred user intent:** Real compilation, verified.
+**Commit (code):** 96e92cc — "Recompiler: profile-seeded discovery, block cutting, C emission; host pipeline per game";
+2b13b8a — "CPU oracle test vs the book's spec; shared input scripts; per-game symbol names"
+
+### What I did
+- `recomp/discover.js`, `recomp/emit.js`, `recomp/gbrv-recomp.js`, `tools/recompile-game.sh`; host `--monkey`,
+  `--lockstep`, `--profile`, `--misses`.
+- `tools/recompile-game.sh GAME` for sml, metroid2, sml2.
+
+### Why
+- Lockstep proves each block; equivalence proves the dispatcher, interrupts and frame boundaries too.
+
+### What worked
+- Lockstep 0 failures: SML 1,795,514 blocks; Metroid II 454,835; SML2 888,952.
+- Equivalence "IDENTICAL over 8000 frames" for all three; 93-95% of executed cycles in compiled blocks.
+- Discovery: SML 4,718 profiled instructions → 6,690 found, 2,604 blocks; Metroid II 8,740 → 12,505, 2,921 blocks;
+  SML2 9,049 → 16,259, 3,786 blocks.
+- CPU oracle subagent (log/04): 1,462,272 vectors from the book's spec, 0 mismatches; 19 injected bugs detected.
+
+### What didn't work
+- First lockstep: `lockstep: block bank 2 pc 05de differs in a (block pc=05e6 cyc=4411864; interp pc=05e2
+  cyc=4273164)` — my harness's 10,000-instruction guard stopped the shadow interpreter inside a long self-loop
+  (a memcpy block iterating internally). Raised the guard; 0 failures.
+- Equivalence failed: hashes differed from frame 2 (`cyc` 141536 compiled vs 135900 interpreted). With the LCD off
+  there is no event, so a self-looping block ran ~5,600 cycles past the frame's time budget, moving the frame
+  boundary and with it the frame at which keys change. Fix: `g->horizon = min(next_event, frame limit)`, used by the
+  dispatcher, the interpreter and the blocks' internal loops.
+
+### What I learned
+- "Same instructions" is not enough: the engines must also agree on *where they stop*, because input is applied
+  at frame boundaries.
+
+### What was tricky to build
+- Block cutting: a block cut by the length limit must leave its fall-through address as another block start,
+  otherwise the dispatcher misses and interprets.
+
+### What warrants a second pair of eyes
+- `discover.js` does not follow the fall-through of `RST` unless the profile executed it (jump tables follow
+  `RST $28`-style dispatchers). A game where a never-profiled RST returns normally just interprets there.
+
+### What should be done in the future
+- Feed device miss lists (`misses` command) back as profile entries; chain blocks directly.
+
+### Code review instructions
+- `tools/recompile-game.sh sml` prints discovery stats, lockstep and equivalence.
+
+### Technical details
+- Size answer given to the user: hand-written runtime ~1,100 lines (devices 9 KB RV32), interpreter generated from
+  the table (37 KB), PPU renderers 6 KB, platform 13 KB; recompiled code 436 KB (SML), 583 KB (Metroid II),
+  907 KB (SML2) of RV32 from 48k/64k/83k lines of generated C.
+
+## Step 5: The firmware on the PicoCalc, and two serial-port lessons
+
+I wrote the standalone ESP-IDF firmware (LCD, keyboard, console, emulation task) and flashed only the app at
+0x10000. The recompiled Metroid II ran at 59.73 frames/s using about 4% of one core, and every frame hash of
+6,000-frame scripted runs matched the x86 host for all three games, compiled and interpreted.
+
+Two things went wrong on the way: opening the serial port reset the board, and that reset wedged the keyboard
+controller.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1. Mid-step: "is this supposed to be realtime, or are you just jumping around?"
+(answered: normal play is paced real time; the `run` comparisons execute unpaced at 12-21x and refresh the LCD every
+32nd frame while cycling the games).
+**Assistant interpretation:** Run the compiled games on the real board, verify them.
+**Inferred user intent:** See the games running on the hardware.
+**Commit (code):** fdab5dc — "ESP32-P4 firmware: three recompiled games on the PicoCalc, host tool over serial"
+
+### What I did
+- `firmware/` (CMake embeds ROMs, links `build/games/*/gen`), `tools/fw-build.sh`, `tools/gbrv.py`.
+- `python3 -I tools/gbrv.py flash build/fw/gbrv-p4.bin` → "Wrote 3269408 bytes (1341200 compressed) at 0x00010000
+  in 27.7 seconds (942.8 kbit/s). Hash of data verified."
+- `tools/gbrv.py compare GAME 6000 compiled|interp` for all three games.
+
+### Why
+- Only the app is written, so the bootloader, partition table (`72721dc3…` identical) and user data stay.
+
+### What worked
+- Boot: "gbrv-p4: 3 games, gb_t 107776 bytes"; LCD "ST7365P on spi2 at 40000 kHz".
+- Status: `"fps":59.73,"emu_us":690,"load":0.041,"compiled_share":0.9567,"lcd_fps":20.0` (Metroid II).
+- `shot` over serial decoded to the Metroid II title screen (CRC checked).
+- compare: 60 hashes per run, 0 differ, for metroid2/sml/sml2 × compiled/interp.
+
+### What didn't work
+- CMake: "CONFIGURE_DEPENDS is invalid for script and find package modes." — ESP-IDF runs component CMakeLists in
+  script mode first; guarded with `if(CMAKE_BUILD_EARLY_EXPANSION) ... return()`.
+- `-D SDKCONFIG=build/fw/sdkconfig` → "FileNotFoundError: ... firmware/build/fw/sdkconfig" (relative to the project
+  dir); now absolute in `tools/fw-build.sh`.
+- `lcd.c:79:3: error: implicit declaration of function 'esp_cache_get_alignment'` — declared in
+  `esp_private/esp_cache_private.h` in IDF 5.4.2.
+- Every connect reset the board ("rst:0x1 (POWERON)" in the reply, then `TimeoutError: no "#OK stats" within 30.0 s`).
+  The kernel raises DTR+RTS on open (harmless for the auto-reset circuit); my tool then cleared DTR first, leaving
+  (DTR=0, RTS=1) for a moment, which pulls EN low. Clearing RTS first fixed it (frame counter continuous across
+  connects: `#HASH 552 …`, `#HASH 624 …`).
+- That reset hit picocalc-os during an I2C transaction before my `hold` arrived: the keyboard controller NACKs
+  ("I2C transaction unexpected nack detected"). Added the documented recovery (3.5 s quiet bus, recreate the
+  master) and silenced the driver log; three recoveries did not help, so the PicoCalc needs a power cycle (asked
+  the user).
+
+### What I learned
+- Compiled mode is faster only on Metroid II on the board (876 vs 956 µs/frame unpaced); slower on SML (908 vs 788)
+  and SML2 (1,309 vs 1,116). Hypotheses: compiled code runs from flash through the cache while the 37 KB interpreter
+  stays hot; short blocks (mean 2.6-4.3 instructions) pay dispatch overhead; drawing dominates the frame.
+
+### What was tricky to build
+- The order of modem-line changes on open (above).
+
+### What warrants a second pair of eyes
+- `lcd_draw_gb` double-buffering: a bounce buffer is refilled only after the transaction queued two chunks earlier
+  completed.
+
+### What should be done in the future
+- Measure CPU vs drawing time; try running code from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`); chain blocks; PIE.
+
+### Code review instructions
+- `tools/fw-build.sh && python3 -I tools/gbrv.py flash && python3 -I tools/gbrv.py compare metroid2 3000`.
+
+### Technical details
+- unpaced 6000-frame runs (µs/frame, compiled vs interp): metroid2 876.5 / 955.9; sml 907.6 / 788.0;
+  sml2 1308.5 / 1115.7. Final hashes equal across modes and machines: 8765ecc5, f788b9ff, 7aac6b31.
