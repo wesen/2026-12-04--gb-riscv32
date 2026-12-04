@@ -451,3 +451,80 @@ firmware ..."
 ### Technical details
 - Board run summary (book, hash every frame, serial-bound): `"blocks_run":90763,"compiled_share":0.9395,
   "interp_insns":753251` over 8000 frames.
+
+## Step 8: Phase B step 5 — the same Host IR through gcc: the backend explains 80 µs of the gap, the structure 128 µs
+
+To separate "the book's backend" from "the book's program structure", I printed the same optimized Host IR module
+twice: through the book's RV32 backend (the `.S` image of Step 7) and through the book's own C printer `toC`, compiled
+by riscv32 gcc at the firmware's `-O2`. Both run Super Mario Land on the board, identical to the host on all 8,000
+frames. Per frame without drawing: book backend 414.6 µs, the same IR through gcc 335.0 µs, our own C regions
+through gcc 207.2 µs.
+
+### Prompt Context
+**User prompt (verbatim):** "ok do it" (after I proposed step 5: "Take the same book Host IR module, lower it through
+C and gcc for the P4, and compare it with our gcc engine"). Earlier in this exchange: "do we use the Host IR in both
+cases? and in one we lower to C and then gcc, and in the other we lower to rv32 directly?", "does our gcc engine use
+anything from the book?", "or did you use the book to redesign it from scratch?", "do you think building our version
+of Host IR is worth doing?"
+**Assistant interpretation:** Build the Host IR → C → gcc variant for the P4 and measure the three engines.
+**Inferred user intent:** Decide from evidence whether a Host IR (the book's or our own) is worth pursuing.
+**Commit (code):** see the commit after this entry — "Phase B step 5: the same Host IR module through the book's toC
+and gcc on the P4 ..."
+
+### What I did
+- `hir/c32.js`: the book's unmodified `toC` with linkage changes made on its text and checked (globals and `run`
+  static; host stand-ins forward to `gbx_dev_rd`/`gbx_dev_wr`, `inline` instead of `noinline`; a `gbx_program`
+  appended). `hir/build.js --c32` prints it from the same module object as `--asm`, before it.
+- `scripts/25-hir-c32-build.sh GAME`: compiles it with riscv32-esp-elf-gcc -O2 and lists sections next to the `.S`.
+- Firmware: `gbrv_game.hirc`, CMake adds `GAME.c32.c` (with `-w`), `engine gcc|book|bookc`, BOOK C in the status bar.
+- `hir/gbx.c` `gbx_attach`: copy WRAM from `g->rmap[0xc0]` (where it lives now) instead of `g->wram`, so switching
+  from one image to the other mid-game keeps WRAM.
+
+### Why
+- `toC` keeps the module's memory placement (const ROM and tables in flash, state in `.bss`), as the `.S` image does,
+  so the two images differ only in the backend. The flat-C printer (one 1.7 MB array) would have put the state in PSRAM.
+
+### What worked
+- `node hir/build.js --rom ... --name sml --c32 --asm`: 22.29 s, 1,249,264 KB; `sml.c32.c` 19,746,167 bytes.
+- Script 25: gcc -O2 compiles it in 44 s; sections before linking (text / rodata / bss): C image 1,119,360 / 682,936
+  / 32,798; `.S` image 1,083,440 / 732,372 / 32,840; both leave only `gbx_dev_rd gbx_dev_wr` undefined.
+- Firmware 7,085,776 bytes ("0x13e130 bytes (16%) free" of the 8 MB partition).
+- `24-board-hash-list.py sml bookc ...` and `... sml book ...`: "8000 frames compared ... 0 differ" each.
+- x86 flat image after the gbx.c change (script 21): 8,000 frames identical.
+- `bench sml 3000 none,pie`, µs per frame, compiled (interp 611.3 / 970.3 for all):
+
+  | engine | none | pie |
+  |---|---|---|
+  | gcc (our C regions) | 207.2 | 561.8 |
+  | bookc (book IR, toC, gcc) | 335.0 | 694.4 |
+  | book (book IR, book backend) | 414.6 | 784.8 |
+
+### What didn't work
+- First firmware build of this step: `engine_book` was used by the status-bar code above its declaration; moved the
+  declaration next to `G`. (Compile error caught before flashing; I did not keep its text.)
+
+### What I learned
+- On the same IR, gcc beats the book's backend by 79.6 µs per frame (19%). Our C structure beats the book's
+  structure, both through gcc, by 127.8 µs (38%). The structure costs more than the backend.
+- The structure cost has candidates not yet separated: guest registers kept in the `st` array rather than in host
+  registers across a region, the per-slice copy (registers, 127 bytes of HRAM each way), `after()` after every device
+  access (including `g->rom_bank % g->rom_banks`, a division), and empty slices.
+
+### What was tricky to build
+- Keeping the two images from one module: `--c32` is printed before `--asm` in one run, because the asm path may
+  change the module object.
+
+### What warrants a second pair of eyes
+- `c32.js` edits toC's text by exact strings and throws when one is not found exactly once; a change in the book's
+  `toC` breaks it loudly rather than silently.
+
+### What should be done in the future
+- If the book engine is to be kept: a C-side entry table (no empty slices), HRAM shared, `after()` without the
+  division. Otherwise the decision is the user's (GBA question, see the reply after this step).
+
+### Code review instructions
+- `hir/c32.js`, `hir/build.js --c32`, `firmware/main/app_main.c` `apply_mode`; reproduce with script 25, then
+  `24-board-hash-list.py sml bookc compiled build/hir/ref/sml-compiled.txt 8000` and `tools/gbrv.py bench`.
+
+### Technical details
+- Both book images are linked into one firmware; `engine` switches at run time; the hash lists are compared per frame.

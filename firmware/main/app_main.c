@@ -12,7 +12,8 @@
  *   stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear]
  *   run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY]   reset, then run unpaced with scripted input,
  *                                                    printing "#HASH frame hash" every EVERY frames
- *   engine book|gcc (GBRV-002: the book's RV32 image or our gcc regions for compiled mode)
+ *   engine gcc|book|bookc (GBRV-002: compiled mode runs our gcc regions, the book's RV32 image, or the same
+ *                          Host IR as C through gcc)
  *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot
  *   pie test [N] [SEED] | pie bench [FRAMES]        (GBRV_PIE builds) the PIE renderer checked against words,
  *                                                    and the renderers and PIE operations timed alone
@@ -43,6 +44,8 @@ static const char *TAG = "gbrv";
 #define FRAME_US 16742.706 /* 70224 T-cycles at 4,194,304 Hz */
 
 static gb_t G; /* internal SRAM: the machine is hot */
+static int engine_book; /* compiled-code engine: 0 gcc, 1 book (RV32 image), 2 bookc (see apply_mode) */
+static const char *const engine_names[] = {"gcc", "book", "bookc"};
 static int cur_game = -1;
 static uint8_t *rom_copy;    /* the ROM in PSRAM */
 static uint8_t *miss_bits;   /* (bank, pc) where the dispatcher found no block, for hybrid recompilation */
@@ -94,7 +97,7 @@ static int two_sided(char *out, const char *left, const char *right) {
 static void draw_help(void) {
   char l[4][64];
   snprintf(l[0], 64, "GAME  %s", short_name());
-  snprintf(l[1], 64, "MODE  %s %u%%", G.slice ? "BOOK RV32" : G.use_blocks ? "COMPILED" : "INTERP", (unsigned)bar_share);
+  snprintf(l[1], 64, "MODE  %s %u%%", G.slice ? (engine_book == 2 ? "BOOK C" : "BOOK RV32") : G.use_blocks ? "COMPILED" : "INTERP", (unsigned)bar_share);
   snprintf(l[2], 64, "DRAW  %s  SPI %uMHZ", renderer_name, (unsigned)(lcd_actual_khz() / 1000));
   snprintf(l[3], 64, "CPU   %u.%u%% OF CORE 1", (unsigned)(bar_load_x10 / 10), (unsigned)(bar_load_x10 % 10));
   const char *page[20] = {
@@ -120,7 +123,7 @@ static void draw_bars(void) {
   }
   int compiled = G.use_blocks;
   /* top: GAME .... MODE RENDERER, the mode green (compiled) or orange (interpreted), the renderer light blue */
-  const char *mode = G.slice ? "BOOK" : compiled ? "COMPILED" : "INTERP";
+  const char *mode = G.slice ? (engine_book == 2 ? "BOOK C" : "BOOK") : compiled ? "COMPILED" : "INTERP";
   compiled = compiled || G.slice != NULL;
   char mr[32];
   snprintf(mr, sizeof mr, "%s  %s", mode, renderer_name);
@@ -181,19 +184,22 @@ static void set_renderer(const char *name) {
   else { G.span = ppu_span_words; renderer_name = "words"; }
 }
 
-/* GBRV-002 Phase B: which engine runs compiled code. 0: our gcc-compiled regions (gb_run.c's blocks); 1: the book's
- * Host IR regions compiled to RV32 by the book's own backend (hir/gbx.c), for games that link an image; what the
- * image cannot run falls back to the interpreter, so the two engines can be compared alone. */
-static int engine_book;
+/* GBRV-002 Phase B: which engine runs compiled code. 0 (gcc): our gcc-compiled regions (gb_run.c's blocks); 1 (book):
+ * the book's Host IR regions compiled to RV32 by the book's own backend (hir/gbx.c); 2 (bookc): the same Host IR
+ * module printed as C by the book's toC and compiled by gcc (step 5). Book engines exist for games that link an
+ * image; what an image cannot run falls back to the interpreter, so each engine is measured alone. */
 
-static const char *mode_name(void) { return G.slice ? "book" : G.use_blocks ? "compiled" : "interp"; }
+static const char *mode_name(void) {
+  return G.slice ? engine_names[engine_book] : G.use_blocks ? "compiled" : "interp";
+}
 
 /* compiled: the selected engine; otherwise the interpreter alone */
 static void apply_mode(int compiled) {
 #ifdef GBRV_HIR
   const gbrv_game *gm = cur_game >= 0 ? &gbrv_games[cur_game] : NULL;
-  if (compiled && engine_book && gm && gm->hir) {
-    gbx_use(&G, (const gbx_program *)gm->hir);
+  const void *img = !gm ? NULL : engine_book == 1 ? gm->hir : engine_book == 2 ? gm->hirc : NULL;
+  if (compiled && img) {
+    gbx_use(&G, (const gbx_program *)img);
     G.slice = gbx_slice;
     G.use_blocks = 0;
     status_dirty = 1;
@@ -405,9 +411,9 @@ static void command(char *line) {
     apply_mode(!strcmp(argv[1], "compiled") || !strcmp(argv[1], "book"));
     printf("mode %s\n", mode_name());
   } else if (!strcmp(c, "engine") && argc > 1) {
-    engine_book = !strcmp(argv[1], "book");
+    engine_book = !strcmp(argv[1], "book") ? 1 : !strcmp(argv[1], "bookc") ? 2 : 0;
     apply_mode(G.use_blocks || G.slice != NULL);
-    printf("engine %s, mode %s\n", engine_book ? "book" : "gcc", mode_name());
+    printf("engine %s, mode %s\n", engine_names[engine_book], mode_name());
   } else if (!strcmp(c, "keys") && argc > 1) {
     con_keys = strcmp(argv[1], "none") ? gb_key_bits(argv[1]) : 0;
   } else if (!strcmp(c, "press") && argc > 2) {

@@ -9,6 +9,7 @@ typedef struct {
   const uint8_t *rom_start, *rom_end;
   const gb_program *prog; /* NULL: interpreted only */
   const void *hir;        /* GBRV-002 Phase B: the book's RV32 image (a gbx_program, hir/gbx.h), or NULL */
+  const void *hirc;       /* the same Host IR module through the book's toC and gcc (step 5), or NULL */
 } gbrv_game;
 
 extern const gbrv_game gbrv_games[];

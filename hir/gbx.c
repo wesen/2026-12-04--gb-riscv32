@@ -52,8 +52,9 @@ void gbx_attach(gb_t *g, const gbx_program *p) {
   uint8_t *w = p->ram + 0x4000;
   if (g->rmap[0xc0] == w) return;
   /* WRAM lives in the image's RAM from now on: the runtime reaches it only through these pages (gb_core.c map_all;
-   * OAM DMA copies through rmap), and the image through its own addresses */
-  memcpy(w, g->wram, 0x2000);
+   * OAM DMA copies through rmap), and the image through its own addresses. Copy it from where it lives now: g->wram
+   * after gb_init/gb_reset, or another image's RAM when the firmware switches images mid-game (both 8 KB contiguous). */
+  memmove(w, g->rmap[0xc0], 0x2000);
   for (int pg = 0xc0; pg < 0xe0; pg++) g->rmap[pg] = g->wmap[pg] = w + (pg - 0xc0) * 256;
   for (int pg = 0xe0; pg < 0xfe; pg++) g->rmap[pg] = g->wmap[pg] = w + (pg - 0xe0) * 256;
 }

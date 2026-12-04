@@ -7,6 +7,8 @@
 //              x86 check of the module and the glue (hir/cflat.js)
 //     --asm    GAME.S, GAME.prog.c: RV32 assembler with symbolic relocations from the book's backend with our
 //              selection (hir/asm.js), for the firmware
+//     --c32    GAME.c32.c: the same module through the book's toC, for gcc on the P4 (hir/c32.js; step 5: the two
+//              backends on one module). Printed before --asm, from the same module object.
 //
 //   node hir/build.js --rom ROM --name GAME [--out build/games/GAME/hir] [--profiles DIR] [--cap 32] [--flat] [--asm]
 //
@@ -19,10 +21,10 @@ const { toFlatC } = require('./cflat.js');
 const IR = require('../imports/one-machine-many-targets/book/lib/hir/ir.js');
 
 const argv = process.argv.slice(2);
-const opt = { cap: 32, flat: false, asm: false };
+const opt = { cap: 32, flat: false, asm: false, c32: false };
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
-  if (a === '--flat' || a === '--asm') opt[a.slice(2)] = true;
+  if (a === '--flat' || a === '--asm' || a === '--c32') opt[a.slice(2)] = true;
   else opt[a.slice(2)] = argv[++i];
 }
 if (!opt.rom || !opt.name) throw new Error('usage: hir/build.js --rom ROM --name GAME [--flat] [--asm]');
@@ -85,6 +87,15 @@ const gbx_program *const gbx_programs[] = {&gbx_program_${name}, 0};
   );
   stats.flat = { cBytes: r.c.length, dataBytes: r.data.length, memBytes: r.layout.end, ms: Date.now() - t };
   log('flat', JSON.stringify(stats.flat));
+}
+
+if (opt.c32) {
+  const { toC32 } = require('./c32.js');
+  const t = Date.now();
+  const c = toC32(m, { name, crc: stats.crc32 });
+  fs.writeFileSync(path.join(out, `${name}.c32.c`), c);
+  stats.c32 = { cBytes: c.length, ms: Date.now() - t };
+  log('c32', JSON.stringify(stats.c32));
 }
 
 if (opt.asm) {
