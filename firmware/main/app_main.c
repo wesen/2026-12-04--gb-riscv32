@@ -9,10 +9,10 @@
  *
  * Console commands (each reply ends with "#OK <command>"):
  *   help | games | game N|NAME | reset | mode compiled|interp | keys SPEC|none | press SPEC FRAMES
- *   stats | hash | shot | renderer ref|span|packed|words|pie | palette green|gray | misses [clear]
+ *   stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear]
  *   run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY]   reset, then run unpaced with scripted input,
  *                                                    printing "#HASH frame hash" every EVERY frames
- *   turbo on|off | lcd on|off | hold | reboot
+ *   turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | hold | reboot
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -46,7 +46,8 @@ static QueueHandle_t cmdq;
 /* the display hand-off: emu copies a finished frame here when the lcd task is idle */
 static uint8_t disp_fb[PPU_W * PPU_H];
 static volatile int disp_busy, lcd_enabled = 1;
-static volatile uint32_t disp_frames;
+static volatile uint32_t disp_frames, disp_lines, disp_us, lcd_req_hz;
+static volatile int lcd_full; /* lcd full on: redraw every line of every picture (to measure the panel) */
 static TaskHandle_t lcd_h;
 static uint16_t palette[4] = {0xe7da, 0x8e0e, 0x334a, 0x08c4}; /* DMG green */
 
@@ -69,15 +70,18 @@ static void on_miss(gb_t *g, uint32_t bank, uint16_t pc) {
   if (miss_bits && off / 8 < miss_bits_n) miss_bits[off >> 3] |= (uint8_t)(1u << (off & 7));
 }
 
+static void span_none(struct ppu *p, int y, int p0, int p1) {} /* for timing the CPU alone */
+
 static void set_renderer(const char *name) {
-  if (!strcmp(name, "ref")) G.span = ppu_span_ref;
-  else if (!strcmp(name, "span")) G.span = ppu_span;
-  else if (!strcmp(name, "packed")) G.span = ppu_span_packed;
+  /* renderer_name must point at a constant: the command line it came from is reused */
+  if (!strcmp(name, "none")) { G.span = span_none; renderer_name = "none"; }
+  else if (!strcmp(name, "ref")) { G.span = ppu_span_ref; renderer_name = "ref"; }
+  else if (!strcmp(name, "span")) { G.span = ppu_span; renderer_name = "span"; }
+  else if (!strcmp(name, "packed")) { G.span = ppu_span_packed; renderer_name = "packed"; }
 #ifdef GBRV_PIE
-  else if (!strcmp(name, "pie")) G.span = ppu_span_pie;
+  else if (!strcmp(name, "pie")) { G.span = ppu_span_pie; renderer_name = "pie"; }
 #endif
-  else { G.span = ppu_span_words; name = "words"; }
-  renderer_name = name;
+  else { G.span = ppu_span_words; renderer_name = "words"; }
 }
 
 static int load_game(int i) {
@@ -116,7 +120,15 @@ static void lcd_task(void *arg) {
   lcd_fill(0x0000);
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    lcd_draw_gb(disp_fb, palette);
+    if (lcd_req_hz) {
+      lcd_set_hz((int)lcd_req_hz);
+      lcd_req_hz = 0;
+      lcd_invalidate();
+    }
+    if (lcd_full) lcd_invalidate();
+    int64_t t0 = esp_timer_get_time();
+    disp_lines += (uint32_t)lcd_draw_gb(disp_fb, palette);
+    disp_us += (uint32_t)(esp_timer_get_time() - t0);
     disp_frames++;
     disp_busy = 0;
   }
@@ -137,18 +149,23 @@ static void print_stats(const char *ev) {
   const gb_stats *s = &G.stats;
   double bc = (double)(s->block_cycles - win.blocks_cyc0), ic = (double)(s->interp_cycles - win.interp_cyc0);
   printf("#GBRV {\"ev\":\"%s\",\"game\":\"%s\",\"mode\":\"%s\",\"renderer\":\"%s\",\"fps\":%.2f,\"emu_us\":%.0f,"
-         "\"emu_us_max\":%" PRIu32 ",\"load\":%.3f,\"compiled_share\":%.4f,\"lcd_fps\":%.1f,\"frames\":%" PRIu32
+         "\"emu_us_max\":%" PRIu32 ",\"load\":%.3f,\"compiled_share\":%.4f,\"lcd_fps\":%.1f,\"lcd_lines\":%.0f,"
+         "\"lcd_khz\":%" PRIu32 ",\"lcd_us\":%.0f,\"frames\":%" PRIu32
          ",\"kbd\":%d,\"heap_int\":%u,\"heap_psram\":%u}\n",
          ev, cur_game >= 0 ? gbrv_games[cur_game].name : "-", G.use_blocks ? "compiled" : "interp", renderer_name,
          secs > 0 ? win.frames / secs : 0, win.frames ? (double)win.emu_us / win.frames : 0, win.emu_us_max,
          win.frames ? (double)win.emu_us / win.frames / FRAME_US : 0, bc + ic > 0 ? bc / (bc + ic) : 0,
-         secs > 0 ? disp_frames / secs : 0, G.frames, kbd_ok(),
+         secs > 0 ? disp_frames / secs : 0, disp_frames ? (double)disp_lines / disp_frames : 0, lcd_actual_khz(),
+         disp_frames ? (double)disp_us / disp_frames : 0,
+         G.frames, kbd_ok(),
          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
   memset(&win, 0, sizeof win);
   win.t0 = now;
   win.blocks_cyc0 = s->block_cycles;
   win.interp_cyc0 = s->interp_cycles;
   disp_frames = 0;
+  disp_lines = 0;
+  disp_us = 0;
 }
 
 static void base64_lines(const uint8_t *p, size_t n) {
@@ -217,8 +234,8 @@ static void command(char *line) {
   const char *c = argv[0];
   if (!strcmp(c, "help")) {
     puts("help | games | game N|NAME | reset | mode compiled|interp | keys SPEC|none | press SPEC FRAMES");
-    puts("stats | hash | shot | renderer ref|span|packed|words|pie | palette green|gray | misses [clear]");
-    puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | hold | reboot");
+    puts("stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear]");
+    puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | hold | reboot");
     puts("keys: arrows=D-pad X/K/L=A Z/J=B Enter=START Space=SELECT; F1-F3 game, F5 mode, F6 renderer, Esc reset");
   } else if (!strcmp(c, "games")) {
     for (int i = 0; i < gbrv_ngames; i++)
@@ -261,6 +278,10 @@ static void command(char *line) {
     run_script(frames, argc > 2 && strcmp(argv[2], "-") ? argv[2] : "", seed, start, every);
   } else if (!strcmp(c, "turbo") && argc > 1) {
     turbo = !strcmp(argv[1], "on");
+  } else if (!strcmp(c, "lcd") && argc > 2 && !strcmp(argv[1], "full")) {
+    lcd_full = !strcmp(argv[2], "on");
+  } else if (!strcmp(c, "lcd") && argc > 2 && !strcmp(argv[1], "mhz")) {
+    lcd_req_hz = (uint32_t)atoi(argv[2]) * 1000000u; /* applied by the lcd task before its next picture */
   } else if (!strcmp(c, "lcd") && argc > 1) {
     lcd_enabled = !strcmp(argv[1], "on");
   } else if (!strcmp(c, "hold")) {

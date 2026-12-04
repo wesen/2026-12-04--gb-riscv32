@@ -6,6 +6,8 @@
   tools/gbrv.py shot OUT.png           capture the current frame (#SHOT ... #END), check its CRC, write a PNG
   tools/gbrv.py compare GAME [FRAMES] [compiled|interp]
                                        replay seeded input on the board and the host; compare frame hashes
+  tools/gbrv.py bench [GAMES] [FRAMES] [RENDERERS]
+                                       unpaced runs: us/frame per game x renderer x compiled/interp
   tools/gbrv.py monitor [SECONDS]      print what the board says
   tools/gbrv.py reset                  pulse EN (hardware reset) and print the boot log for a few seconds
 
@@ -147,6 +149,28 @@ def compare(game, frames, seed, every, mode):
     return not bad
 
 
+def bench(games, frames, renderers, modes):
+    """Unpaced scripted runs on the board: microseconds per frame for each game x renderer x mode."""
+    s = open_port()
+    rows = []
+    for game in games:
+        command(s, f'game {game}', echo=False)
+        for r in renderers:
+            command(s, f'renderer {r}', echo=False)
+            for m in modes:
+                command(s, f'mode {m}', echo=False)
+                lines = command(s, f'run {frames} {START[game]} 77:500 0', timeout=900, echo=False)
+                summary = next(l for l in lines if '"ev":"run"' in l)
+                us = float(summary.split('"us_per_frame":')[1].split(',')[0])
+                share = float(summary.split('"compiled_share":')[1].split(',')[0])
+                h = summary.split('"hash":"')[1][:8]
+                rows.append((game, r, m, us, share, h))
+                print(f'{game:9s} {r:7s} {m:9s} {us:8.1f} us/frame  compiled_share={share:.3f} hash={h}', flush=True)
+    command(s, 'renderer words', echo=False)
+    command(s, 'mode compiled', echo=False)
+    return rows
+
+
 def main(argv):
     if not argv:
         print(__doc__)
@@ -168,6 +192,11 @@ def main(argv):
         frames = int(argv[2]) if len(argv) > 2 else 3000
         mode = argv[3] if len(argv) > 3 else 'compiled'
         return 0 if compare(game, frames, 77, 100, mode) else 1
+    elif op == 'bench':
+        games = argv[1].split(',') if len(argv) > 1 else ['metroid2', 'sml', 'sml2']
+        frames = int(argv[2]) if len(argv) > 2 else 3000
+        renderers = argv[3].split(',') if len(argv) > 3 else ['words', 'none']
+        bench(games, frames, renderers, ['compiled', 'interp'])
     elif op == 'monitor':
         monitor(float(argv[1]) if len(argv) > 1 else 10)
     elif op == 'reset':

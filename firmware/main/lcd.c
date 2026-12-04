@@ -57,6 +57,22 @@ static void window(int x0, int y0, int x1, int y1) {
   gpio_set_level(PIN_DC, 1);
 }
 
+static void add_device(int hz) {
+  spi_device_interface_config_t cfg = {.clock_source = SPI_CLK_SRC_SPLL, .clock_speed_hz = hz, .mode = 0,
+                                       .spics_io_num = PIN_CS, .queue_size = 4};
+  ESP_ERROR_CHECK(spi_bus_add_device(SPI2_HOST, &cfg, &dev));
+  int k = 0;
+  spi_device_get_actual_freq(dev, &k);
+  khz = (uint32_t)k;
+}
+
+uint32_t lcd_set_hz(int hz) {
+  spi_bus_remove_device(dev);
+  add_device(hz);
+  ESP_LOGI(TAG, "spi2 now at %u kHz", (unsigned)khz);
+  return khz;
+}
+
 void lcd_init(int hz) {
   gpio_config_t io = {.pin_bit_mask = (1ULL << PIN_DC) | (1ULL << PIN_RST), .mode = GPIO_MODE_OUTPUT};
   ESP_ERROR_CHECK(gpio_config(&io));
@@ -69,12 +85,7 @@ void lcd_init(int hz) {
   spi_bus_config_t bus = {.mosi_io_num = PIN_MOSI, .miso_io_num = -1, .sclk_io_num = PIN_SCK,
                           .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = CHUNK};
   ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
-  spi_device_interface_config_t cfg = {.clock_source = SPI_CLK_SRC_SPLL, .clock_speed_hz = hz, .mode = 0,
-                                       .spics_io_num = PIN_CS, .queue_size = 4};
-  ESP_ERROR_CHECK(spi_bus_add_device(SPI2_HOST, &cfg, &dev));
-  int k = 0;
-  spi_device_get_actual_freq(dev, &k);
-  khz = (uint32_t)k;
+  add_device(hz);
   size_t align = 0;
   esp_cache_get_alignment(MALLOC_CAP_DMA, &align);
   if (align < 4) align = 4;
@@ -131,34 +142,62 @@ void lcd_fill(uint16_t c) {
   }
 }
 
-void lcd_draw_gb(const uint8_t *shades, const uint16_t palette[4]) {
-  uint32_t pal2[4]; /* two panel pixels per Game Boy pixel, already in wire byte order */
-  for (int i = 0; i < 4; i++) {
-    uint16_t be = (uint16_t)((palette[i] >> 8) | (palette[i] << 8));
-    pal2[i] = ((uint32_t)be << 16) | be;
-  }
-  window(0, 16, 319, 303);
+static uint8_t last[160 * 144]; /* the picture on the panel */
+static uint16_t last_pal[4];
+static int last_valid;
+
+void lcd_invalidate(void) { last_valid = 0; }
+
+/* send Game Boy lines [y0, y1) */
+static void send_lines(const uint8_t *shades, const uint32_t pal2[4], int y0, int y1) {
+  window(0, 16 + 2 * y0, 319, 16 + 2 * y1 - 1);
   spi_transaction_t t[2];
-  int inflight = 0;
-  for (int c = 0; c < 144 / GB_ROWS_PER_CHUNK; c++) {
-    int b = c & 1;
+  int inflight = 0, k = 0;
+  for (int y = y0; y < y1; k++) {
+    int b = k & 1, n = y1 - y > GB_ROWS_PER_CHUNK ? GB_ROWS_PER_CHUNK : y1 - y;
     if (inflight == 2) { /* the buffer we are about to fill was queued two chunks ago */
       spi_transaction_t *r;
       spi_device_get_trans_result(dev, &r, portMAX_DELAY);
       inflight--;
     }
     uint32_t *out = (uint32_t *)bounce[b];
-    for (int y = 0; y < GB_ROWS_PER_CHUNK; y++) {
-      const uint8_t *src = shades + (c * GB_ROWS_PER_CHUNK + y) * 160;
-      uint32_t *row = out + y * 320; /* two panel rows of 160 words each */
+    for (int i = 0; i < n; i++) {
+      const uint8_t *src = shades + (y + i) * 160;
+      uint32_t *row = out + i * 320; /* two panel rows of 160 words each */
       for (int x = 0; x < 160; x++) row[x] = pal2[src[x] & 3];
       memcpy(row + 160, row, 640);
     }
-    queue(&t[b], b, GB_ROWS_PER_CHUNK * 2 * 320 * 2);
+    queue(&t[b], b, n * 2 * 320 * 2); /* 1280 bytes per line: whole 64-byte cache lines */
     inflight++;
+    y += n;
   }
   while (inflight--) {
     spi_transaction_t *r;
     spi_device_get_trans_result(dev, &r, portMAX_DELAY);
   }
+}
+
+int lcd_draw_gb(const uint8_t *shades, const uint16_t palette[4]) {
+  uint32_t pal2[4]; /* two panel pixels per Game Boy pixel, already in wire byte order */
+  for (int i = 0; i < 4; i++) {
+    uint16_t be = (uint16_t)((palette[i] >> 8) | (palette[i] << 8));
+    pal2[i] = ((uint32_t)be << 16) | be;
+  }
+  if (memcmp(palette, last_pal, sizeof last_pal)) { memcpy(last_pal, palette, sizeof last_pal); last_valid = 0; }
+  int sent = 0;
+  for (int y = 0; y < 144;) {
+    if (last_valid && !memcmp(shades + y * 160, last + y * 160, 160)) { y++; continue; }
+    /* a run of changed lines; gaps of up to 3 unchanged lines are sent too (a new window costs more) */
+    int end = y + 1, gap = 0;
+    for (int k = end; k < 144 && gap <= 3; k++) {
+      if (!last_valid || memcmp(shades + k * 160, last + k * 160, 160)) { end = k + 1; gap = 0; }
+      else gap++;
+    }
+    send_lines(shades, pal2, y, end);
+    sent += end - y;
+    y = end;
+  }
+  memcpy(last, shades, sizeof last);
+  last_valid = 1;
+  return sent;
 }
