@@ -52,8 +52,8 @@ This ticket does three things, in this order:
 | Phase | What | Status |
 |---|---|---|
 | A | Regions in our C emitter (gcc still produces the RV32) | done: verified on host and board, 14-22% less CPU time than single blocks on the chip (§8) |
-| A′ | Device fast paths from the book's §13.4, adapted to our runtime | prototype verified on the host (reference/02); port planned |
-| B | Emit RV32 directly through the book's own Host IR backend, compare with gcc on the chip | designed (reference/01); not started |
+| A′ | Device fast paths from the book's §13.4, adapted to our runtime | done: commit 7384567, CPU time −26% to −45% on the chip (§9) |
+| B | Emit RV32 directly through the book's own Host IR backend, compare with gcc on the chip | designed (reference/01); steps 1-3 in progress |
 
 The user chose this order (diary Step 1): regions in C first, because they give a measured baseline quickly and keep
 all of GBRV-001's checks; then direct RV32 emission, measured against that baseline.
@@ -452,9 +452,19 @@ The survey also found a **convention difference**: the book applies a device's c
 changes are seen, and interrupts taken, one M-cycle earlier than in the book. Our checks cannot see this, because
 they compare our engines with each other. Which convention matches the hardware is an open question (§11).
 
-Plan: port changes 4, 1 and 3 (low risk) into `runtime/`, then 2, each verified by comparing against frame-hash
-lists saved *before* the change (the equivalence check alone would not catch a device bug, because it compares
-compiled and interpreted runs of the same runtime).
+All four changes are now permanent (commit 7384567). They were checked against per-frame hash and cycle lists saved
+*before* the change (`scripts/19-hash-lists.sh save|check DIR`, 8,000 frames × 3 games × compiled/interpreted): the
+equivalence check alone would not catch a device bug, because it compares compiled and interpreted runs of the same
+runtime. All six lists stayed identical, `make cpu-test` and lockstep passed, and the board still matches the host.
+
+| Measured | Metroid II | Super Mario Land | Super Mario Land 2 |
+|---|---|---|---|
+| host, CPU only, x86 instructions per frame, before → after | 86,378 → 63,994 | 62,936 → 45,158 | 162,498 → 95,867 |
+| board, CPU only, µs per frame, before → after | 346.9 → 251.0 | 275.4 → 203.7 | 567.9 → 314.6 |
+| board, whole frame with `pie`, µs | 798.1 → 696.0 | 629.3 → 558.0 | 926.7 → 671.9 |
+
+One behaviour changed meaning: `eram_dirty` now says the cartridge RAM was *enabled*, not written, because enabled
+cartridge RAM is mapped for direct writes. Battery saves (not implemented yet) must not treat it as a write flag.
 
 ## 10. Phase B: emitting RV32 directly
 
