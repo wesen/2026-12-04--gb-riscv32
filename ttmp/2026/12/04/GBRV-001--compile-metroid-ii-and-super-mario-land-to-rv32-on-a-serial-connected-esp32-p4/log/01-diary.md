@@ -375,6 +375,11 @@ controller.
 - unpaced 6000-frame runs (µs/frame, compiled vs interp): metroid2 876.5 / 955.9; sml 907.6 / 788.0;
   sml2 1308.5 / 1115.7. Final hashes equal across modes and machines: 8765ecc5, f788b9ff, 7aac6b31.
 
+> **Correction (main agent, Step 7):** the "59.73 frames/s" and "4% of a core" in this step counted calls of
+> `gb_run_frame`, not Game Boy frames. Two calls made one frame (Step 7), so the game ran at half speed (29.8 frames/s
+> by the host clock) and every per-frame cost here is about half the true per-frame cost. The hash equalities stand:
+> host and board shared the same frame loop.
+
 ## Step 6: Where the time goes on the board, and how fast the panel can be fed
 
 The user asked whether the board runs in real time, whether it draws to the display, and whether SPI can be
@@ -454,3 +459,77 @@ potentially /home/manuel/workspaces/2025-12-21/echo-base-documentation/esp32-s3-
 
 ### Technical details
 - Board state left: firmware 72c06d9, `lcd mhz 80`, game sml.
+
+> **Correction (main agent, Step 7):** the bench rows in this step are per `gb_run_frame` call; one Game Boy frame
+> was two calls. Re-measured numbers are in Step 7.
+
+## Step 7: The game ran at half speed; the fix, and a newest-frame hand-off for the LCD
+
+The user said the game "feels a bit slow". The board's own counter said 59.5 fps, but counting Game Boy frames
+against the host's clock gave 900 frames in 30.20 s, 29.80 fps. The frame loop ended every Game Boy frame one event
+early, so the next call did nothing but VBlank: two paced calls per frame. After the fix the board runs 4.1931 M
+Game Boy cycles per second of host time (the hardware's rate is 4.1943 M).
+
+In the same step I applied the LCD survey's first recommendation (log/05, reference/03): the LCD task now draws the
+newest finished frame from a triple buffer instead of being offered a frame only when idle.
+
+### Prompt Context
+**User prompt (verbatim):** "it feels a bit slow now, doesn't it? i guess we need to drop frames to have realtime?";
+later "it still feels really slow compared to the original..." (sent while the fix was being flashed).
+**Assistant interpretation:** Find out whether the emulation is really slower than a Game Boy, and fix it.
+**Inferred user intent:** Games at their real speed on the PicoCalc.
+**Commit (code):** 8fbf1b0 — "Run each Game Boy frame in one call (the game ran at half
+speed); newest-frame LCD hand-off"
+
+### What I did
+- Measured with the host clock: `hash` twice, 30 s apart → "900 frames in 30.20 s host time = 29.80 fps".
+- `runtime/gb_run.c` `gb_run_frame`: events due now are serviced before the frame's time limit is checked.
+- Host pipeline for all three games (`tools/recompile-game.sh`), rebuilt the firmware, flashed, measured again.
+- `firmware/main/app_main.c`: triple buffer `tb[3]` (`tb_back` written by emu, `tb_mid` swapped under a spinlock,
+  `tb_front` drawn by the LCD task); `lcd sync latest|skip`; start-up SPI clock 60 MHz.
+- `firmware/main/lcd.c`: merge only single unchanged lines into a run (survey: a new window costs ~0.15 ms, a doubled
+  line 0.13 ms at 80 MHz).
+
+### Why
+- The games halt until VBlank. A frame that ends at VBlank time V gives the next call the limit V + 70,224, which is
+  exactly the next VBlank. The loop tested `cyc < limit` first and returned with VBlank unserviced; the next call
+  serviced it at once and returned. Pacing one call per 16.74 ms therefore halved the speed.
+
+### What worked
+- Host after the fix: lockstep 0 failures (SML 3,597,291 blocks; Metroid II 972,555; SML2 1,481,746); "equivalence:
+  IDENTICAL over 8000 frames" for all three. SML: 8,000 frames = 561.1 M cycles (70,140 per frame).
+- Board after the fix: "1791 frames in 30.20 s host time = 59.30 fps; 4.1931 M cycles/s (Game Boy: 4.1943)".
+  Paced SML gameplay: `"emu_us":2668,"load":0.159,"lcd_fps":59.7,"lcd_lines":36` at 80 MHz.
+- Newest-frame hand-off, full redraws: 40 MHz 26.9 pictures/s, 60 MHz 39.7, 80 MHz 52.9 (before: 19.8 / 29.8 /
+  29.8); predicted by the survey as 26.8 / 39.9 / 52.9.
+
+### What didn't work
+- My status counter: `fps` = calls of `gb_run_frame` per second, which hid the bug. All "real time" claims made
+  before this step were wrong by a factor of two (corrections added to Steps 5 and 6).
+- None of the four verification layers caught it, because each compared two runs of the same frame loop.
+
+### What I learned
+- Verify real-time claims with an external clock and a hardware-defined quantity (cycles per second), not with a
+  counter of loop iterations.
+
+### What was tricky to build
+- The triple buffer: emu owns `tb_back`, the LCD task owns `tb_front`, and only the swap with `tb_mid` (and the
+  `tb_fresh` flag) is shared, inside a `portMUX` critical section because the tasks are on different cores.
+
+### What warrants a second pair of eyes
+- `gb_run_frame` with the LCD off: the frame now ends by the limit only; check STOP and HALT paths still advance.
+- Emulation time per frame roughly doubled with the LCD at 80 MHz in earlier paced readings (550 → 1,220 µs per call
+  before the fix); possibly contention between the cores. Not yet explained.
+
+### What should be done in the future
+- A visual stress test at 80 MHz (stripes, checkerboard) before making it the default.
+- Fewer bytes per picture for 60 pictures/s on full-screen motion (12-bit colour if the ST7365P accepts COLMOD 0x53).
+
+### Code review instructions
+- `runtime/gb_run.c` `gb_run_frame` top of loop; `firmware/main/app_main.c` `offer_frame`, `lcd_task`.
+- `python3 -I tools/gbrv.py compare sml 6000` and a host-clock rate check (`hash` twice, 30 s apart).
+
+### Technical details
+- The survey (log/05, reference/03) also traced the 80 MHz ghosting to one user report in esp32-s3-m5 ticket 0102
+  (commit 263323f, 2026-06-25) on this same board; it was never reproduced or explained, and 80 MHz had passed
+  visual pattern checks three weeks earlier (ticket 0099).
