@@ -2,7 +2,7 @@
 """05-board-bench.py OUT.jsonl LABEL [GAME:ENGINE ...] [--frames N] [--renderer R] [--repeat K] — unpaced scripted runs on
 the board, as tools/gbrv.py bench does them (`run FRAMES START 77:500 0`), for each game and engine, with the core's
 counters around the run (#PERF "run": cycles, instructions, mispredictions, branches, stores, cache counters).
-ENGINE: gcc | book | bookc | interp. Every run also records the `cal info` taken with that game loaded (the heap
+ENGINE: gcc | book | bookc | interp. --pre "CMD;CMD": console commands before the runs (e.g. "lcd off"). Every run also records the `cal info` taken with that game loaded (the heap
 addresses the model needs). Restores renderer pie, mode compiled, engine gcc, game sml at the end.
 Run from the repository root with `python3 -I`.
 """
@@ -22,7 +22,7 @@ def parse(lines, tag, ev=None):
 
 
 def main(argv):
-    opts = {'--frames': '3000', '--renderer': 'none', '--repeat': '1'}
+    opts = {'--frames': '3000', '--renderer': 'none', '--repeat': '1', '--pre': ''}
     pos = []
     i = 0
     while i < len(argv):
@@ -35,6 +35,8 @@ def main(argv):
     out, label, runs = pos[0], pos[1], pos[2:] or ['sml:gcc', 'sml:book', 'sml:bookc', 'sml:interp']
     frames, renderer, repeat = int(opts['--frames']), opts['--renderer'], int(opts['--repeat'])
     s = gbrv.open_port()
+    for c in [c for c in opts['--pre'].split(';') if c]:  # e.g. --pre "lcd off": console commands before the runs
+        gbrv.command(s, c, echo=False)
     with open(out, 'a') as f:
         for r in runs:
             game, engine = r.split(':')
@@ -54,12 +56,13 @@ def main(argv):
                 lines = gbrv.command(s, f'run {frames} {gbrv.START[game]} 77:500 0', timeout=900, echo=False)
                 run = parse(lines, '#GBRV', 'run')
                 perf = parse(lines, '#PERF', 'run')
-                rec = {'label': label, 'game': game, 'engine': engine, 'renderer': renderer, 'frames': frames,
+                rec = {'label': label, 'game': game, 'engine': engine, 'renderer': renderer, 'frames': frames, 'pre': opts['--pre'],
                        'run': run, 'perf': perf, 'info': info, 'host_s': round(time.time() - t0, 1)}
                 f.write(json.dumps(rec) + '\n')
                 f.flush()
                 print(f'{label} {game} {engine}: {run["us_per_frame"]} us/frame mode {run["mode"]} hash {run["hash"]} '
                       f'cyc/frame {perf["cyc"] / frames:.0f} ins/frame {perf["ins"] / frames:.0f}', flush=True)
+    gbrv.command(s, 'lcd on', echo=False)
     gbrv.command(s, 'game sml', echo=False)
     gbrv.command(s, 'renderer pie', echo=False)
     gbrv.command(s, 'mode compiled', echo=False)

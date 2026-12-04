@@ -1,0 +1,306 @@
+{
+ "stats": {
+  "blocks_run": 0,
+  "block_cycles": 0,
+  "interp_insns": 5208393,
+  "irqs": 9018,
+  "lookups": 0,
+  "lookup_misses": 0
+ },
+ "game": "sml",
+ "engine": "interp",
+ "renderer": "none",
+ "frames": 3000,
+ "keys": "100:start:5",
+ "monkey": "77:500",
+ "elf": "build/cm/elf/hram4.elf",
+ "params": "costmodel/params/p4-v1.json",
+ "l2": 262144,
+ "hashes": {
+  "checked": 3000,
+  "bad": null
+ },
+ "cycles": 677030287.6796474,
+ "instret": 496545532,
+ "us_per_frame": 626.8798959996735,
+ "cpi": 1.3634807767833212,
+ "mispredicts": 9993370,
+ "condBranches": 106444554,
+ "stores": 57007708,
+ "mem": {
+  "l1iMiss": 664051,
+  "l1dMiss": 29217,
+  "l2iHit": 663618,
+  "l2iMiss": 433,
+  "l2dHit": 19586,
+  "l2dMiss": 1083,
+  "l1iAcc": 65388502,
+  "l1dAcc": 150301623,
+  "wb": 18230
+ },
+ "ev": {
+  "retire": 491820015,
+  "hz.load": 23388444,
+  "hz.mul": 9114,
+  "hz.div": 0,
+  "hz.other": 6620,
+  "br.hit0": 2901904,
+  "br.hit1": 2264547,
+  "br.hit2": 13421448,
+  "br.nobtb": 52393765,
+  "br.mis": 9993370,
+  "ret.hit": 2897914,
+  "ret.miss": 54546,
+  "jalr": 457328,
+  "i.l2": 663618,
+  "i.psram": 433,
+  "i.flash": 0,
+  "i.sram": 0,
+  "d.l2": 4401,
+  "d.psram": 361,
+  "d.flash": 0,
+  "d.sram": 7015,
+  "s.l2": 15100,
+  "s.psram": 721,
+  "s.flash": 0,
+  "s.sram": 1533,
+  "wb": 18230,
+  "stub": 24424,
+  "fetch.straddle": 0,
+  "d.xl2": 85,
+  "d.xpsram": 1
+ },
+ "cyc": {
+  "retire": 491820015,
+  "hz.load": 23388444,
+  "hz.mul": 9114,
+  "hz.div": 0,
+  "hz.other": 13240,
+  "br.hit0": 1543812.9279096646,
+  "br.hit1": 2103764.163008051,
+  "br.hit2": 67107.23998649929,
+  "br.nobtb": 104787530,
+  "br.mis": 36545754.094030395,
+  "ret.hit": 1585158.9580480875,
+  "ret.miss": 225820.44000030294,
+  "jalr": 1579153.5839924181,
+  "i.l2": 8105430.251920351,
+  "i.psram": 71086.04300000041,
+  "i.flash": 0,
+  "i.sram": 0,
+  "d.l2": 36154.214999999094,
+  "d.psram": 55738.76099999987,
+  "d.flash": 0,
+  "d.sram": 63064.849999995706,
+  "s.l2": 86930.69999998245,
+  "s.psram": 117905.85100000133,
+  "s.flash": 0,
+  "s.sram": 9198,
+  "wb": 0,
+  "stub": 5071903.171000315,
+  "fetch.straddle": 0,
+  "d.xl2": 768.3999999999994,
+  "d.xpsram": 154.83100000000002
+ },
+ "groups": {
+  "interpreter": {
+   "cycles": 532793790.44503474,
+   "instret": 390452236,
+   "stubs": {
+    "interp": {
+     "calls": 6174,
+     "cycles": 440122.8000000467
+    }
+   }
+  },
+  "dispatcher": {
+   "cycles": 65630631.82453595,
+   "instret": 40387069
+  },
+  "devices": {
+   "cycles": 75941003.16496265,
+   "instret": 60436604,
+   "stubs": {
+    "gb_service_interrupt": {
+     "calls": 9018,
+     "cycles": 137975.40000001233
+    },
+    "gb_write_slow": {
+     "calls": 2965,
+     "cycles": 2426508.570000135
+    },
+    "map_eram": {
+     "calls": 6174,
+     "cycles": 440038.8000000467
+    }
+   }
+  },
+  "renderer": {
+   "cycles": 701665.9001779696,
+   "instret": 451154
+  },
+  "driver": {
+   "cycles": 1884484.4438324398,
+   "instret": 78122,
+   "stubs": {
+    "?": {
+     "calls": 93,
+     "cycles": 1627257.6010000012
+    }
+   }
+  },
+  "other": {
+   "cycles": 42834.641998782754,
+   "instret": 14830
+  }
+ },
+ "top": [
+  {
+   "name": "interp",
+   "cycles": 518131097.5285259,
+   "instret": 382655954
+  },
+  {
+   "name": "gb_run_frame",
+   "cycles": 65630631.82453595,
+   "instret": 40387069
+  },
+  {
+   "name": "gb_ppu_catch_up.part.0",
+   "cycles": 29167611.61107047,
+   "instret": 24613672
+  },
+  {
+   "name": "gb_write_slow",
+   "cycles": 17050547.012408018,
+   "instret": 15279907
+  },
+  {
+   "name": "gb_interp_run",
+   "cycles": 14170212.873532949,
+   "instret": 7777730
+  },
+  {
+   "name": "stat_update",
+   "cycles": 11117960.60298857,
+   "instret": 9149708
+  },
+  {
+   "name": "gb_read_slow",
+   "cycles": 8997203.797905695,
+   "instret": 7163266
+  },
+  {
+   "name": "memcpy@rom",
+   "cycles": 4055773.0460563153,
+   "instret": 0
+  },
+  {
+   "name": "gb_ppu_read",
+   "cycles": 1842378.911073301,
+   "instret": 1437756
+  },
+  {
+   "name": "gb_service_interrupt",
+   "cycles": 1007024.0895946436,
+   "instret": 748494
+  },
+  {
+   "name": "memset@rom",
+   "cycles": 909099.1380274743,
+   "instret": 0
+  },
+  {
+   "name": "gb_ppu_next_event",
+   "cycles": 824145.786769178,
+   "instret": 452620
+  },
+  {
+   "name": "span_none",
+   "cycles": 701665.9001779696,
+   "instret": 451154
+  },
+  {
+   "name": "gb_reschedule",
+   "cycles": 676235.8928689179,
+   "instret": 401403
+  },
+  {
+   "name": "gb_ppu_write",
+   "cycles": 605858.0758183737,
+   "instret": 312576
+  },
+  {
+   "name": "timer_catch_up",
+   "cycles": 504310.53990200744,
+   "instret": 303045
+  },
+  {
+   "name": "gb_ppu_catch_up",
+   "cycles": 405783.1299361697,
+   "instret": 230300
+  },
+  {
+   "name": "gb_service_events",
+   "cycles": 348699.6289314034,
+   "instret": 189651
+  },
+  {
+   "name": "map_eram",
+   "cycles": 318668.80275584385,
+   "instret": 129654
+  },
+  {
+   "name": "gb_script_keys",
+   "cycles": 257226.84283243853,
+   "instret": 78122
+  },
+  {
+   "name": "__ctzsi2@rom",
+   "cycles": 142908.24602244236,
+   "instret": 0
+  },
+  {
+   "name": "gb_set_keys",
+   "cycles": 70052.51293985061,
+   "instret": 24552
+  },
+  {
+   "name": "gb_interp_one",
+   "cycles": 52357.24297584221,
+   "instret": 18552
+  },
+  {
+   "name": "ppu_frame_start",
+   "cycles": 42834.641998782754,
+   "instret": 14830
+  }
+ ],
+ "stubBy": {
+  "gb_service_interrupt": {
+   "calls": 9018,
+   "cycles": 137975.40000001233
+  },
+  "gb_write_slow": {
+   "calls": 2965,
+   "cycles": 2426508.570000135
+  },
+  "?": {
+   "calls": 93,
+   "cycles": 1627257.6010000012
+  },
+  "map_eram": {
+   "calls": 6174,
+   "cycles": 440038.8000000467
+  },
+  "interp": {
+   "calls": 6174,
+   "cycles": 440122.8000000467
+  }
+ },
+ "frame_us": {
+  "max": 3324.1009889283737,
+  "min": 33.20906389002792
+ },
+ "host_s": 179.732
+}

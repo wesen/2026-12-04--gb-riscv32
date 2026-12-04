@@ -51,23 +51,27 @@ function main(argv) {
     const exclude = new Set((opt.exclude || "").split(",").filter(Boolean));
     const stubK = new Set(["memcpy", "memset", "ctz"]);
     const rows = recs.filter(r => !stubK.has(r.k) && !exclude.has(r.k));
-    // which classes have events at all
-    const used = FIT.filter(c => rows.some(r => r.model.ev[c] > 0));
-    const cols = [...used, "_overhead"];
+    // which classes have events at all; --only c1,c2: fit just these, every other cost and the overhead stay as in
+    // the input parameters (e.g. the flash classes, from kernels run on a flash-XIP build)
+    const only = opt.only ? new Set(opt.only.split(",")) : null;
+    const used = FIT.filter(c => (!only || only.has(c)) && rows.some(r => r.model.ev[c] > 0));
+    const ov0 = params.measurementOverhead ? (params.measurementOverhead.value ?? params.measurementOverhead) : 0;
+    const cols = only ? used : [...used, "_overhead"];
     const A = [], b = [], w = [];
     for (const r of rows) {
-        let fixed = r.model.cyc;
+        let fixed = r.model.cyc - (only ? 0 : ov0); // calrun adds the overhead of the input parameters
         for (const c of used) fixed -= r.model.evc[c];
-        A.push([...used.map(c => r.model.ev[c]), 1]);
+        A.push(only ? used.map(c => r.model.ev[c]) : [...used.map(c => r.model.ev[c]), 1]);
         b.push(r.board.cyc - fixed);
         w.push(1 / r.board.cyc);
     }
     const x = nnls(A, b, w);
     const fitted = Object.fromEntries(cols.map((c, i) => [c, x[i]]));
+    if (only) fitted._overhead = 0; // already inside "fixed"
     // residuals after the fit
     const res = rows.map((r, k) => {
         let pred = b[k] - (b[k] - (r.board.cyc - (r.board.cyc - b[k]))); // = b[k] + fixed - ... (kept explicit below)
-        let fixed = r.model.cyc;
+        let fixed = r.model.cyc - (only ? 0 : ov0);
         for (const c of used) fixed -= r.model.evc[c];
         pred = fixed + used.reduce((s, c) => s + r.model.ev[c] * fitted[c], 0) + fitted._overhead;
         return { r, pred, err: pred / r.board.cyc - 1 };
@@ -77,19 +81,20 @@ function main(argv) {
     for (const r of recs.filter(r => stubK.has(r.k))) {
         let other = r.model.cyc - r.model.evc.stub;
         for (const c of used) other += r.model.ev[c] * fitted[c] - r.model.evc[c];
-        const per = (r.board.cyc - fitted._overhead - other) / r.model.ev.stub;
+        // other includes the overhead calrun added (ov0); the fitted one replaces it
+        const per = (r.board.cyc - other + ov0 - (only ? ov0 : fitted._overhead)) / r.model.ev.stub;
         if (r.k === "ctz") { // the ROM's __ctzsi2: one number per call
-            (stubs.__ctzsi2 ??= []).push(per);
-            (stubs.__ctzsi2Ins ??= []).push((r.board.ins - (r.model.ins - (r.model.stubIns ?? 0))) / r.model.ev.stub);
+            (stubs.ctzsi2 ??= []).push(per);
+            (stubs.ctzsi2Ins ??= []).push((r.board.ins - 52 - (r.model.ins - (r.model.stubIns ?? 0))) / r.model.ev.stub);
             continue;
         }
-        const mis = r.k === "memcpy" && ((parseInt(r.dst, 16) | parseInt(r.src, 16)) & 3) !== 0;
+        const mis = r.k === "memcpy" && ((parseInt(r.dst, 16) ^ parseInt(r.src, 16)) & 3) !== 0;
         const key = r.k + (mis ? "Mis" : "");
         (stubs[key] ??= {});
         (stubs[key][r.size] ??= []).push(per);
         // instructions the ROM routine retires per call: the board's minus the model's (the loop around the calls and
         // the counter reads), with the model's stub instructions taken out
-        const insPer = (r.board.ins - (r.model.ins - (r.model.stubIns ?? 0))) / r.model.ev.stub;
+        const insPer = (r.board.ins - 52 - (r.model.ins - (r.model.stubIns ?? 0))) / r.model.ev.stub; // 52: the counter reads
         (stubs[key + "Ins"] ??= {});
         (stubs[key + "Ins"][r.size] ??= []).push(insPer);
     }
@@ -101,7 +106,7 @@ function main(argv) {
         out.cost[c] = { value: +fitted[c].toFixed(3), unit: "cycles per event",
             source: `NNLS fit over ${rows.length} calibration kernels (${run})` };
     }
-    out.measurementOverhead = { value: +fitted._overhead.toFixed(1), unit: "cycles per measured kernel run",
+    if (!only) out.measurementOverhead = { value: +fitted._overhead.toFixed(1), unit: "cycles per measured kernel run",
         source: "fitted intercept: the counter reads around each kernel (calibrate.c measure)" };
     for (const [k, bySize] of Object.entries(stubs)) {
         if (Array.isArray(bySize)) { out.stubs[k] = +(bySize.reduce((a, b) => a + b, 0) / bySize.length).toFixed(1); continue; }

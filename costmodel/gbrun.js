@@ -52,7 +52,8 @@ function main(argv) {
     const config = { stack: (hex(info.stack) - 512) & ~15 };
     if (opt.l2) config.l2Size = +opt.l2;
     const m = loadFirmware(opt.elf, params, config);
-    const G = m.sym("G"), off = info.off;
+    // --off OFF.json (scripts/10-gb-offsets.sh): gb_t offsets from the ELF itself, for a build not yet run on the board
+    const G = m.sym("G"), off = opt.off ? JSON.parse(fs.readFileSync(opt.off, "utf8")) : info.off;
 
     // the game's entry in gbrv_games (7 words each)
     const tbl = m.sym("gbrv_games"), n = m.mem.r32(m.sym("gbrv_ngames"));

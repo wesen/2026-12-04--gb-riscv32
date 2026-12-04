@@ -496,3 +496,130 @@ that game. The model's first comparison found a large difference in *instruction
 ### Technical details
 - gb_stats sits at `use_blocks + 8` (8-aligned): blocks_run, block_cycles, region_blocks, interp_insns, ...
 - SML bookc model: 60,739 slices, 25,463 empty (8.5 empty slices per frame, each with one HRAM copy in).
+
+## Step 8: Firmware rev. 3 — the misaligned memcpy measured, parameters frozen as p4-v1
+
+Rev. 3 adds `cal run memcpy - N DOFF:SOFF sram` (byte offsets of destination and source), a `ctz` kernel (calls of
+the ROM's `__ctzsi2`), and the build option `GB_HRAM_ALIGN` (runtime/gb.h, off by default; `GBRV_DEFS` in
+firmware/main/CMakeLists.txt). The whole calibration was rerun on rev. 3 so that data and ELF belong together, then
+the V0 bench on the board. The fitted parameters were then frozen as `costmodel/params/p4-v1.json` *before* any
+validation run used them.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** calibrate what the games actually use (Step 7's finding) before validating.
+**Inferred user intent:** a model whose parameters come from kernels, not from the games it is judged on.
+**Commit (code):** c656346 — "GBRV-003: P4 cycle model (executor, caches, predictor, stubs), `cal` firmware command, calibration fit" (rev. 2 state; rev. 3 changes in the next commit)
+
+### What I did
+- `tools/fw-build.sh` (all generated game code rebuilt: gb.h changed), archived `build/cm/elf/v0-cal3.{elf,bin}`,
+  flashed ("Hash of data verified"), `game sml`, `scripts/02-board-cal.py various/cal-v0-cal3.jsonl` (284 records),
+  `scripts/05-board-bench.py various/bench-v0-cal3.jsonl v0 ...` (8 runs).
+- `scripts/04-calibrate.sh build/cm/elf/v0-cal3.elf various/cal-v0-cal3.jsonl costmodel/params/p4-v0.json
+  costmodel/params/p4.json`; copied to `p4-v1.json`.
+
+### What worked
+- memcpy of 127 bytes in SRAM (cycles per call / instructions per call): 0:0 148.5 / 128; 0:1 665.1 / 650;
+  1:0 664.7 / 650; 0:2 667.3 / 650; 3:3 151.5 / 130. The ROM memcpy copies words when destination and source are
+  equally aligned (after a head), byte by byte otherwise; 5.1 instructions and 5.2 cycles per byte.
+- `__ctzsi2`: 15.3 cycles and 16 instructions per call (ctz kernel 29.01 cycles per iteration, model 29.00 after fit).
+- Fit: 196 kernels, rms 2.02 %, worst 13.2 % (`call8`). All 283 kernels after the fit: misaligned memcpy within
+  0.5 %; outside ±5 %: the 8 excluded branch kernels, call8 +13 %, call_leaf3 -7 %, dstride psram 256 KB -13 %
+  (this run 142.7 per 8 loads, rev. 2 131.4: the 256 KB footprint sits on the L2 size), code 16 KB -6.7 %, small
+  memcpy in SRAM -6..-17 % (the 3:3 placement averaged into the aligned table).
+- Board V0 on rev. 3 (µs/frame): SML gcc 208.1, book 416.0, bookc 337.6, interp 630.8; Metroid II gcc 259.8,
+  interp 850.3; SML2 gcc 320.6, interp 1075.0 — within 0.3 % of rev. 2.
+- Model frame hashes (renderer ppu_span_words, v0-cal2 ELF): SML gcc, book, bookc "hashes and clocks 3000 equal".
+
+### What didn't work
+- `ctz` first modelled at 73.7 cycles per iteration against 29.0: `loadParams` drops keys starting with `_` (comment
+  keys), so `__ctzsi2` never reached the stub. Renamed `ctzsi2`.
+- The XIP data classes moved between rev. 2 and rev. 3 fits (d.xl2 11.2 -> 9.0, d.xpsram 172.8 -> 154.8): the
+  difference between heap PSRAM and image PSRAM is smaller than one run's spread; weakly determined.
+
+### What I learned
+- The HRAM copies of `hir/gbx.c` cost 665 cycles each in the default layout; aligned they would cost about 150.
+
+### What was tricky to build
+- Keeping one ELF per data set: the model must run the binary that produced the counts.
+
+### What warrants a second pair of eyes
+- `fit.js` `--only` mode (for the flash classes) and the overhead bookkeeping in the stub derivation.
+
+### What should be done in the future
+- N/A
+
+### Code review instructions
+- `costmodel/stubs.js` memcpy (`(d ^ s) & 3`), `costmodel/fit.js`.
+
+### Technical details
+- Fitted (p4-v1): br.hit0 0.53, br.hit1 0.93, br.nobtb 2.00, br.mis 3.66, ret.hit 0.55, ret.miss 4.14, jalr 3.45,
+  i.l2 12.21, i.psram 164.2, d.l2 8.22, d.psram 154.4, d.sram 8.99, s.l2 5.76, s.psram 163.5, d.xl2 9.04,
+  d.xpsram 154.8, overhead 214.6; fixed: loadUse 1, mulUse 1, divUse 0, divToMd 1, storeDataLate 1, storeLoadSame 2.
+
+## Step 9: V0 validated; the glue-vs-structure split; a prediction written down before the chip runs it
+
+The frozen parameters (p4-v1) reproduce all eight V0 runs: mean absolute error 2.1 %, worst -7.0 % (SML bookc),
+27 of 28 pairs in the same order, worst ratio error 7.0 %, and the guest clock equal to the host's after each of the
+3000 frames in every run. Frame hashes equal the host's for SML (gcc, book, bookc, interp), Metroid II gcc and SML2 gcc
+(renderer ppu_span_words, 3000 frames each). With the breakdown, the 128 µs gap between bookc and gcc splits into the
+book's code and its glue, and the glue's largest item is the misaligned HRAM copy. This step records the model's
+prediction for the build `hram4` (GB_HRAM_ALIGN=4) *before* it runs on the chip.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** parts (6) and (7): validation without refitting; the attribution; prediction, then
+confirmation on the chip.
+**Inferred user intent:** know where the time of the book's engines goes, and know the model is right about it.
+**Commit (code):** this step's commit (prediction recorded before flashing hram4)
+
+### What I did
+- `scripts/06-model-bench.sh v0 build/cm/elf/v0-cal3.elf costmodel/params/p4-v1.json various/bench-v0-cal3.jsonl ...`;
+  `scripts/09-compare.py various/bench-v0-cal3.jsonl various/model-v0`.
+- `scripts/08-model-hashes.sh build/cm/elf/v0-cal2.elf various/bench-v0.jsonl 3000 ...` (all equal).
+- `scripts/07-fw-variant.sh hram4 "" "GB_HRAM_ALIGN=4"`; `scripts/10-gb-offsets.sh build/cm/elf/hram4.elf` (gb_t
+  offsets from the ELF's debug info: hram moves from 43077 to 43080); `GBRUN_OPTS="--off build/cm/off-hram4.json"
+  scripts/06-model-bench.sh hram4pred build/cm/elf/hram4.elf costmodel/params/p4-v1.json various/bench-v0-cal3.jsonl`
+  (heap addresses of rev. 3; the board has not run hram4).
+- Board, LCD off (limit): `05-board-bench.py various/bench-v0-lcdoff.jsonl lcdoff sml:gcc sml:bookc sml:interp
+  --pre "lcd off"`: gcc 202.9 (-5.2 µs), bookc 327.8 (-9.8), interp 628.5 (-2.3).
+
+### What worked
+- V0 table (board / model µs per frame; instructions per frame board / model):
+  SML gcc 208.1 / 205.0 (-1.5 %; 49740 / 49490), book 416.0 / 400.3 (-3.8 %), bookc 337.6 / 314.0 (-7.0 %),
+  interp 630.8 / 626.9 (-0.6 %); Metroid II gcc 259.8 / 251.2 (-3.3 %), interp 850.3 / 846.2 (-0.5 %);
+  SML2 gcc 320.6 / 320.5 (0.0 %), interp 1075.0 / 1069.8 (-0.5 %). The order differs for one pair: SML bookc vs
+  SML2 gcc (board 337.6 > 320.6, model 314.0 < 320.5).
+- Model breakdown, SML (µs per frame): gcc 205.0 = gcc regions 101.0 + devices 61.7 + dispatcher 25.2 + interpreter
+  14.4 + driver 1.9 + renderer 0.7. bookc 314.0 = bookc regions 152.5 + glue 80.1 (of which the 32 HRAM copies per
+  frame 57.9) + devices 59.0 + interpreter 11.1 + dispatcher 4.9 + other 3.4 + driver 2.2 + renderer 0.7.
+  The model's gap, 109.0 µs: regions +51.5 (structure), glue and dispatch +59.8 (bookc glue 80.1 + dispatcher 4.9
+  against gcc's dispatcher 25.2), everything else -2.3. The HRAM copies alone: 57.9 µs, of which about 45 µs is the
+  byte-by-byte copy that an aligned HRAM avoids.
+- **Prediction for hram4 (before any board run):** SML gcc 205.2 (no change), book 357.7 (-42.6 µs from 400.3),
+  bookc 268.2 (-45.8 µs from 314.0), interp 626.9 (no change). Applied to the board's V0: book about 373, bookc
+  about 292 µs per frame.
+
+### What didn't work
+- `10-gb-offsets.sh` first version printed `"hram":}` and shifted fields: `ppu.lcd_on` is not a field (lcd_on is in
+  gb_t itself, `offsetof(gb_t, lcd_on)` in app_main.c). Fixed.
+
+### What I learned
+- The book's glue costs more than the difference in generated code: 59.8 against 51.5 µs in the model.
+
+### What was tricky to build
+- A prediction for a build the board has not run needs the gb_t offsets without `cal info`: gdb on the ELF.
+
+### What warrants a second pair of eyes
+- The model's bookc error (-7 %) is the largest of V0, and LCD-off on the board removes 9.8 µs from bookc but only
+  5.2 from gcc: contention between the LCD's PSRAM traffic and the book code's L2 misses, which the model lacks.
+
+### What should be done in the future
+- Measure hram4 on the board (next step) and compare with the numbers above.
+
+### Code review instructions
+- `scripts/09-compare.py`, `costmodel/gbrun.js` groups; `various/model-v0-*.json`, `various/model-hram4pred-*.json`.
+
+### Technical details
+- Instruction residual board - model: 230-710 per frame across runs (ISRs on core 1 and offer_frame's notify; the
+  LCD task runs on core 0).
