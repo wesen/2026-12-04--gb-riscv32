@@ -118,7 +118,7 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 |---|---|---|---|
 | 0 | harness: records, layout, reference sizes and CRCs | GBRV-006 numbers reproduce | done (SML: 771,340 / 553,016 bytes) |
 | 1 | HIR as a toolkit IR; fromBook / toBook | 02-roundtrip, 51,840 stage checks | done, 0 differences |
-| 2 | the O2 passes, one by one | 03-pass-check per pass, then --chain | dce and gvn done (§6); 10 to go |
+| 2 | the O2 passes, one by one | 03-pass-check per pass, then --chain; 06-book-corpus | 9 of 12 done (§6); devirt, inline, cases to go |
 | 3 | cleanup (`hir/ours/bits.js`) | as phase 2 | |
 | 4 | the frontend on the builder (`b.loc` = guest PC) | build stage equal | |
 | 5 | backend: select as a lowering, regalloc, reuse, thread, layout, encode | machine-code CRCs | |
@@ -126,11 +126,24 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 
 ## 6. Status by pass
 
-| Pass | Lines (book) | Ported | Runs checked | Differences |
+| Pass | Lines (book, counted from each `function` to the next) | Ported | Runs checked | Differences |
 |---|---|---|---|---|
-| dce (+ unused) | 55 + 22 | yes | 10,368 (all games), and chained | 0 |
-| gvn (+ modref, forwardLoads) | 52 + 50 + 120 | yes | 10,368 (all games) | 0 |
-| cfg, fold, ssa, promote, devirt, inline, cases, dse, splitbr, licm | about 1,400 | no | | |
+| dce (+ unused) | 53 + 22 | yes | 10,368 (all games), and chained | 0 |
+| gvn (+ modref, forwardLoads) | 52 + 53 + 119 | yes | 10,368 (all games) | 0 |
+| fold (+ bitsOf, romAt, bounds, returnBounds) | 216 + 37 + 32 + 74 + 14 | yes | 6,912 (all games) | 0 |
+| cfg | 98 | yes | 8,640 (all games) | 0 |
+| ssa (toSSA, removeUnreachable) | 120 + 15 | yes | 3,456 (all games) | 0 |
+| promote | 211 | yes | 1,728 (all games; it changes none) and the book corpus (changes all 15) | 0 |
+| licm | 65 | yes | book corpus (changes all 15); games: changes 1 run | 0 |
+| dse | 168 | yes | book corpus (changes 4) | 0 |
+| splitbr | 93 | yes | book corpus (changes all 15) | 0 |
+| devirt, inline (+ inlineAt) | 116 + 54 + 62 | no | (they never change a game region) | |
+| cases (+ sinkCases, mergeCompare) | 9 + 125 + 50 | no | (changes 715 game runs) | |
+
+"Changes" counts the runs in which the book's pass changed the module; a run that changes nothing agrees trivially, so
+a pass that never fires on the games is checked on the **book corpus** instead: `scripts/06-book-corpus.js` builds the
+book's own modules (each engine of `tools/hir/measure.js`, templates, blocks and static, on each of its synthetic
+programs, 15 modules, no ROM files) and checks every ported pass wherever O2 runs it.
 
 ## 7. Risks
 

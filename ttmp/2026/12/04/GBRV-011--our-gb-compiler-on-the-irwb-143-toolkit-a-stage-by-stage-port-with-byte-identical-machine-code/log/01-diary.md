@@ -351,3 +351,193 @@ and dce 2.9 times. Before, they took 4.4 and 10.7 times.
 
 ### Technical details
 - N/A
+
+## Step 6: fold and cfg ported; the toolkit gets a builder into existing code and block removal
+
+Two more passes are ported: fold (with the book's bounds analysis from `flow.js`) and cfg. Both change values in place
+or change the control flow, which the toolkit could not yet express. It lacked a builder positioned in an existing
+function and a way to remove blocks. The subagent addressing PR #3's review owned the `irwb-143/toolkit` branch, so I
+made those additions on a separate branch and worktree, `irwb-143/blocks`, to be rebased onto its work. Both passes
+match the book on every run checked so far, and so does the chained pipeline.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 5 ("then continue. Don't forget to keep a diary")
+**Assistant interpretation:** Continue phase 2, pass by pass, with this diary kept current.
+**Inferred user intent:** Steady, verified progress on the port.
+**Commit (code):** (this step's gb-riscv32 commit: see Step 7); compiler-workbench `irwb-143/blocks` b712439, d194e5d (not
+pushed yet)
+
+### What I did
+- Toolkit, on `irwb-143/blocks` (worktree `.claude/worktrees/irwb-143-blocks` of compiler-workbench, from 8eefd0a):
+  - `fn.builder(at)`: a builder at the end of a block, or just before a value;
+  - `fn.removeBlocks(blocks)` and `block.remove()`. They refuse the entry, a block that something still branches to, and
+    a value used outside the blocks removed;
+  - `block.params` and `block.phis` read only the leading values (see "What I learned");
+  - test file `test/blocks.test.mjs`.
+- `scripts/01-sync-toolkit.sh` records the branch it copied from (it said `irwb-143/toolkit` whatever the source was).
+  `imports/irwb-toolkit/SOURCE`: `compiler-workbench d194e5d1a9b9e91296dca35bc542ac086be995dd (branch irwb-143/blocks)`.
+- `hir/tk/passes.js`:
+  - `bounds` and `returnBounds` (the book's flow.js), and `removeUnreachable`;
+  - `fold`, with `bitsOf` and `romAt`;
+  - `cfg`.
+
+### Why
+- **fold changes instructions in place:** a value becomes `const k`, an `and` becomes an `ltu`. The toolkit's mutations
+  have no "change the op". So the port replaces the value with a new one, created by `replaceWith`'s builder with
+  `b.id(old.id)`, in the same place and with the same number. All lookups go through `cur`, a map from number to the
+  value holding it now, so a replaced value is never used afterwards.
+
+### What worked
+- `TK_CHECKS=1 node .../03-pass-check.js sml 0-9` with fold:
+  `sml: 10 regions, 0 final modules differ (15.2 s); fold: 40 runs, 0 differ (book 0.34 s, toolkit 5.91 s, conversions 0.9 s); ...`
+- With cfg: `cfg: 50 runs, 0 differ`.
+- Chained, `--chain` on SML 0-19:
+  `sml --chain: 20 regions, 0 final modules differ (31.4 s); fold: 80 runs, 0 differ ...; gvn: 120 runs ...; dce: 120 runs ...; cfg: 100 runs, 0 differ ...`
+- Toolkit tests: `pass 21, fail 0` in both modes; QuickJS 6 runs with `failed 0` and `exit=0`.
+
+### What didn't work
+- My first blocks test expected 12 from `mod.run('f', [0])`. After the branch was replaced by a jump to `yes`, the
+  function returns `1 + 0 + 10 = 11`. The code was right and the expectation wrong.
+- The QuickJS check exited 1 when `$OUT` did not exist yet. It ran after `mkdir -p`.
+
+### What I learned
+- **fold was 3.1 times slower than the book** with checks off (`fold: 120 runs, 0 differ (book 0.74 s, toolkit 2.32 s, ...)`).
+  The profile's top entry was `ir.js:516`, the `block.params` getter, at 0.72 s. It filtered all of a block's values,
+  and `bounds` called it for every edge argument in every round. With the leading-values getter and the call hoisted:
+  `fold: 120 runs, 0 differ (book 0.62 s, toolkit 0.91 s, conversions 0.4 s)`, 1.5 times.
+
+### What was tricky to build
+- **Merging blocks in cfg.** The jump is erased first. Then the successor's values (not its parameters) move up in
+  order with `moveTo`, which appends because the block has no terminator for the moment. The successor's terminator
+  arrives last and becomes the block's.
+- **Substitutions.** The successor's parameters are substituted only at the end of the round, together, with chains
+  resolved, as the book's `substitute` does. The emptied blocks are removed after that.
+
+### What warrants a second pair of eyes
+- **The "no origin" jump.** When cfg turns a branch with two equal edges into a jump, the jump gets no origin
+  (`loc(null)`), because the book writes `{ op: 'jump', to: t.then }` without `o`. The other jumps keep theirs.
+- **Phis and parameters in one block.** `_leading('arg')` assumes a block never mixes the two. No IR here does.
+
+### What should be done in the future
+- After the subagent's review fixes land: rebase `irwb-143/blocks` onto `irwb-143/toolkit`, run both test runners, push.
+
+### Code review instructions
+- `hir/tk/passes.js` from `// --- bounds` on. Run `TK_CHECKS=1 node ttmp/.../scripts/03-pass-check.js sml 0-9`, then
+  `... sml 0-19 --chain`.
+
+### Technical details
+- The full three-game results are in `build/gbrv011/06-fold-*.txt` (dce, gvn, fold).
+
+## Step 7: ssa, promote, licm, dse and splitbr ported; which passes fire on the games; the book corpus
+
+Five more passes are ported: ssa (the book's `toSSA`), promote, licm, dse and splitbr. That makes nine of O2's twelve.
+The full cfg check from Step 6 finished with 0 differences. A full check of the six passes then ported, over all
+1,728 regions, also found 0 differences.
+
+That check also counted, for the first time, the runs in which the book's pass changed the module at all. On our
+three games, devirt, inline, promote, dse and splitbr never change anything, and licm changes one run. A pass that
+changes nothing agrees with its port trivially, so those passes needed other test inputs. The book provides them: its
+own engines on its own synthetic programs, where every pass fires. `scripts/06-book-corpus.js` runs O2 on those 15
+modules and checks each ported pass wherever O2 runs it. On them promote, licm, dse and splitbr all fire, and all match
+the book.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 5 ("then continue. Don't forget to keep a diary")
+**Assistant interpretation:** Continue phase 2, pass by pass, with this diary kept current.
+**Inferred user intent:** Steady, verified progress on the port.
+**Commit (code):** the gb-riscv32 commit that adds this step (hash in Step 8); compiler-workbench `irwb-143/blocks`
+404985b (not pushed yet)
+
+### What I did
+- `hir/tk/passes.js`:
+  - `ssa`: `toSSA` from `lib/hir/ssa.js`;
+  - `promote`, `licm`, `dse`, `splitbr`.
+- Toolkit, on `irwb-143/blocks`, commit 404985b: `fn.addBlock(name, { before | after })`. A block put before the entry
+  becomes the entry. `b.block(name, at)` passes the place on. One more test; 22 pass in both modes; QuickJS
+  `failed 0`, `exit=0`. Synced: `imports/irwb-toolkit/SOURCE` names 404985b.
+- `scripts/03-pass-check.js`:
+  - counts, per pass, the runs in which the book's pass changed the module ("changed something");
+  - counts the same for the passes not ported yet ("not ported: ...").
+- `scripts/06-book-corpus.js` (new): the book corpus check (below).
+
+### Why
+- **The census decides what the book corpus is for.** The games' regions are the oracle for byte-identical machine
+  code, but they cannot test a pass that never fires on them. The book corpus can.
+
+### What worked
+- The full cfg check from Step 6 (`build/gbrv011/07-cfg-*.txt`):
+  - SML: `cfg: 1325 runs, 0 differ`;
+  - Metroid II: `cfg: 2605 runs, 0 differ`;
+  - SML2: `cfg: 4710 runs, 0 differ`.
+- The full check with six passes ported (ssa, fold, gvn, dce, cfg, promote; `build/gbrv011/08-census-*.txt`, checks off,
+  the three games in parallel), runs checked and runs in which the book's pass changed something:
+
+  | Pass | SML | Metroid II | SML2 | Differences |
+  |---|---|---|---|---|
+  | ssa | 530 (265) | 1,042 (521) | 1,884 (942) | 0 |
+  | fold | 1,060 (180) | 2,084 (312) | 3,768 (440) | 0 |
+  | gvn | 1,590 (564) | 3,126 (1,015) | 5,652 (1,689) | 0 |
+  | dce | 1,590 (651) | 3,126 (1,254) | 5,652 (2,149) | 0 |
+  | cfg | 1,325 (322) | 2,605 (593) | 4,710 (1,091) | 0 |
+  | promote | 265 (0) | 521 (0) | 942 (0) | 0 |
+
+  Not ported at that time, runs that changed something: cases 135, 240 and 340; licm 0, 0 and 1; devirt, inline, dse
+  and splitbr 0 everywhere.
+- The book corpus with seven passes ported (`build/gbrv011/09-book-corpus.txt`): 15 modules (templates on 6 programs,
+  blocks on 3, static on 6), `exit=0`. Every ported pass agrees:
+  - `promote: 15 runs (15 changed something), 0 differ`;
+  - `licm: 15 runs (15 changed something), 0 differ`;
+  - `ssa`, `fold`, `gvn`, `dce` and `cfg`: also 0 differences.
+
+  It also showed that the unported dse changes 4 of the 15 modules.
+- dse and splitbr, ported afterwards, on the `blocks` engine (3 modules):
+  `dse: 3 runs (3 changed something), 0 differ`; `splitbr: 3 runs (3 changed something), 0 differ`.
+  On templates/crc: `splitbr: 1 runs (1 changed something), 0 differ`.
+- With checks on (`TK_CHECKS=1`), SML 0-29 with licm: every pass `0 differ`.
+
+### What didn't work
+- `grep -rln "optimize(" $B --include=*.js` failed in zsh with `(eval):1: no matches found: --include=*.js`: zsh expands
+  the unquoted glob. I listed the directories explicitly instead.
+
+### What I learned
+- **Most of O2 does nothing on our games.** devirt, inline, promote, dse and splitbr never change a region of the three
+  games, and licm changes one. Only ssa, fold, gvn, dce, cfg and cases shape the games' code. I have not yet looked into
+  why (a region module's shape: its functions, calls and state accesses).
+- **Speed with checks off** (the census, three processes at once): fold 1.5 times the book's time, gvn 1.2, dce 2.5,
+  cfg 1.4, ssa 1.5, promote 1.2.
+
+### What was tricky to build
+- **Numbering new values in the book's order.** The book numbers with `f.next++` as it goes; the toolkit numbers values
+  in the order they are created. So the port creates them in the book's order:
+  - promote: block by block, a replaced load or store's values, then a call's write-backs, then its reloads, then a
+    return's write-backs, and the entry's loads last;
+  - a replaced load keeps its number through `b.id(v.id)`. A signed load gets a new `lget` first, then the `sext` with
+    the old number, as in the book.
+- **licm's preheader.** The book splices it in before the header, and the entry is whatever block comes first; the
+  toolkit names its entry explicitly. That is why `addBlock(name, { before })` makes a block put before the entry the
+  entry.
+- **splitbr's sinking.** The book walks the block from the end and puts each sunk value at the front of the new block.
+  `moveTo` appends before the terminator. The port therefore decides from the end, as the book does, counting the uses
+  of the values already chosen as uses in the new block, then moves the chosen values in their original order.
+- **splitbr's use counts are the book's.** After a split the book counts both edges' arguments once more, although only
+  the then edge's are now read twice. The port keeps the same counts, because they decide what sinks.
+
+### What warrants a second pair of eyes
+- **splitbr's hint.** For an `or`, the first branch keeps the hint as it is (the book spreads `...t`); the new branch
+  gets it only if truthy (`...(t.hint ? { hint } : {})`). The port does the same: `hint` and `hint ? hint : undefined`.
+- **Keys split on ':'.** dse, like the book, splits field keys on ':' and would misread a global whose name contains
+  one. No global's name does.
+
+### What should be done in the future
+- Port devirt, inline and cases.
+- With all twelve ported: the full three-game check, `--chain` on all regions, and the book corpus.
+- Rebase `irwb-143/blocks` onto `irwb-143/toolkit` after the review subagent's work; push.
+
+### Code review instructions
+- `hir/tk/passes.js` from `// --- ssa` on.
+- Run `node ttmp/.../scripts/06-book-corpus.js blocks` (about 25 s), then `TK_CHECKS=1 node ttmp/.../scripts/03-pass-check.js sml 0-9`.
+
+### Technical details
+- Run the corpus check as `node 06-book-corpus.js [ENGINES] [PROGRAMS]`, for example `templates,static crc,sieve`. It
+  builds the modules from the book's sources (`tools/hir/measure.js`); no ROM file is read.
+- static/cold is the largest module: 83,003 instructions before O2, 35 s.

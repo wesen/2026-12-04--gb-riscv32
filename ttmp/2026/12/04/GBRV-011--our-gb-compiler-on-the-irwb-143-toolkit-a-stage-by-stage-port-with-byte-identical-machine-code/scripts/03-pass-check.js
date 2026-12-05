@@ -2,7 +2,8 @@
 // 03-pass-check.js — GBRV-011: does each ported pass (hir/tk/passes.js PORTED) decide exactly as the book's pass does?
 // The pipeline of compileRegion runs stage by stage, on the book's modules, as in 02-roundtrip.js. Wherever it runs a
 // ported pass, the module before that pass also goes to the toolkit, the ported pass runs there, and the result comes
-// back: canon(toBook(ported(fromBook(before)))) must equal canon(book pass(before)).
+// back: canon(toBook(ported(fromBook(before)))) must equal canon(book pass(before)). Each pass's line counts the runs in
+// which the book's pass changed the module: a run that changes nothing agrees trivially.
 // With --chain the ported passes replace the book's for the whole pipeline (the module lives in the toolkit through
 // every run of a ported pass), and only the final module is compared with compileRegion's.
 //
@@ -57,20 +58,30 @@ for (const game of games) {
   if (/^\d+-\d+$/.test(sel)) { const [a, b] = sel.split('-').map(Number); list = list.filter((k) => k >= a && k <= b); }
   else if (sel !== 'all') list = sel.split(',').map(Number);
   const tag = `${rec.name}_p4`;
-  const stat = {}; // pass -> { runs, diffs, ms book, ms toolkit }
+  const stat = {}; // pass -> { runs, diffs, changed, ms book, ms toolkit, ms conversions }
+  const unported = {}; // pass -> { runs, changed }
   const t0 = Date.now();
   let finals = 0;
   // run a pass of the pipeline: the book's, and the port where there is one
   const run = (name, m, k, where) => {
-    if (!PORTED[name]) { P.PASSES[name](m); return m; }
-    const s = (stat[name] ??= { runs: 0, diffs: 0, book: 0, tk: 0, conv: 0 });
+    if (!PORTED[name]) {
+      const u = (unported[name] ??= { runs: 0, changed: 0 });
+      const before = canon(m);
+      P.PASSES[name](m);
+      u.runs++;
+      if (canon(m) !== before) u.changed++;
+      return m;
+    }
+    const s = (stat[name] ??= { runs: 0, diffs: 0, changed: 0, book: 0, tk: 0, conv: 0 });
     s.runs++;
     const mine = ported(name, m, s);
     if (chain) return mine;
+    const before = canon(m);
     const t = performance.now();
     P.PASSES[name](m);
     s.book += performance.now() - t;
     const a = canon(m), b = canon(mine);
+    if (a !== before) s.changed++;
     if (a !== b) { s.diffs++; if (bad++ < 5) console.log(`DIFF ${game} r${k} ${where} ${name} ${firstDiff(a, b)}`); }
     return m;
   };
@@ -84,7 +95,9 @@ for (const game of games) {
     const ref = compileRegion(rom, rec.regions[k], k, { L, tag, verify: false }).m;
     if (canon(ref) !== canon(m)) { finals++; if (bad++ < 5) console.log(`FINAL ${game} r${k} ${firstDiff(canon(ref), canon(m))}`); }
   }
-  const per = Object.entries(stat).map(([n, s]) => `${n}: ${s.runs} runs, ${s.diffs} differ (book ${(s.book / 1000).toFixed(2)} s, toolkit ${(s.tk / 1000).toFixed(2)} s, conversions ${(s.conv / 1000).toFixed(1)} s)`);
-  console.log(`${game}${chain ? ' --chain' : ''}: ${list.length} regions, ${finals} final modules differ (${((Date.now() - t0) / 1000).toFixed(1)} s); ${per.join('; ')}`);
+  const per = Object.entries(stat).map(([n, s]) => `${n}: ${s.runs} runs${chain ? '' : ` (${s.changed} changed something)`}, ${s.diffs} differ (book ${(s.book / 1000).toFixed(2)} s, toolkit ${(s.tk / 1000).toFixed(2)} s, conversions ${(s.conv / 1000).toFixed(1)} s)`);
+  const rest = Object.entries(unported).map(([n, u]) => `${n} ${u.runs} runs (${u.changed} changed something)`);
+  console.log(`${game}${chain ? ' --chain' : ''}: ${list.length} regions, ${finals} final modules differ (${((Date.now() - t0) / 1000).toFixed(1)} s); ${per.join('; ')}` +
+    (rest.length ? `; not ported: ${rest.join(', ')}` : ''));
 }
 process.exit(bad ? 1 : 0);

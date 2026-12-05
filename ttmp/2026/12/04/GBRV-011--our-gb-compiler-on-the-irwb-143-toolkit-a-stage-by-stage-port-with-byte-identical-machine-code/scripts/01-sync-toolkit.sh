@@ -1,5 +1,5 @@
 #!/bin/bash
-# 01-sync-toolkit.sh [WORKBENCH_TOOLKIT_DIR] — copy the IRWB-143 toolkit (compiler-workbench, branch irwb-143/toolkit)
+# 01-sync-toolkit.sh [WORKBENCH_TOOLKIT_DIR] — copy the IRWB-143 toolkit (compiler-workbench, a worktree's toolkit/)
 # into imports/irwb-toolkit/: src/, package.json, README.md, and SOURCE (the workbench commit it came from). The toolkit
 # is developed upstream; this copy is what gb-riscv32 runs. Run from the repository root.
 set -euo pipefail
@@ -11,5 +11,6 @@ rm -rf "$dst/src"
 mkdir -p "$dst"
 cp -r "$src/src" "$dst/src"
 cp "$src/package.json" "$src/README.md" "$dst/"
-printf 'compiler-workbench %s (branch irwb-143/toolkit)%s\n' "$rev" "$([ "$dirty" -gt 0 ] && echo ", with $dirty uncommitted changes")" > "$dst/SOURCE"
+branch=$(git -C "$src" rev-parse --abbrev-ref HEAD)
+printf 'compiler-workbench %s (branch %s)%s\n' "$rev" "$branch" "$([ "$dirty" -gt 0 ] && echo ", with $dirty uncommitted changes")" > "$dst/SOURCE"
 echo "synced $dst from $rev ($dirty uncommitted)"
