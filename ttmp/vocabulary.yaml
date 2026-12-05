@@ -17,6 +17,12 @@ topics:
       description: UART/serial transport between host and device
     - slug: performance-model
       description: Cost models, cycle simulation and calibration of execution time
+    - slug: compiler
+      description: compiler
+    - slug: hir
+      description: hir
+    - slug: toolkit
+      description: toolkit
 docTypes:
     - slug: design-doc
       description: Structured rationale and architecture notes

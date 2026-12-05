@@ -1,0 +1,148 @@
+---
+Title: 'Plan: porting the compiler onto the toolkit with byte-identical output'
+Ticket: GBRV-011
+Status: active
+Topics:
+    - compiler
+    - hir
+    - toolkit
+DocType: design-doc
+Intent: long-term
+Owners: []
+RelatedFiles:
+    - Path: hir/tk/hir.js
+      Note: the book's Host IR as a toolkit IR; fromBook / toBook
+    - Path: hir/tk/passes.js
+      Note: the ported passes
+    - Path: hir/p4/compile.js
+      Note: compileRegion, the pipeline being ported
+    - Path: imports/irwb-toolkit/SOURCE
+      Note: which toolkit commit is vendored
+ExternalSources: []
+Summary: "Can gb-riscv32's SM83-to-RV32 compiler run on the IRWB-143 toolkit and produce the same machine code? The plan, the oracle, and the status pass by pass."
+LastUpdated: 2026-12-04T21:38:23.615529008-05:00
+WhatFor: "Porting the compiler stage by stage, and knowing at each step that nothing changed"
+WhenToUse: "Before porting a pass or a stage; to read where the port stands"
+---
+
+# Plan: porting the compiler onto the toolkit with byte-identical output
+
+## 1. The question and the short answer
+
+The user asked: "can we rewrite our GB compiler to use that framework and reach the exact same results?" The framework is
+the IRWB-143 toolkit (compiler-workbench, PR #3). It provides:
+
+- IRs defined with `tk.ir().op(...)`;
+- values that change only through a few recorded mutations;
+- passes and combinators;
+- a standard library of graph and dataflow algorithms;
+- provenance.
+
+**Yes, and it can be proven rather than just hoped for.** The compiler is a pipeline of stages over one IR, the book's
+Host IR ("HIR"). Each stage can be replaced by a toolkit version on its own while every other stage stays the book's. The
+oracle is the compiler itself, run on every region of the three games:
+
+- after each stage, the module must be the same;
+- at the end, the RV32 machine code must be the same bytes: the GBRV-006 CRCs, with and without compressed (RVC)
+  instructions.
+
+Nothing needs to run on the board until the last phase.
+
+What makes "the same" hard is not the algorithms but the bookkeeping they leave behind:
+
+- **Value numbers.** Passes create values with `f.next++`, and the register allocator breaks ties by number. A port must
+  create values in the same order and with the same numbers.
+- **Dead code left for later.** The book's `substitute` redirects uses and leaves the old instruction for `dce`. A port
+  that erases the instruction at once still produces the same final code, but the module after that pass differs from
+  the book's, so the pass-by-pass check fails.
+- **Iteration orders.** Each of the following must be reproduced or shown not to matter:
+  - block order;
+  - the order of a dominator tree's children;
+  - the order of the edges into a block;
+  - which name is chosen at a join (the lowest-numbered one).
+
+## 2. The pipeline being ported
+
+The pipeline is `compileRegion` in `hir/p4/compile.js`, run once per region:
+
+| Stage | Code | Lines |
+|---|---|---|
+| decode | `recomp/sm83.js` (blocksOf) | not ported: it decodes SM83, it is not IR work |
+| build | `hir/ours/module.js` regionsModule (FuncBuilder, lget/lset) | 543 |
+| O2 | book `lib/hir/passes.js` (12 passes, 27 runs), `ssa.js`, `flow.js` | 1891 + 152 + 170 |
+| cleanup | `hir/ours/bits.js` (thread, fold, bits, sink) | 349 |
+| post | book cfg, gvn, dce | (counted under O2) |
+| select | `hir/rv32/select.js` (HIR to RV32 machine IR) | 585 |
+| allocate | book `lib/hir/rv32/`: dead, regalloc, reuse, thread, layout | about 900 |
+| encode | `hir/p4/encode.js`, `rvc.js` | 618 |
+
+The O2 list: ssa, devirt, inline, fold, gvn, dce, cfg, promote, ssa, fold, gvn, dce, cfg, fold, gvn, dce, cfg, cases,
+fold, gvn, dce, cfg, dse, splitbr, licm, gvn, dce.
+
+## 3. How the port is checked
+
+Three scripts in this ticket's `scripts/` check the port. They run from the repository root on all 1,728 regions
+(SML 265, Metroid II 521, SML2 942).
+
+1. **`02-roundtrip.js` checks that the HIR-as-toolkit-IR is lossless.** It stops at 30 points: after build, after each
+   O2 pass, after cleanup and after post. At each, `canon(toBook(fromBook(m)))` must equal `canon(m)`. The staged run
+   must also equal compileRegion's module.
+2. **`03-pass-check.js` checks that each ported pass decides as the book's does.** Wherever the pipeline runs a ported
+   pass, the pass also runs on the toolkit copy, and the two results are compared. With `--chain`, the ported passes
+   replace the book's through the whole pipeline instead, and only the final module is compared.
+3. **The machine-code check (to come)** runs GBRV-006's `03-encode-measure.js`, which gives the size and CRC of each
+   region with and without RVC. It runs the pipeline with every ported stage, and the output must match the reference
+   run.
+
+`canon` is JSON with sorted keys. That is safe, because nothing in the book or in `hir/` depends on the order of an
+object's keys. I checked: nothing hashes JSON, and the only `Object.entries` loops are over fixed tables.
+
+## 4. The toolkit changes the port needed (upstream, IRWB-143)
+
+All the changes are in compiler-workbench, branch `irwb-143/toolkit`. `scripts/01-sync-toolkit.sh` copies the toolkit
+into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
+
+- `tk.frag.edges`: block parameters (`arg`), and the terminators jump, br, switch, ret and trap, with arguments per edge.
+- Value numbering:
+  - values without a result take no id (terminators, stores, void calls);
+  - `b.id(n)` and `nextId` keep a foreign numbering.
+- Optional attributes (`'int?'`), `fn.meta` and `module.meta`.
+- Whole-module passes: `fn.eraseAll(values)` (erases a dead set at once), `.module(f)` passes and `module.remove(name)`.
+- `value.replaceUses(x)`: redirects every use and keeps the value for `dce`.
+- `b.loc(null)`. The book's `o` (origin) is kept as the toolkit's source location.
+
+## 5. Phases
+
+| Phase | What | Check | Status |
+|---|---|---|---|
+| 0 | harness: records, layout, reference sizes and CRCs | GBRV-006 numbers reproduce | done (SML: 771,340 / 553,016 bytes) |
+| 1 | HIR as a toolkit IR; fromBook / toBook | 02-roundtrip, 51,840 stage checks | done, 0 differences |
+| 2 | the O2 passes, one by one | 03-pass-check per pass, then --chain | dce and gvn done (§6); 10 to go |
+| 3 | cleanup (`hir/ours/bits.js`) | as phase 2 | |
+| 4 | the frontend on the builder (`b.loc` = guest PC) | build stage equal | |
+| 5 | backend: select as a lowering, regalloc, reuse, thread, layout, encode | machine-code CRCs | |
+| 6 | the P4: the bundle under QuickJS, compile time and heap on the board | on-device CRCs, timings | |
+
+## 6. Status by pass
+
+| Pass | Lines (book) | Ported | Runs checked | Differences |
+|---|---|---|---|---|
+| dce (+ unused) | 55 + 22 | yes | 10,368 (all games), and chained | 0 |
+| gvn (+ modref, forwardLoads) | 52 + 50 + 120 | yes | 10,368 (all games) | 0 |
+| cfg, fold, ssa, promote, devirt, inline, cases, dse, splitbr, licm | about 1,400 | no | | |
+
+## 7. Risks
+
+- **Speed.** On 30 SML regions, with the conversions timed separately:
+
+  | Pass | Book | Toolkit |
+  |---|---|---|
+  | gvn | 1.2 s | 5.6 s |
+  | dce | 0.2 s | 2.6 s |
+
+  On the host that is acceptable. On the P4, where the compiler also runs (GBRV-004), it is not. The likely causes are
+  the strict proxies on every value and block, the arrays `values()` copies, and getters such as `pure`. This must be
+  profiled before phase 6. The expected remedy is a "fast" IR, without proxies or history.
+- **Value numbering bites in phases 4 and 5.** select and regalloc create many values, and the allocator's choices
+  depend on numbers and on iteration order.
+- **The P4 bundle is CommonJS, but the toolkit is ESM.** Node 24 can `require()` it; the P4 bundler must inline it.

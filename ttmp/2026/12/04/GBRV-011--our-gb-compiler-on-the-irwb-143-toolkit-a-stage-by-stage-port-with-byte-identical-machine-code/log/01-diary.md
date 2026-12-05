@@ -1,0 +1,227 @@
+---
+Title: Diary
+Ticket: GBRV-011
+Status: active
+Topics:
+    - compiler
+    - hir
+    - toolkit
+DocType: log
+Intent: long-term
+Owners: []
+RelatedFiles: []
+ExternalSources: []
+Summary: "The main agent's diary for GBRV-011: porting the compiler onto the IRWB-143 toolkit with byte-identical output."
+LastUpdated: 2026-12-04T21:38:23.729774341-05:00
+WhatFor: ""
+WhenToUse: ""
+---
+
+# Diary
+
+## Step 1: The question, the ticket, and what the toolkit lacked
+
+I opened a PR for the IRWB-143 toolkit, then took up the user's question: can the Game Boy compiler be rewritten on that
+toolkit with exactly the same results? Answering means checking it, so I created this ticket, a worktree, and a copy of
+the toolkit under `imports/irwb-toolkit/`. Before any of the compiler's IR could live in the toolkit, the toolkit needed
+block parameters, values without ids, explicit ids and a few more extensions. I made those upstream, in
+compiler-workbench. Their diary is IRWB-143's Step 5.
+
+### Prompt Context
+**User prompt (verbatim):** "make a PR. Now, can we rewrite our GB compiler to use that framework and reach the exact same results?"
+**Assistant interpretation:** Open the toolkit's PR. Then port gb-riscv32's SM83-to-RV32 compiler onto the toolkit,
+showing at every stage that the output is unchanged: the same modules, and in the end the same machine-code bytes.
+**Inferred user intent:** Test the toolkit on a real compiler, and get the compiler onto a cleaner framework, without
+risking what it produces.
+**Commit (code):** compiler-workbench 7b4d747, d12edd6, 0b9790f (the toolkit); the gb-riscv32 commit is in Step 3.
+
+### What I did
+- PR: https://github.com/wesen/2026-11-24--compiler-workbench/pull/3.
+- Worktree `.claude/worktrees/gbrv-011-toolkit`, branch `gbrv-011/toolkit-port`. `roms` and `build` are symlinks to the
+  main checkout's, so the records and layout generated there are reused. `/build` was added to `.git/info/exclude`, so
+  the link stays untracked.
+- `docmgr ticket create-ticket --ticket GBRV-011 ...`, plus the plan doc and this diary.
+- `scripts/01-sync-toolkit.sh` copies the toolkit's `src/`, `package.json` and `README.md` into `imports/irwb-toolkit/`.
+  It writes the source commit to `SOURCE`.
+- From CommonJS, `require('./imports/irwb-toolkit/src/index.js')` works under node 24 (the toolkit is ESM).
+- Toolkit extensions:
+  - `tk.frag.edges` (block parameters; jump, br, switch, ret and trap with arguments per edge);
+  - values without a result take no id;
+  - `b.id(n)`, optional attributes, `fn.meta` and `module.meta`;
+  - `b.loc(null)`;
+  - `fn.eraseAll`, `.module(f)` passes and `module.remove`.
+
+### Why
+- The book's HIR has block parameters. It numbers only values that have results, and every pass after it depends on
+  those numbers. An import that renumbers can never give the same machine code.
+
+### What worked
+- The toolkit tests: `pass 20, fail 0` under node; `passed 13`, `passed 7` under QuickJS.
+
+### What didn't work
+- `structuredClone` (used to copy `meta`) does not exist in QuickJS. Four QuickJS tests failed until it was replaced by a
+  plain-data copy.
+
+### What I learned
+- N/A
+
+### What was tricky to build
+- Keeping edge arguments as ordinary operands of the terminator, after its own operands. Use lists, `replaceWith` and
+  `dce` need nothing special for them.
+
+### What warrants a second pair of eyes
+- N/A
+
+### What should be done in the future
+- N/A
+
+### Code review instructions
+- compiler-workbench `toolkit/src/frag.js` (`edges`), `toolkit/src/ir.js` (`_create`'s ids, `eraseAll`, `remove`), and
+  `toolkit/src/pass.js` (`.module`).
+
+### Technical details
+- N/A
+
+## Step 2: The HIR as a toolkit IR, losslessly (phase 1)
+
+`hir/tk/hir.js` defines the book's Host IR as a toolkit IR. It holds:
+
+- every op of the book's `OPS` table;
+- the attributes the book's printer shows;
+- `result: false` for the ops that define no value;
+- the book's `fold` as the evaluator of the pure ops.
+
+`fromBook(m)` builds a toolkit module that keeps everything: value numbers, block labels and order, attributes, origins,
+function flags, `next` and globals. `toBook(tm)` gives the plain objects back. `scripts/02-roundtrip.js` converts every
+module of the pipeline both ways, at each of 30 stages, for all 1,728 regions. Nothing differs.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** First, show that the compiler's IR fits in the toolkit without loss.
+**Inferred user intent:** A sound base for porting passes.
+**Commit (code):** see Step 3
+
+### What I did
+- `hir/tk/hir.js`:
+  - `HIR`, `fromBook`, `toBook`, and `canon` (JSON with sorted keys);
+  - the import throws on any op, attribute or field it does not know, so nothing can be dropped silently.
+- `scripts/02-roundtrip.js [GAMES] [SEL]`. It also checks that the staged run (build, each O2 pass, cleanup, post)
+  equals `compileRegion`'s module, so the stages it checks really are the pipeline.
+
+### Why
+- Every later check compares book modules. They must survive the trip into the toolkit and back unchanged.
+
+### What worked
+- `node .../02-roundtrip.js sml 0-9`: `sml: 10 regions, 300 stage checks, 748420 values through the toolkit, 0 differ`.
+- All three games, in parallel:
+  - `sml: 265 regions, 7950 stage checks, 4929650 values through the toolkit, 0 differ (96.0 s, toolkit round trips 56.9 s)`
+  - `metroid2: 521 regions, 15630 stage checks, 8056254 values through the toolkit, 0 differ (149.9 s, toolkit round trips 89.4 s)`
+  - `sml2: 942 regions, 28260 stage checks, 11824650 values through the toolkit, 0 differ (213.2 s, toolkit round trips 128.8 s)`
+
+### What didn't work
+- N/A
+
+### What I learned
+- The book's instructions keep a value's number in `v`, and an instruction that defines nothing has no `v` key at all.
+  The toolkit side checks `hasResult` against `'v' in x` on import.
+
+### What was tricky to build
+- **Import order.** The book's blocks may use values defined in later blocks: the list order is not a dominance order.
+  The import first creates every block's parameters. Then it imports a block's instructions only once their operands
+  exist, repeating until all blocks are done.
+
+### What warrants a second pair of eyes
+- **The assumption behind `canon`:** key order is irrelevant. I grepped the book's passes and `hir/` for
+  `JSON.stringify`, `Object.keys` and `for…in` over instructions and found none. The machine-code check (phase 5) will
+  settle it.
+
+### What should be done in the future
+- N/A
+
+### Code review instructions
+- `hir/tk/hir.js` top to bottom; run `node ttmp/.../scripts/02-roundtrip.js sml 0-9` from the repository root.
+
+### Technical details
+- Inputs (ignored build outputs):
+  - `build/games/{sml,metroid2,sml2}/p4/regions.json`, from `node hir/p4/records.js --rom ROM --name GAME`;
+  - `build/layout-rv32.json`.
+- The results are in `build/gbrv011/02-roundtrip-*.txt`.
+
+## Step 3: dce and gvn as toolkit passes, checked against the book's
+
+`hir/tk/passes.js` holds the first two ported passes:
+
+- `dce`: liveness through operands and block parameters, then `eraseAll`. The book's `unused` becomes a module pass.
+- `gvn`: the scoped table over the dominator tree, modref, and load forwarding by dataflow.
+
+`scripts/03-pass-check.js` runs the pipeline and, wherever a ported pass runs, runs the port on a toolkit copy and
+compares the two results. Both are identical to the book's on every region of all games (10,368 runs each), and
+so is every final module.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 1
+**Assistant interpretation:** Port the passes one by one, each proven against the book's.
+**Inferred user intent:** As in Step 1.
+**Commit (code):** (this step's commit; its hash is in Step 4)
+
+### What I did
+- `hir/tk/passes.js`. Its helpers are `edgesInto`, `graphOf` (successors deduplicated, as the book's `digraph` does),
+  `substitute`, `baseOf`, `takenOf` and `modref`. The passes are `dce` (`tk.seq` of `dceFunctions` and `unused`) and
+  `gvn`.
+- Toolkit: `value.replaceUses(x)` (compiler-workbench 6bf0780, 7ed5bf1).
+- `scripts/03-pass-check.js [GAMES] [SEL] [--chain]` times the conversions apart from the pass.
+
+### Why
+- **Why `replaceUses`:** the book's gvn leaves the duplicates for dce. The toolkit's `replaceWith` erases them, so the
+  ported pass's module would differ from the book's after gvn, even though the final module after dce is the same.
+  `replaceUses` keeps the pass-by-pass check exact.
+
+### What worked
+- `dce`, all games:
+  - `sml: 265 regions, 0 final modules differ (49.8 s); dce: 1590 runs, 0 differ`
+  - `metroid2: 521 regions, 0 final modules differ (71.6 s); dce: 3126 runs, 0 differ`
+  - `sml2: 942 regions, 0 final modules differ (94.3 s); dce: 5652 runs, 0 differ`
+- `dce` chained: `sml --chain: 10 regions, 0 final modules differ`.
+- `gvn`:
+  - `sml: 10 regions, 0 final modules differ (7.5 s); gvn: 60 runs, 0 differ`;
+  - on 30 regions, `gvn: 180 runs, 0 differ (book 1.19 s, toolkit 5.64 s, conversions 5.7 s); dce: 180 runs, 0 differ (book 0.23 s, toolkit 2.56 s, conversions 5.2 s)`;
+  - all games:
+    - `sml: 265 regions, 0 final modules differ (80.9 s); gvn: 1590 runs, 0 differ ...; dce: 1590 runs, 0 differ ...`
+    - `metroid2: 521 regions, 0 final modules differ (118.6 s); gvn: 3126 runs, 0 differ ...; dce: 3126 runs, 0 differ ...`
+    - `sml2: 942 regions, 0 final modules differ (154.8 s); gvn: 5652 runs, 0 differ ...; dce: 5652 runs, 0 differ ...`
+
+### What didn't work
+- **First run of the dce check:** `TypeError: Cannot read properties of null (reading 'forEach')` at `edgesInto`.
+  `ret` and `trap` have `targets === null`. Fixed by iterating `t.edges`, which is `[]` for them.
+- **I pushed compiler-workbench 6bf0780 while its QuickJS check was failing.** My `&&` chain tested only that `grep`
+  matched lines of output, not that the check passed. The failure was `not a function` at
+  `assert.match(k.history().at(-1), ...)`. The QuickJS harness's assert shim has no `match`, and this QuickJS has no
+  `Array.prototype.at`. Fixed in 7ed5bf1: `match` added to the shim, `.pop()` in the test. Since then a commit runs only
+  if the check's output contains no `FAIL`.
+- **Writing the plan doc through `python3 - <<EOF` (an unquoted heredoc)** made zsh run every backticked word of the doc
+  as a command substitution: `command not found: f.next++`, `permission denied: hir/p4/compile.js`, ending in
+  `parse error in command substitution`. Nothing ran: the `.js` files are not executable, and the rest were not
+  commands. The file was unchanged. I wrote it with the Write tool instead.
+
+### What I learned
+- **The ported passes are slow:** 5 to 11 times the book's (see "What worked"). This matters for compiling on the P4
+  (GBRV-004), not on the host.
+
+### What was tricky to build
+- **Exactness hinges on small orders.**
+  - The lowest-numbered name at a join is now `sort((x, y) => x.id - y.id)`.
+  - The edges into a block are listed in block order, one entry per edge, as the book lists them.
+  - The dominator tree's child order does not matter: siblings never see each other's table entries.
+
+### What warrants a second pair of eyes
+- **`reaches(v, b)` in `forwardLoads`** treats a value without a block (a function parameter) as reaching everywhere, as
+  the book's `home.get(v) === undefined` does.
+
+### What should be done in the future
+- Profile the ported passes (proxies, `values()` copies, getters) before phase 6.
+
+### Code review instructions
+- `hir/tk/passes.js`, then run `node ttmp/.../scripts/03-pass-check.js sml 0-9` and the same with `--chain`.
+
+### Technical details
+- The results are in `build/gbrv011/03-dce-*.txt` and `build/gbrv011/03-gvn-*.txt`.

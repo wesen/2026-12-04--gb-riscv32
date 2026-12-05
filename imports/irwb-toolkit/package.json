@@ -1,0 +1,14 @@
+{
+  "name": "@irwb/toolkit",
+  "version": "0.1.0",
+  "description": "A composable compiler toolkit: IRs, passes, rewrite rules, a standard library of algorithms, and provenance",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "private": true
+}
