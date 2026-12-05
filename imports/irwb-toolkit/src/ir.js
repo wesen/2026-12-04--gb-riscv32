@@ -387,6 +387,24 @@ export class Value {
     fn._log(by, 'move', this);
     return this;
   }
+  /** set an attribute (undefined removes an optional one), checked against the op's attrs */
+  setAttr(name, v) {
+    this.fn._writable();
+    const names = this.op.attrNames;
+    if (!names.includes(name))
+      throw new TypeError(
+        `${this.kind} has no attr '${name}'${didYouMean(name, names)} (attrs: ${names.join(', ') || 'none'})`,
+      );
+    const t = this.op.attrs[name];
+    if (v === undefined ? !t.endsWith('?') : !typeOk(t, v))
+      throw new TypeError(`${this.kind}.${name} is ${t}, got ${describe(v)}`);
+    if (v === undefined) delete this.attrs[name];
+    else this.attrs[name] = v;
+    const by = currentBy();
+    this._history.push({ by, what: `attr ${name} set` });
+    this.fn._log(by, 'set-attr', this);
+    return this;
+  }
   setArg(i, v) {
     this.fn._writable();
     const old = this.arg(i);
@@ -662,6 +680,23 @@ export class Fn {
     this.blocks = this.blocks.filter(b => !set.has(b));
     this._log(currentBy(), 'block');
     return set.size;
+  }
+  /** put the function's blocks in this order: the same blocks, each once, the entry first */
+  orderBlocks(blocks) {
+    this._writable();
+    const mine = new Set(this.blocks);
+    const given = new Set(blocks);
+    if (
+      blocks.length !== this.blocks.length ||
+      given.size !== blocks.length ||
+      blocks.some(b => !mine.has(b))
+    )
+      throw new TkError(`orderBlocks: not an order of the blocks of ${this.name}`);
+    if (blocks[0] !== this.entry)
+      throw new TkError(`orderBlocks: the entry ${this.entry.name} must stay first`);
+    this.blocks.splice(0, this.blocks.length, ...blocks);
+    this._log(currentBy(), 'order');
+    return this;
   }
   /**
    * a new block (it does not move the builder), last, or at { before: block } or { after: block }; a block put before

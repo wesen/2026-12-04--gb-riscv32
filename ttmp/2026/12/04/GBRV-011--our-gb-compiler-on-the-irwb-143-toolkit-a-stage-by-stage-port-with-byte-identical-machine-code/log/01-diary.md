@@ -917,3 +917,158 @@ as the HIR: a lossless IR, then the stages one by one, then the machine code.
 - The survey's fields (instruction): rd, rs1, rs2, imm, cc, hint, target, targets, sym, symlo, nargs, moves, args.
   Block: label, src, edgeTo. Function: name, params, ret, tables, calls, nv, frame, shrink, spills, remat, coalesced,
   saved, where.
+
+## Step 12: The backend in the toolkit: clean-ups, selection, allocator, encoder; the whole compiler, same bytes
+
+The rest of phase 5. The book's four machine clean-ups are toolkit passes over the machine IR. Selection reads the
+toolkit HIR and builds into the machine IR. The allocator's rewrite edits the function in place. A driver runs these
+callees first, as allocateModule does, and the encoder reads the toolkit modules. `compileRegionTk` now runs the whole
+compiler in the toolkit, and every region of the three games encodes to the reference's bytes, norvc and rvc.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 11 ("Port the backend too")
+**Assistant interpretation:** Port every backend stage, check each against the book's on every region, then the
+machine code.
+**Inferred user intent:** One framework from the guest's blocks to the machine code, equal at every step.
+**Commit (code):** named in Step 13. The toolkit additions are compiler-workbench c50c9e9 (branch `irwb-143/mir`, not
+pushed), vendored by `01-sync-toolkit.sh`.
+
+### What I did
+- **Toolkit** (compiler-workbench c50c9e9, IRWB-143 diary Step 8):
+  - `value.setAttr(name, v)`: checked against the op's attrs, recorded in the value's history;
+  - `fn.orderBlocks(blocks)`.
+- **`hir/tk/mclean.js`:** `dead`, `reuse`, `thread` and `layout` as toolkit passes (`mdead`, `mreuse`, `mthread`,
+  `mlayout`).
+  - The book's facts about instructions (select.js `useDef`, `succOf`) and its frequency estimate (freq.js) run on
+    read-only views of the toolkit instructions in the book's shape (`inst`, `view`).
+  - Changes are `erase`, `setAttr`, `removeBlocks` and `orderBlocks`.
+- **`hir/tk/select.js` (`selectFn`):** our select.js over a toolkit HIR function, building into a MIR module. Registers
+  are select.js's: V0 + value id, since the toolkit keeps the book's numbers. Machine blocks are made in select.js's
+  order, and an edge's copies or a switch's search are appended to blocks that already exist.
+- **`hir/tk/regalloc.js` (`allocateFn`):**
+  - **Steps 1–4 are the book's code.** Positions, liveness, intervals, coalescing and the scan are copied unchanged and
+    run on the views. They compute with register numbers and positions only.
+  - **Step 5 edits the function.** `setAttr` gives operands their physical registers. Reloads, call saves and the
+    prologue go in before an instruction, and a spilled definition's store after it. A parallel copy becomes its
+    moves, and `ret` becomes the epilogue plus `jalr`. A rematerialized definition, or a move to its own register, is
+    erased.
+  - **Result fields go to `fn.meta.mf`.**
+- **`hir/tk/backend.js`:**
+  - `allocateModuleTk(tm, {layout})` runs select (as a module pass named `select`), then mdead, regalloc, mreuse,
+    mthread, mlayout and mthread on each function, callees first, with the clobber sets.
+  - Also `calleesFirstTk` and `writesTk`.
+- **`hir/tk/encode.js`:** `encodeModuleTk(tm, fns, opts)` and `layoutSizeTk`. The encoder models gas and ld on sized
+  items, not on an IR, so `hir/p4/encode.js` runs unchanged on views.
+- **`hir/tk/compile.js`:** `compileRegionTk` now ends in `allocateModuleTk` and returns `{tm, mm, fns}`.
+  `backend: 'book'` keeps the old path, `toBook` and then allocateModule, for the checks that compare against it.
+- **Scripts:**
+  - `11-backend-check.js`, three modes:
+    - stage by stage: dead, allocate, reuse, thread, layout, thread, each against the book's;
+    - `--chain`;
+    - `--full`: allocateModuleTk against allocateModule on the same module.
+  - `12-select-check.js`: selection per function, plus the return bounds, plus a census of the paths taken.
+  - `13-backend-corpus.js`: both backends on the book corpus, raw and after O2.
+  - `08-machine-code-check.js`: the toolkit side is now compileRegionTk plus hir/tk/encode.js.
+
+### Why
+- **Selection is built by hand, not with `tk.lower`.** `tk.lower` maps each source op to target values in the matching
+  block, and carries the blocks over. Selection makes blocks of its own (an edge's copies, a switch's binary search, a
+  bounds check). It turns one value into several instructions, or into none (a fused comparison), and its registers
+  are attributes, not values.
+- **The allocator's analysis stays the book's code.** Steps 1–4 work on numbers, and a rewrite into toolkit idioms
+  would only add ways to differ.
+- **The rewrite is real toolkit editing.** It does not rebuild the instruction lists, so the history of each
+  instruction shows which pass did what (`regalloc: attr rs1 set`).
+
+### What worked
+- **Clean-ups, stage by stage** (`build/gbrv011/17-backend-*.txt`, then with the allocator `19-backend-*.txt`):
+  | Game | dead | allocate | reuse | thread | layout |
+  |---|---|---|---|---|---|
+  | sml | 795 runs (265 changed) | 795 (795) | 795 (4) | 1,590 (412) | 795 (236) |
+  | metroid2 | 1,563 runs (521 changed) | 1,563 (1,563) | 1,563 (6) | 3,126 (695) | 1,563 (431) |
+  | sml2 | 2,826 runs (942 changed) | 2,826 (2,826) | 2,826 (12) | 5,652 (1,262) | 2,826 (838) |
+
+  Every stage gives 0 differences, and the regions' final machine functions are equal to compileRegion's.
+- **`--chain`** (every stage after selection in the toolkit): 0 regions differ on any game.
+- **`--full`** (allocateModuleTk against the book's backend on the same module):
+  - `sml: 265 regions, 0 regions' machine functions differ`;
+  - metroid2: 521, 0;
+  - sml2: 942, 0.
+- **Selection** (`18-select-*.txt`):
+  - `sml: 265 regions, 795 functions selected, 0 differ, 0 regions' return bounds differ`;
+  - metroid2: 1,563 functions, 0;
+  - sml2: 2,826 functions, 0.
+- **Book corpus** (`13-backend-corpus.js`, `TK_CHECKS=1`): `30 modules: 30 equal, 0 throw the same error in both,
+  0 differ; 7928 functions`. It covers what the games never reach:
+  - gaddr 48,441, lget 38,313, lset 41,413, calli 36, leu 354, select 1,333, trap 30;
+  - blocks with shared upper parts 72, %lo accesses 246;
+  - spilled values 355, rematerialized 3,561, shrink-wrapped functions 56.
+- **Machine code** (`build/gbrv011/20-machine-code-tk-backend.txt`): every region of all three games, compiled by compileRegionTk (the whole compiler in the toolkit) and encoded by
+  hir/tk/encode.js, has the reference's bytes:
+  - `sml: 265 regions, 0 differ in machine code; bytes norvc 771,340, rvc 553,016; compile: reference 12.83 s, toolkit 16.11 s`
+  - `metroid2: 521 regions, 0 differ in machine code; bytes norvc 1,158,652, rvc 831,932; compile: reference 17.90 s, toolkit 23.59 s`
+  - `sml2: 942 regions, 0 differ in machine code; bytes norvc 1,887,392, rvc 1,337,424; compile: reference 24.49 s, toolkit 32.57 s`
+  - `exit=0`
+
+  The byte totals are GBRV-006's.
+
+### What didn't work
+- **I ran a check from the main checkout.** A `cd` into the compiler-workbench worktree had reset the shell to the main
+  checkout, so the next command ran there: `Error: Cannot find module '/home/manuel/code/wesen/2026-12-04--gb-riscv32/hir/tk/mir.js'`.
+  It had also synced the toolkit into main and written 11-backend-check.js there. I moved the script to the worktree,
+  restored main's two toolkit files with `git checkout --`, and synced again in the worktree. Main's `git status`
+  afterwards showed only its untracked `.claude/`.
+- **`view` had no `name`**, so the allocator's one error message would have said `undefined`. Fixed before any run
+  needed it.
+
+### What I learned
+- **The selection paths the games never take:** gaddr, faddr, variables, indirect calls, leu/les, sign extension,
+  mul/div/rem, shrs, trap, and addresses split into %hi/%lo. Shared upper parts and %lo accesses never occur on the
+  games either: offsets always fit 12 bits. In the HIR the backend sees, gaddr is always gone (12's census).
+- **Not even the book corpus reaches** faddr, les, sext8, sext16, mul, divu, remu or shrs. Those cases of selectFn are
+  checked by reading only.
+
+### What was tricky to build
+- **Where the allocator's rewrite inserts.** The book builds each block's new instruction list in one pass:
+  - before an instruction: pending restores, call saves, reloads;
+  - then the instruction;
+  - after it: a spill store, and the restores after the move of a call's result.
+
+  In place, "before" is a builder positioned before the original value. "After" is a builder before the *next*
+  original value, or at the block's end. Both hold when the instruction itself is erased: a parallel copy, `ret`, a
+  rematerialized definition, a move to itself.
+
+### What warrants a second pair of eyes
+- **`hir/tk/regalloc.js` step 5 against the book's** (diff the two files): the only part that changed.
+- **The views share attribute objects with the values** (`sym`, `moves`). The rewrite never mutates one: it replaces
+  with `setAttr`. A rematerialized `li` copied from a view shares its `sym` object with the original, as the book's
+  `{...m}` does.
+
+### What should be done in the future
+- **Speed** (see Technical details): the toolkit backend takes about 1.3–1.4 times the book's on the games.
+- **Phase 6:** the bundle on the P4 under QuickJS.
+- **A PR for compiler-workbench `irwb-143/mir`**, when the user wants it.
+
+### Code review instructions
+- Start with `hir/tk/backend.js`, then `hir/tk/select.js` against `hir/rv32/select.js`, then `hir/tk/regalloc.js`
+  step 5, then `hir/tk/mclean.js`.
+- Run:
+  - `node ttmp/.../scripts/11-backend-check.js sml 0-9 --full`;
+  - `node ttmp/.../scripts/08-machine-code-check.js sml 0-9`;
+  - `node ttmp/.../scripts/13-backend-corpus.js`.
+
+### Technical details
+- Time per game in 11's stage mode (book, then toolkit, summed over runs):
+  | Game | allocate | dead | layout |
+  |---|---|---|---|
+  | sml | 2.80 s, 3.96 s | 0.13 s, 0.48 s | 0.40 s, 0.65 s |
+  | metroid2 | 3.95 s, 5.34 s | | |
+  | sml2 | 4.94 s, 6.98 s | | |
+
+  The whole toolkit backend (`--full`): sml 9.92 s, metroid2 14.28 s, sml2 18.50 s. Those runs went three games in
+  parallel.
+- Whole compile, toolkit against reference (08, sequential):
+  - after phase 4, with the book's backend: 1.13 (SML), 1.19 (Metroid II), 1.16 (SML2);
+  - now: 1.26, 1.32, 1.33.
+
+  So the toolkit backend costs about a tenth of the reference's compile time more than the book's backend did.

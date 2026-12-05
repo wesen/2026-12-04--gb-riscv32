@@ -115,6 +115,8 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 - `value.replaceUses(x)`: redirects every use and keeps the value for `dce`.
 - `b.loc(null)`. The book's `o` (origin) is kept as the toolkit's source location.
 - Checks (strict proxies, stale-analysis guards) are a mode, off by default: `TK_CHECKS=1` or `tk.checks(true)`.
+- For the backend (branch `irwb-143/mir`, c50c9e9, not merged yet): `value.setAttr(name, v)` (checked, recorded in
+  the value's history) and `fn.orderBlocks(blocks)`.
 
 ## 5. Phases
 
@@ -125,7 +127,7 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 | 2 | the O2 passes, one by one | 03-pass-check per pass, then --chain; 06-book-corpus | done: 12 of 12, 0 differences (§6) |
 | 3 | cleanup (`hir/ours/bits.js`) | as phase 2 | done: `hir/tk/cleanup.js`, 1,728 runs, 0 differences; chained O2 + cleanup + post, 0 |
 | 4 | the frontend on the builder (`hir/tk/build.js`) | build stage equal (07-build-check) | done: 1,728 regions, 0 differences; the whole HIR pipeline in the toolkit, 0 |
-| 5 | backend: select as a lowering, regalloc, reuse, thread, layout, encode | machine-code CRCs | |
+| 5 | backend: the machine IR, select, regalloc, dead, reuse, thread, layout, encode | 10, 11, 12, 13; machine-code CRCs (08) | done: every stage 0 differences on 1,728 regions and the book corpus; the whole compiler in the toolkit gives the reference's bytes (§6b) |
 | 6 | the P4: the bundle under QuickJS, compile time and heap on the board | on-device CRCs, timings | |
 
 ## 6. Status by pass
@@ -150,6 +152,43 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 a pass that never fires on the games is checked on the **book corpus** instead: `scripts/06-book-corpus.js` builds the
 book's own modules (each engine of `tools/hir/measure.js`, templates, blocks and static, on each of its synthetic
 programs, 15 modules, no ROM files) and checks every ported pass wherever O2 runs it.
+
+## 6b. The backend (phase 5)
+
+The backend's machine IR is a toolkit IR too (`hir/tk/mir.js`). It does not follow the HIR's pattern:
+
+- **Registers are attributes, not values.** After selection a virtual register may be written more than once: the
+  copies at a block's end, the allocator's spills. After allocation every register is physical.
+- **Branches are ordinary instructions.** A block may end in `bcc L1; j L2`, or fall through after layout.
+- **Fields stay on the side.** A function's and a block's other fields go in `fn.meta`.
+
+`10-mir-roundtrip.js` shows that converting to the machine IR and back changes nothing after any backend stage: 36,288
+round trips, 0 differences.
+
+| Stage | Book code (lines) | Port | Check | Differences |
+|---|---|---|---|---|
+| select | `hir/rv32/select.js` (585) | `hir/tk/select.js` (403): toolkit HIR in, MIR built by hand | 12: 5,184 functions; corpus | 0 |
+| dead, reuse, thread, layout | book `rv32/cleanup.js` (290) | `hir/tk/mclean.js` (245): four toolkit passes | 11: every run on all games | 0 |
+| regalloc | book `rv32/regalloc.js` (733) | `hir/tk/regalloc.js` (771): steps 1–4 unchanged on views, step 5 edits in place | 11: 5,184 runs | 0 |
+| driver | `hir/rv32/index.js` allocateModule | `hir/tk/backend.js` allocateModuleTk | 11 --full: 1,728 regions; 13: 30 corpus modules | 0 |
+| encode | `hir/p4/encode.js`, `rvc.js` (618) | `hir/tk/encode.js`: the model unchanged, fed from the toolkit modules | 08: CRCs, all regions | 0 |
+
+Three things the port does not change:
+
+- **Selection does not use `tk.lower`.** `tk.lower` maps each op to values in the matching block and carries the blocks
+  over. Selection makes blocks of its own, turns a value into several instructions or into none, and puts its
+  registers in attributes.
+- **The allocator's analysis is the book's code.** It computes with register numbers and positions only.
+- **The encoder is a model of gas and ld over sized items.** Neither is IR work.
+
+The book corpus (`13-backend-corpus.js`) reaches what the games never do: variables, gaddr, indirect calls, `leu`,
+`select`, `trap`, shared %hi parts, %lo accesses, spills, rematerialization, shrink-wrapping. faddr, les, sign
+extension, mul/div/rem and shrs occur in neither, so those cases of `selectFn` are checked only by reading.
+
+The whole compiler in the toolkit (`compileRegionTk`, `hir/tk/encode.js`) gives the reference's bytes on every region
+of all three games, norvc and rvc (`08-machine-code-check.js`, `build/gbrv011/20-machine-code-tk-backend.txt`). Its
+compile time is 1.26 (SML), 1.32 (Metroid II) and 1.33 (SML2) times the reference's. With the book's backend, after
+phase 4, it was 1.13 to 1.19 times.
 
 ## 7. Risks
 

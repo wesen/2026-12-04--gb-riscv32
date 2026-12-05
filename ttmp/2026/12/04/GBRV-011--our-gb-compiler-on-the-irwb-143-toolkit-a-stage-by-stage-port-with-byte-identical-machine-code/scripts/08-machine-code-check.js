@@ -1,7 +1,8 @@
 'use strict';
 // 08-machine-code-check.js — GBRV-011: the toolkit compiler's machine code against the reference's, byte for byte.
-// For every selected region: hir/p4/compile.js compileRegion (the reference) and hir/tk/compile.js compileRegionTk,
-// each encoded by hir/p4/encode.js without compressed instructions (norvc) and with them and relaxation (rvc), at the
+// For every selected region: hir/p4/compile.js compileRegion (the reference), encoded by hir/p4/encode.js, and
+// hir/tk/compile.js compileRegionTk (since phase 5 the whole compiler in the toolkit, backend included), encoded by
+// hir/tk/encode.js; each without compressed instructions (norvc) and with them and relaxation (rvc), at the
 // same address (the next region 64-byte aligned after the previous one's layoutSize, as in GBRV-006's
 // 03-encode-measure.js, so that the totals are that script's). Sizes
 // and CRCs must be equal. Prints per game the totals (comparable with GBRV-006's sizes) and the compile time of each.
@@ -14,6 +15,7 @@ const root = process.cwd();
 const { compileRegion } = require(path.join(root, 'hir/p4/compile.js'));
 const { compileRegionTk } = require(path.join(root, 'hir/tk/compile.js'));
 const { encodeModule, layoutSize } = require(path.join(root, 'hir/p4/encode.js'));
+const { encodeModuleTk, layoutSizeTk } = require(path.join(root, 'hir/tk/encode.js'));
 const { crc32 } = require(path.join(root, 'hir/p4/records.js'));
 const ROMS = {
   sml: 'roms/Super Mario Land (World) (Rev 1).gb',
@@ -27,10 +29,12 @@ const L = JSON.parse(fs.readFileSync(path.join(root, 'build/layout-rv32.json'), 
 const syms = { gb_read_slow: 0x480946fa, gb_write_slow: 0x48094a00 };
 const hex = (x) => (x >>> 0).toString(16).padStart(8, '0');
 const clock = () => performance.now();
+// the reference's result is encoded by hir/p4/encode.js, the toolkit's (tm, fns) by hir/tk/encode.js
 function encode(r, base) {
-  const a = encodeModule(r.m, r.mfs, { base, syms, rvc: false });
-  const size = layoutSize(r.m, r.mfs);
-  const b = encodeModule(r.m, r.mfs, { base, syms });
+  const enc = r.fns ? (o) => encodeModuleTk(r.tm, r.fns, o) : (o) => encodeModule(r.m, r.mfs, o);
+  const a = enc({ base, syms, rvc: false });
+  const size = r.fns ? layoutSizeTk(r.tm, r.fns) : layoutSize(r.m, r.mfs);
+  const b = enc({ base, syms });
   if (b.size > size) throw new Error(`encoded ${b.size} bytes, layoutSize said ${size}`);
   return { norvc: a.size, norvcCrc: hex(crc32(a.bytes)), rvc: b.size, rvcCrc: hex(crc32(b.bytes)), layoutSize: size };
 }

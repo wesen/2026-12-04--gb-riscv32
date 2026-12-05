@@ -34,8 +34,13 @@
       1,728 regions, norvc and rvc, byte-identical (SML 771,340 / 553,016 bytes, GBRV-006's totals)
 - [x] Phase 5a: the machine IR as a toolkit IR (`hir/tk/mir.js`), lossless after every backend stage
       (`10-mir-roundtrip.js`: 36,288 stage round-trips, 0 differences)
-- [ ] Phase 5b: dead, reuse, thread, order (book `rv32/cleanup.js`) as MIR passes
-- [ ] Phase 5c: select (`hir/rv32/select.js`) as a lowering from the toolkit HIR to MIR
-- [ ] Phase 5d: the allocator (book `rv32/regalloc.js`)
-- [ ] Phase 5e: the encoder (`hir/p4/encode.js`, `rvc.js`); machine-code CRCs for all games from the toolkit alone
+- [x] Phase 5b: dead, reuse, thread, layout (book `rv32/cleanup.js`) as MIR passes (`hir/tk/mclean.js`;
+      `11-backend-check.js`, all games, 0 differences)
+- [x] Phase 5c: select (`hir/rv32/select.js`) from the toolkit HIR into MIR (`hir/tk/select.js`; `12-select-check.js`:
+      5,184 functions, 0 differences)
+- [x] Phase 5d: the allocator (book `rv32/regalloc.js`; `hir/tk/regalloc.js`, rewrite in place) and the driver
+      (`hir/tk/backend.js`); 11 stages / --chain / --full, 0 differences; book corpus (`13-backend-corpus.js`): 30
+      modules equal
+- [x] Phase 5e: the encoder on the toolkit's modules (`hir/tk/encode.js`); compileRegionTk runs the whole compiler in
+      the toolkit; 08's machine-code CRCs (see diary Step 12)
 - [ ] Phase 6: the P4 bundle under QuickJS; on-device CRCs and timings
