@@ -15,12 +15,20 @@
  *     --monkey SEED:START   seeded random key segments from frame START on (for profiling runs)
  *     --sav FILE            load cartridge RAM from FILE if it exists, write it back at exit
  *   sound (GBRV-005; the unit runs in every mode, these choose what is done with its samples):
- *     --sound on|off        off: the unit keeps its state but makes no samples (default on)
+ *     --sound on|off|lazy|none  off: the unit keeps its state but makes no samples (default on); lazy (GBRV-008): the
+ *                           LAZY access unit alone, no log, no samples; none: no unit (GB_APU_NONE), a measurement
  *     --wav FILE            write every sample to FILE (16-bit stereo, 32,768 Hz), times --wav-gain (default 32)
  *     --sound-hash          print {"sframe":F,"shash":H,"scum":C,"n":N}: FNV-1a of frame F's N samples, and of all
  *                           samples so far (gb_apu_hash chained; the firmware's "#SND F H C N" lines)
  *     --sound-trace PREFIX  write PREFIX.trace (every access the unit sees) and PREFIX.s16 (the samples), the
  *                           format of GBRV-005 scripts/01-fullmachine-trace.js, for scripts/04-apu-replay.js
+ *     --sound-split ROOM    (GBRV-008 design doc §9) the firmware's split, on one thread: the machine's unit is LAZY
+ *                           (answers reads only) and logs its calls into ROOM events at a time; the log is replayed
+ *                           into a second unit at each frame end (and whenever ROOM fills), and the samples (WAV,
+ *                           hash, trace) are that unit's
+ *     --sound-split-check   with --sound-split: at every read of a sound register, replay the log so far and compare
+ *                           the value the LAZY unit returned with the full unit's; at every frame end, every register
+ *                           read from a copy of each; print {"split_check":{"reads":..,"probes":..,"differ":..}}
  * Output: JSON lines on stdout ({"frame":..,"hash":..} and a final {"stats":..}).
  */
 #include <stdio.h>
@@ -113,7 +121,47 @@ static uint64_t unwrap(uint32_t cyc) {
   trace_last = cyc;
   return trace_t;
 }
+/* --sound-split (GBRV-008): the log of the machine's LAZY unit, replayed into R as core 0 replays it on the board */
+static gb_apu R;
+static gb_apu_ev *split_buf;
+static gb_apu_log split_log;
+static int split_check;
+static uint64_t split_reads, split_probes, split_differ;
+static void split_drain(void) {
+  for (const gb_apu_ev *e = split_buf; e < split_log.p; e++) gb_apu_apply(&R, e);
+  split_log.p = split_buf;
+}
+static void split_full(gb_apu_log *l) { split_drain(); }
+static void split_differs(const char *what, uint32_t cyc, uint16_t addr, unsigned lazy, unsigned full) {
+  if (++split_differ <= 20)
+    fprintf(stderr, "split-check: %s of %04x at %u: lazy unit %02x, full unit %02x\n", what, addr, cyc, lazy, full);
+}
+/* frame end: every register as a read would see it, from copies of the two units (the copies' catch-ups stay there) */
+static void split_probe(gb_t *g) {
+  static gb_apu a, b;
+  a = g->snd, b = R;
+  a.log = NULL;
+  for (uint16_t addr = 0xff10; addr < 0xff40; addr++) {
+    unsigned x = gb_apu_read(&a, g->cyc, addr), y = gb_apu_read(&b, g->cyc, addr);
+    split_probes++;
+    if (x != y) split_differs("probe", g->cyc, addr, x, y);
+  }
+  /* the NR52 read brought both copies to g->cyc: everything the LAZY unit keeps must be the full unit's (not the
+   * envelopes or the timers, which it does not keep) */
+  int same = !memcmp(a.r, b.r, sizeof a.r) && a.step == b.step && a.seq_at == b.seq_at && a.base == b.base &&
+             a.sweep_t == b.sweep_t && a.sweep_on == b.sweep_on && a.shadow == b.shadow;
+  for (int i = 0; i < 4; i++) same = same && a.ch[i].on == b.ch[i].on && a.ch[i].len == b.ch[i].len;
+  if (!same) split_differs("state", g->cyc, 0, a.step, b.step);
+}
+
 static void on_sound(gb_t *g, char kind, uint32_t cyc, uint16_t addr, uint8_t v) {
+  if (split_check && kind == 'R') { /* the full unit as it would answer this read: everything logged so far replayed */
+    split_drain();
+    unsigned w = gb_apu_read(&R, cyc, addr);
+    split_reads++;
+    if (w != v) split_differs("read", cyc, addr, v, w);
+  }
+  if (!trace_f) return;
   unsigned long long t = (unsigned long long)unwrap(cyc);
   if (kind == 'D') fprintf(trace_f, "D %llu\n", t);
   else fprintf(trace_f, "%c %llu %u %u\n", kind, t, (unsigned)addr, (unsigned)v);
@@ -131,9 +179,9 @@ static void wav_header(FILE *f, uint32_t data_bytes) {
   fseek(f, 0, SEEK_END);
 }
 /* the samples since the last take: to the WAV, the trace, the hash line */
-static void sound_frame(gb_t *g, uint32_t f, int hash) {
+static void sound_frame(gb_t *g, gb_apu *unit, uint32_t f, int hash) {
   uint32_t n;
-  const uint32_t *s = gb_apu_take(&g->snd, &n);
+  const uint32_t *s = gb_apu_take(unit, &n); /* g->snd, or R with --sound-split */
   /* the WAV only: a one-pole DC blocker (~10 Hz), as the DMG's output capacitor and the P4's PDM high-pass do; the
    * unit's silent DACs sit at -15 each, a large negative level that would otherwise click at start and stop */
   static double xl, xr, yl, yr;
@@ -265,6 +313,8 @@ static void clone_into(gb_t *dst, const gb_t *src) {
   dst->on_insn = NULL;
   dst->on_irq = NULL;
   dst->on_miss = NULL;
+  dst->on_sound = NULL; /* the copy's sound accesses replay the real ones: not traced, checked or logged again */
+  dst->snd.log = NULL;
 }
 static void on_block(gb_t *g, const gb_block_ent *b, int after) {
   if (!after) { clone_into(shadow, g); return; }
@@ -338,7 +388,7 @@ int main(int argc, char **argv) {
   const char *rom_path = argv[1], *png_list = NULL, *png_dir = ".", *renderer = "words", *profile = NULL,
              *misses = NULL, *sav = NULL, *block_stats = NULL, *wav = NULL, *sound_trace = NULL;
   uint32_t frames = 600, hash_every = 60;
-  int no_blocks = 0, step = 0, lockstep = 0, sound_off = 0, sound_hash = 0;
+  int no_blocks = 0, step = 0, lockstep = 0, sound_off = 0, sound_hash = 0, split_room = 0;
   for (int i = 2; i < argc; i++) {
     const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
     if (!strcmp(a, "--frames") && v) { frames = (uint32_t)atoi(v); i++; }
@@ -355,11 +405,13 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--no-blocks")) no_blocks = 1;
     else if (!strcmp(a, "--step")) step = 1;
     else if (!strcmp(a, "--lockstep")) lockstep = 1;
-    else if (!strcmp(a, "--sound") && v) { sound_off = !strcmp(v, "off"); i++; }
+    else if (!strcmp(a, "--sound") && v) { sound_off = !strcmp(v, "off") ? GB_APU_MUTE : !strcmp(v, "lazy") ? GB_APU_LAZY : !strcmp(v, "none") ? GB_APU_NONE : GB_APU_PLAY; i++; }
     else if (!strcmp(a, "--wav") && v) { wav = v; i++; }
     else if (!strcmp(a, "--wav-gain") && v) { wav_gain = atoi(v); i++; }
     else if (!strcmp(a, "--sound-hash")) sound_hash = 1;
     else if (!strcmp(a, "--sound-trace") && v) { sound_trace = v; i++; }
+    else if (!strcmp(a, "--sound-split") && v) { split_room = atoi(v); i++; }
+    else if (!strcmp(a, "--sound-split-check")) split_check = 1;
     else { fprintf(stderr, "unknown option %s\n", a); return 2; }
   }
   uint32_t rom_n = 0;
@@ -415,6 +467,18 @@ int main(int argc, char **argv) {
     fprintf(trace_f, "P %u\n", g->snd.seq_at + g->snd.base); /* the first frame-sequencer step; time starts at 0 */
     g->on_sound = on_sound;
   }
+  if (split_check && split_room <= 0) split_room = 127;
+  if (split_room > 0) { /* GBRV-008: as the firmware does after gb_init (app_main.c load_game) */
+    split_buf = calloc((size_t)split_room, sizeof *split_buf);
+    split_log.p = split_buf;
+    split_log.end = split_buf + split_room;
+    split_log.full = split_full;
+    g->snd.mute = GB_APU_LAZY;
+    g->snd.log = &split_log;
+    gb_apu_log_put(&split_log, g->snd.seq_at, GB_APU_EV_RESET, 0); /* right after gb_reset: unit time = runtime time */
+    gb_apu_log_put(&split_log, g->cyc, GB_APU_EV_MUTE, sound_off == GB_APU_PLAY ? GB_APU_PLAY : GB_APU_MUTE);
+    if (split_check) g->on_sound = on_sound;
+  }
   if (lockstep) { shadow = malloc(sizeof *shadow); g->on_block = on_block; }
   if (block_stats && !lockstep) { bs_tab = calloc(BS_N, sizeof *bs_tab); g->on_block = on_block_stats; }
 
@@ -438,7 +502,11 @@ int main(int argc, char **argv) {
     } else {
       gb_run_frame(g);
     }
-    sound_frame(g, f, sound_hash);
+    if (split_room > 0) { /* the frame's log, ending in its RUN, replayed: core 0's work on the board */
+      split_drain();
+      if (split_check) split_probe(g);
+    }
+    sound_frame(g, split_room > 0 ? &R : &g->snd, f, sound_hash);
     done = f;
     if (hash_every && f % hash_every == 0)
       printf("{\"frame\":%u,\"hash\":\"%08x\",\"cyc\":%u,\"pc\":\"%04x\",\"bank\":%u,\"lcd\":%u}\n", f, gb_frame_hash(g),
@@ -463,6 +531,9 @@ int main(int argc, char **argv) {
          (unsigned long long)s->lookups, (unsigned long long)s->lookup_misses,
          (unsigned long long)s->horizon_refusals, run > 0 ? s->block_cycles / run : 0.0,
          (unsigned long long)lockstep_blocks, (unsigned long long)lockstep_fail);
+  if (split_check)
+    printf("{\"split_check\":{\"reads\":%llu,\"probes\":%llu,\"differ\":%llu}}\n", (unsigned long long)split_reads,
+           (unsigned long long)split_probes, (unsigned long long)split_differ);
   if (profile) write_profile(g, profile);
   if (block_stats && bs_tab) { /* one line per block, most-called first: bank pc calls cycles next-pc */
     qsort(bs_tab, BS_N, sizeof *bs_tab, bs_cmp);

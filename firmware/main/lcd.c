@@ -25,8 +25,14 @@
 /* A bounce buffer holds one transaction: 16 Game Boy lines = 32 panel rows of 320 pixels = 20480 bytes (a multiple of
  * the 64-byte cache line). It was 32 KB; internal DMA-capable RAM is scarce once the L2 cache is 256 KB and an RV32
  * image keeps its state in internal RAM (GBRV-002: "assert failed: lcd_init lcd.c:97 (bounce[i])" boot loop). */
-#define CHUNK 20480
+#ifdef GBRV_G_PSRAM
+/* GBRV-007 item 3 (L2 512 KB variant): with sram_high gone, two 20 KB bounce buffers no longer fit (the same boot loop
+ * at lcd.c:100); 8 Game Boy lines per transaction, 10 KB each (lcd_text_colors needs 10240 bytes). Core 0 only. */
+#define GB_ROWS_PER_CHUNK 8
+#else
 #define GB_ROWS_PER_CHUNK 16
+#endif
+#define CHUNK (GB_ROWS_PER_CHUNK * 1280)
 
 static const char *TAG = "lcd";
 static spi_device_handle_t dev;
@@ -95,6 +101,11 @@ void lcd_init(int hz) {
   size_t align = 0;
   esp_cache_get_alignment(MALLOC_CAP_DMA, &align);
   if (align < 4) align = 4;
+#ifdef GBRV_G_PSRAM
+  ESP_LOGI(TAG, "internal DMA heap before the bounce buffers: %u free, largest block %u",
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+#endif
   for (int i = 0; i < 2; i++) {
     bounce[i] = heap_caps_aligned_alloc(align, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     assert(bounce[i]);
@@ -131,7 +142,7 @@ void lcd_fill(uint16_t c) {
   spi_transaction_t t[2];
   int left = 320 * 320 * 2, k = 0, inflight = 0;
   while (left > 0) {
-    int n = left > 20480 ? 20480 : left;
+    int n = left > CHUNK ? CHUNK : left;
     if (inflight == 2) { /* t[k & 1] was queued two transactions ago */
       spi_transaction_t *r;
       spi_device_get_trans_result(dev, &r, portMAX_DELAY);
@@ -175,6 +186,10 @@ void lcd_text_line(int y, const char *s, uint16_t fg, int split, uint16_t fg2, u
   lcd_text_colors(y, s, col, bg);
 }
 
+#ifdef GBRV_G_PSRAM
+#include "esp_attr.h"
+EXT_RAM_BSS_ATTR /* GBRV-007 item 3 (L2 512 KB variant): internal RAM for the heap */
+#endif
 static uint8_t last[160 * 144]; /* the picture on the panel */
 static uint16_t last_pal[4];
 static int last_valid;

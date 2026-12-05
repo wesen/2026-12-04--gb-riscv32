@@ -8,13 +8,16 @@
                                        replay seeded input on the board and the host; compare frame hashes
   tools/gbrv.py bench [GAMES] [FRAMES] [RENDERERS]
                                        unpaced runs: us/frame per game x renderer x compiled/interp
+  tools/gbrv.py put LOCAL REMOTE [--baud N] [--force]
+                                       upload a file to the SD card at /sd/gbrv/REMOTE (GBRV-010): binary blocks with
+                                       CRCs at N baud (default 6000000); skipped when the card already has the same bytes
   tools/gbrv.py monitor [SECONDS]      print what the board says
   tools/gbrv.py reset                  pulse EN (hardware reset) and print the boot log for a few seconds
 
 The port is opened so that connecting does not reset the board (the CH343's DTR/RTS lines drive the P4's
 IO0/EN; see open_port). Run with `python3 -I`; needs pyserial.
 """
-import base64, os, struct, subprocess, sys, time, zlib
+import base64, json, os, struct, subprocess, sys, time, zlib
 
 import serial
 
@@ -51,6 +54,84 @@ def command(s, line, timeout=10.0, echo=True):
             if echo:
                 print(text, flush=True)
     raise TimeoutError(f'no "#OK {word}" within {timeout} s')
+
+
+class Lines:
+    """Lines from the port as soon as they arrive (read(in_waiting) instead of waiting out the port timeout)."""
+
+    def __init__(self, s):
+        self.s, self.buf = s, b''
+
+    def next(self, timeout):
+        end = time.time() + timeout
+        while b'\n' not in self.buf:
+            if time.time() > end:
+                raise TimeoutError(f'no line within {timeout} s')
+            self.buf += self.s.read(self.s.in_waiting or 1)
+        raw, self.buf = self.buf.split(b'\n', 1)
+        return raw.decode('utf-8', 'replace').rstrip('\r')
+
+
+def put(local, remote, baud=6000000, force=False, block=4096):
+    """Upload LOCAL to /sd/gbrv/REMOTE (the firmware's recv, sdcard.c). Returns the board's #RECV record."""
+    data = open(local, 'rb').read()
+    crc = zlib.crc32(data)
+    s = open_port()
+    if not force:
+        for t in command(s, f'sd crc {remote}', timeout=60, echo=False):
+            if t.startswith('#SDCRC {'):
+                r = json.loads(t[7:])
+                if r.get('bytes') == len(data) and r.get('crc') == f'{crc:08x}':
+                    print(f'{remote}: the card already has these {len(data)} bytes (crc {crc:08x})')
+                    return r
+    s.reset_input_buffer()
+    s.write(f'\nrecv {remote} {len(data)} {crc:08x} {baud}\n'.encode())
+    L = Lines(s)
+    while True:
+        t = L.next(10)
+        if t.startswith('#RECV ready'):
+            break
+        if t.startswith('#RECV {') or t.endswith('#OK recv'):
+            raise RuntimeError(f'the board refused: {t}')
+    if baud != BAUD:
+        s.baudrate = baud
+        time.sleep(0.05)
+    t0, off, k, naks = time.time(), 0, 0, 0
+    # tests of the retry path: GBRV_PUT_BADCRC=K sends block K once with a wrong CRC, GBRV_PUT_SHORT=K once 100 bytes short
+    badcrc, short = int(os.environ.get('GBRV_PUT_BADCRC', -1)), int(os.environ.get('GBRV_PUT_SHORT', -1))
+    while off < len(data):
+        blk = data[off:off + block]
+        if k == badcrc:
+            badcrc = -1
+            s.write(blk + struct.pack('<I', zlib.crc32(blk) ^ 1))
+        elif k == short:
+            short = -1
+            s.write(blk[:-100])
+        else:
+            s.write(blk + struct.pack('<I', zlib.crc32(blk)))
+        while True:
+            t = L.next(8)
+            if t == f'#A {k}':
+                off, k = off + len(blk), k + 1
+                break
+            if t == f'#N {k}':
+                naks += 1
+                break
+    t1 = time.time()
+    s.baudrate = BAUD  # the board is back at 115200 after its last #A
+    L.buf = b''
+    rec = None
+    while True:
+        t = L.next(120)
+        if t.startswith('#RECV {'):
+            rec = json.loads(t[6:])
+        if t.endswith('#OK recv'):
+            break
+    if not rec or 'error' in rec:
+        raise RuntimeError(f'upload failed: {rec}')
+    print(f'{remote}: {len(data)} bytes at {baud} baud in {t1 - t0:.2f} s ({len(data) / 1024 / (t1 - t0):.0f} KB/s), '
+          f'{naks} resent ({rec.get("short", 0)} short); card write {rec["sd_write_ms"]:.0f} ms, verify {rec["sd_verify_ms"]:.0f} ms, crc {rec["crc"]}')
+    return rec
 
 
 def write_png(path, w, h, shades, palette=(255, 170, 85, 0)):
@@ -205,6 +286,15 @@ def main(argv):
         frames = int(argv[2]) if len(argv) > 2 else 3000
         renderers = argv[3].split(',') if len(argv) > 3 else ['words', 'none']
         bench(games, frames, renderers, ['compiled', 'interp'])
+    elif op == 'put':
+        baud = 6000000
+        if '--baud' in argv:
+            k = argv.index('--baud')
+            baud = int(argv[k + 1])
+            del argv[k:k + 2]
+        force = '--force' in argv
+        argv = [a for a in argv if a != '--force']
+        put(argv[1], argv[2], baud=baud, force=force)
     elif op == 'monitor':
         monitor(float(argv[1]) if len(argv) > 1 else 10)
     elif op == 'reset':

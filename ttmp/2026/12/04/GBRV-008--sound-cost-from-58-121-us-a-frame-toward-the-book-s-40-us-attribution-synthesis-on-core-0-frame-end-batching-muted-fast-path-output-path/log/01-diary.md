@@ -113,3 +113,111 @@ from the output path, and the P4's `#PERF` counters give instructions and misses
 
 ### Technical details
 - Board numbers: various/phase1-board-modes.txt.
+
+## Step 3: Levers 1 and 5 merged — sound costs the emulator core under 1 µs a frame
+
+Short form. The subagent (log/02-diary-sound-core0.md; design doc §10) built the write log on the emulator core, the
+core 0 task that replays it into its own unit and drives the I2S (`firmware/main/snd0.c`), and a lazy muted unit for
+register reads. I merged its branch.
+
+### Evidence and commits
+- Subagent commits eb95f26, f4e35e2, a554811; merged without conflicts. After the merge: `make cpu-test` PASS; main's
+  firmware builds (0x3bb610 bytes, 53% free).
+- Board, gcc, 3,000 frames, µs per frame on the emulator core. Each pair is now / the old path (`sound path 1`) on the
+  same firmware:
+
+  | | no unit | off | synth | on |
+  |---|---|---|---|---|
+  | SML | 189.0 | 190.6 / 205.0 | 191.1 / 259.9 | 191.5 / 280.1 |
+  | Metroid II | 218.0 | 220.2 / 227.6 | 220.5 / 265.0 | 220.8 / 285.3 |
+  | SML2 | 258.4 | 260.9 / 270.3 | 261.5 / 369.8 | 261.9 / 390.1 |
+
+- Core 0 with sound on: 61-125 µs a frame (synthesis 43-106, conversion 14, copy 4), 0.4-0.7% of core 0 in play.
+- Samples identical: on the host, all three games, 8,000 frames; on the board, the `#SND` hashes from core 0 equal the
+  host's. Frames identical: host gate (GBRV-004 script 40) and board lists (GBRV-002 script 24).
+- No underruns in 14 minutes of paced play at 32,768.0 samples/s.
+
+### Noteworthy decisions or failures
+- Both targets met: sound on within 0.6-1.0 µs of off (target 10), muted within 1.6-2.5 µs of no unit (target 3).
+- Levers 3 and 6 not built: at most 18 µs of core 0, and folding the volume into the levels would change the hashed
+  samples.
+
+### Remaining requirements and next action
+- Synthesis per sample is unchanged (SML2 59 instructions a sample), now on core 0.
+- Turbo with sound on drops audio in batches of about 40 frames.
+- The P4JIT build compiles but was not run on the board with this change.
+- The user's listening check of the new path.
+
+## Step 4: Why our games cost more per sample than the book's 24 — the noise channel, not our code
+
+I compared the book's C sound unit and our fork on identical input, on the book's own RV32 interpreter, with the
+book's own build. On the book's tune both make the same samples with the same work, and ours needs 22.75 instructions
+a sample against the book's 24.42 (the book publishes 24). On our games the book's own unit needs 42.6 (SML), 19.1
+(Metroid II) and 50.7 (SML2). The cause is the noise channel clocked faster than once per sample: then every sample in
+the span is computed one at a time. That happens 50.2% of the time in SML, 46.7% in SML2, 11.7% in the tune and 1.5% in
+Metroid II. The design doc's §11 has the tables and the reconciliation of the 1.5-3x gap: the games' noise, 1.2-1.34
+cycles per instruction, and the 20 µs driver.
+
+### Prompt Context
+**User prompt (verbatim):** "so yu offloaded it to the other core? but did we figure out why it took so much longer than
+the books version?" — then, after my answer proposing the experiment: "yes  figure it out"
+**Assistant interpretation:** Establish whether our fork is less efficient than the book's unit, or the games load it
+more, and account for the gap.
+**Inferred user intent:** Understand the cause, not only move the cost.
+**Commit (code):** see the commit after this entry ("GBRV-008: why our games cost more per sample ...")
+
+### What I did
+- `scripts/07-apu-cost-replay.js`: the book's `tools/host/tiers.js` build (clang -O2 RV32IM) of `lib/apu/apu.c` and of
+  `runtime/gb_apu.c` behind a wrapper with the book's entry points (`apu_start/write/div/read/run`, plus `apu_take`, not
+  counted); a counting build of each (`-DAPU_COUNT` / `-DGB_APU_COUNT`) for the stage counters; every sample checked
+  against the trace's; `APU_PROFILE=1` adds a per-function profile from the interpreter's per-instruction counts
+  (`-g`, `llvm-addr2line --addresses -f -i`, innermost function); `APU_OURS_DIR` builds an experimental copy.
+- `scripts/08-tune-trace.js`: the book's tune (`lib/gb/tune.js`, 600 frames, its key script) on the FullMachine, traced
+  in GBRV-005's format.
+- `scripts/09-fast-channels.js`: live and fast channels per sequencer step, through the book's JS unit.
+- Traces of our games: `gbrv-host-GAME ROM --frames 3000 --keys ... --monkey 77:500 --hash-every 0 --renderer none
+  --sound-trace build/gbrv008/tr/GAME`.
+- The experiment in a scratch copy (not the runtime): `each()` without its division when the noise period divides 128.
+
+### Why
+- Phase 1 showed synthesis at 19-54 instructions per sample on the board against the book's 24, which could be either
+  our fork or the games.
+
+### What worked
+- All four inputs replay with identical samples from both units; identical stage counters between the units on each
+  input (various/apu-cost-replay.jsonl).
+- The share of time with a fast channel equals the share of samples made one by one (50.8% vs 50.2% SML, 46.7% vs
+  46.7% SML2, 12.1% vs 11.7% tune, 1.5% vs 1.5% Metroid II).
+
+### What didn't work
+- First run: `Error: spawnSync ld.lld ENOENT` (tiers.js links with ld.lld; this machine's clang 18 has none). Fixed by a
+  symlink to esp-clang's ld.lld in `build/gbrv008/bin`, appended to PATH.
+- Second run: `Error: ours: frame 3: 227 samples, trace 1327` — the tune has frames longer than our two-frame out[]
+  (GB_APU_OUT_MAX 1100); the replay builds ours with `-DGB_APU_OUT_MAX=16384u` (the book's OUT_MAX).
+- My `sed -i "35s|...|"` to add `APU_OURS_DIR` replaced the wrong line (line numbers had shifted after the profile
+  edit): it overwrote the template string's closing backquote and duplicated `OURS_FLAGS`; the three runs printed
+  nothing parseable. Repaired with an exact-text replacement and `node --check`.
+- The division-free step in `each()`: SML 36.90 -> 36.93, SML2 45.21 -> 48.65 instructions per sample; not kept.
+
+### What I learned
+- The book's 24 instructions per sample is a property of its tune, where a fast channel plays 12% of the time; the
+  unit's cost ranges 19-51 with the music.
+- A sample made one by one costs about 39 instructions more than one inside a run (SML profile).
+
+### What was tricky to build
+- Attributing inlined code: `each()` is `static inline`, so the profile maps every executed instruction word to its
+  innermost source function with `llvm-addr2line -i` rather than by symbol ranges.
+
+### What warrants a second pair of eyes
+- The board's per-sample counts (gcc) and the interpreter's (clang) differ (SML 30.4 vs 36.9, SML2 54.1 vs 45.2); the
+  conclusions use each only against itself.
+- The decimation argument for a faster fast-noise path (design doc §11) is a hypothesis until the replay checks it.
+
+### What should be done in the future
+- Only if core 0 gets busy: the decimated fast-noise path (§11).
+
+### Code review instructions
+- Scripts 07-09; design doc §11; `node scripts/07-apu-cost-replay.js build/gbrv008/tr/tune` with the PATH addition.
+
+### Technical details
+- Results: various/apu-cost-replay.jsonl, various/apu-cost-profile.txt.

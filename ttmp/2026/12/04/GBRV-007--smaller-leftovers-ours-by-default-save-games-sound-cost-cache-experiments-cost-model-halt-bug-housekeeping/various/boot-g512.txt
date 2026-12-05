@@ -1,0 +1,294 @@
+I (376) esp_image: segment 1: paddr=001a49cc vaddr=30100000 size=00068h (   104) load
+I (378) esp_image: segment 2: paddr=001a4a3c vaddr=4ff00000 size=0b5dch ( 46556) load
+I (390) esp_image: segment 3: paddr=001b0020 vaddr=48000020 size=520ee0h (5377760) map
+I (1282) esp_image: segment 4: paddr=006d0f08 vaddr=4ff0b5dc size=09ea8h ( 40616) load
+I (1292) esp_image: segment 5: paddr=006dadb8 vaddr=4ff15500 size=03218h ( 12824) load
+I (1300) boot: Loaded app from partition at offset 0x10000
+I (1300) boot: Disabling RNG early entropy source...
+I (1310) hex_psram: vendor id    : 0x0d (AP)
+I (1311) hex_psram: Latency      : 0x01 (Fixed)
+I (1311) hex_psram: DriveStr.    : 0x00 (25 Ohm)
+I (1312) hex_psram: dev id       : 0x03 (generation 4)
+I (1317) hex_psram: density      : 0x07 (256 Mbit)
+I (1321) hex_psram: good-die     : 0x06 (Pass)
+I (1325) hex_psram: SRF          : 0x02 (Slow Refresh)
+I (1330) hex_psram: BurstType    : 0x00 ( Wrap)
+I (1334) hex_psram: BurstLen     : 0x03 (2048 Byte)
+I (1339) hex_psram: BitMode      : 0x01 (X16 Mode)
+I (1343) hex_psram: Readlatency  : 0x04 (14 cycles@Fixed)
+I (1349) hex_psram: DriveStrength: 0x00 (1/1)
+I (1353) MSPI DQS: tuning success, best phase id is 0
+I (1526) MSPI DQS: tuning success, best delayline id is 17
+I esp_psram: Found 32MB PSRAM device
+I esp_psram: Speed: 200MHz
+I (1647) mmu_psram: .rodata xip on psram
+I (2029) mmu_psram: .text xip on psram
+I (2029) hex_psram: psram CS IO is dedicated
+I (2029) cpu_start: Multicore app
+I (2396) esp_psram: SPI SRAM memory test OK
+I (2407) cpu_start: Pro cpu start user code
+I (2407) cpu_start: cpu freq: 360000000 Hz
+I (2407) app_init: Application information:
+I (2408) app_init: Project name:     gbrv-p4
+I (2412) app_init: App version:      2ec5a77-dirty
+I (2416) app_init: Compile time:     Dec  4 2026 17:25:38
+I (2421) app_init: ELF file SHA256:  ecbfda696...
+I (2426) app_init: ESP-IDF:          v5.4.2
+I (2430) efuse_init: Min chip rev:     v0.1
+I (2433) efuse_init: Max chip rev:     v1.99 
+I (2438) efuse_init: Chip rev:         v1.3
+I (2441) heap_init: Initializing. RAM available for dynamic allocation:
+I (2448) heap_init: At 4FF20E70 len 0001A150 (104 KiB): RAM
+I (2453) heap_init: At 4FF3AFC0 len 00004BF0 (18 KiB): RAM
+I (2458) heap_init: At 30100068 len 00001F98 (7 KiB): TCM
+I (2463) esp_psram: Adding pool of 25659K of PSRAM memory to heap allocator
+I (2470) esp_psram: Adding pool of 60K of PSRAM memory gap generated due to end address alignment of irom to the heap allocator
+I (2481) esp_psram: Adding pool of 45K of PSRAM memory gap generated due to end address alignment of drom to the heap allocator
+I (2493) spi_flash: detected chip: generic
+W (2496) spi_flash: Detected flash size > 16 MB, but access beyond 16 MB is not supported for this flash model yet.
+I (2506) spi_flash: flash io: dio
+I (2510) main_task: Started on CPU0
+I (2513) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
+I (2521) main_task: Calling app_main()
+I (2524) gbrv: gbrv-p4: 3 games, gb_t 112336 bytes
+I (2526) sound: I2S0 PDM TX: 32768 Hz from the APLL, L GPIO23 R GPIO22, 6 x 256 samples
+I (2527) gpio: GPIO[24]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 0| Intr:0 
+I (2528) gpio: GPIO[25]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 0| Intr:0 
+I (2529) main_task: Returned from app_main()
+#GBRV {"ev":"game","name":"metroid2","title":"Metroid II - Return of Samus","rom":262144,"crc32":"dee05370","compiled":1}
+
+assert failed: lcd_init lcd.c:100 (bounce[i])
+Backtrace: 0x4ff00ec8:0x4ff36850 0x4ff0bb2a:0x4ff36850 0x4ff1433e:0x4ff36860 0x48010922:0x4ff36980 0x4800d850:0x4ff369f0 0xfffffffe:0x4ff36b30
+Backtrace ended abruptly: cannot find DWARF information for instruction at address 0xfffffffe
+
+
+
+
+ELF file SHA256: ecbfda696
+
+Rebooting...
+ESP-ROM:esp32p4-eco2-20240710
+Build:Jul 10 2024
+rst:0xc (SW_CPU_RESET),boot:0x30f (SPI_FAST_FLASH_BOOT)
+Core0 Saved PC:0x4ff00ea0
+Core1 Saved PC:0x4ff058aa
+SPI mode:DIO, clock div:1
+load:0x4ff33ce0,len:0x15f0
+load:0x4ff2abd0,len:0xd88
+load:0x4ff2cbd0,len:0x3310
+entry 0x4ff2abda
+I (31) boot: ESP-IDF v5.4.2 2nd stage bootloader
+I (31) boot: compile time Nov  1 2026 16:48:47
+I (31) boot: Multicore bootloader
+I (32) boot: chip revision: v1.3
+I (34) boot: efuse block revision: v0.3
+I (38) boot.esp32p4: SPI Speed      : 80MHz
+I (41) boot.esp32p4: SPI Mode       : DIO
+I (45) boot.esp32p4: SPI Flash Size : 32MB
+I (49) boot: Enabling RNG early entropy source...
+I (54) boot: Partition Table:
+I (56) boot: ## Label            Usage          Type ST Offset   Length
+I (62) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (69) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (75) boot:  2 factory          factory app      00 00 00010000 00800000
+I (82) boot:  3 agentstore       WiFi data        01 02 00810000 00020000
+I (88) boot:  4 files            Unknown data     01 81 00830000 007d0000
+I (96) boot: End of partition table
+I (98) esp_image: segment 0: paddr=00010020 vaddr=48530020 size=1949a4h (1657252) map
+I (304) esp_image: segment 1: paddr=001a49cc vaddr=30100000 size=00068h (   104) load
+I (306) esp_image: segment 2: paddr=001a4a3c vaddr=4ff00000 size=0b5dch ( 46556) load
+I (316) esp_image: segment 3: paddr=001b0020 vaddr=48000020 size=520ee0h (5377760) map
+I (959) esp_image: segment 4: paddr=006d0f08 vaddr=4ff0b5dc size=09ea8h ( 40616) load
+I (966) esp_image: segment 5: paddr=006dadb8 vaddr=4ff15500 size=03218h ( 12824) load
+I (974) boot: Loaded app from partition at offset 0x10000
+I (974) boot: Disabling RNG early entropy source...
+I (985) hex_psram: vendor id    : 0x0d (AP)
+I (985) hex_psram: Latency      : 0x01 (Fixed)
+I (985) hex_psram: DriveStr.    : 0x00 (25 Ohm)
+I (986) hex_psram: dev id       : 0x03 (generation 4)
+I (991) hex_psram: density      : 0x07 (256 Mbit)
+I (995) hex_psram: good-die     : 0x06 (Pass)
+I (999) hex_psram: SRF          : 0x02 (Slow Refresh)
+I (1004) hex_psram: BurstType    : 0x00 ( Wrap)
+I (1008) hex_psram: BurstLen     : 0x03 (2048 Byte)
+I (1013) hex_psram: BitMode      : 0x01 (X16 Mode)
+I (1017) hex_psram: Readlatency  : 0x04 (14 cycles@Fixed)
+I (1022) hex_psram: DriveStrength: 0x00 (1/1)
+I (1027) MSPI DQS: tuning success, best phase id is 0
+I (1199) MSPI DQS: tuning success, best delayline id is 17
+I esp_psram: Found 32MB PSRAM device
+I esp_psram: Speed: 200MHz
+I (1321) mmu_psram: .rodata xip on psram
+I (1703) mmu_psram: .text xip on psram
+I (1704) hex_psram: psram CS IO is dedicated
+I (1704) cpu_start: Multicore app
+I (2065) esp_psram: SPI SRAM memory test OK
+I (2076) cpu_start: Pro cpu start user code
+I (2076) cpu_start: cpu freq: 360000000 Hz
+I (2077) app_init: Application information:
+I (2077) app_init: Project name:     gbrv-p4
+I (2081) app_init: App version:      2ec5a77-dirty
+I (2085) app_init: Compile time:     Dec  4 2026 17:25:38
+I (2090) app_init: ELF file SHA256:  ecbfda696...
+I (2095) app_init: ESP-IDF:          v5.4.2
+I (2099) efuse_init: Min chip rev:     v0.1
+I (2103) efuse_init: Max chip rev:     v1.99 
+I (2107) efuse_init: Chip rev:         v1.3
+I (2110) heap_init: Initializing. RAM available for dynamic allocation:
+I (2117) heap_init: At 4FF20E70 len 0001A150 (104 KiB): RAM
+I (2122) heap_init: At 4FF3AFC0 len 00004BF0 (18 KiB): RAM
+I (2127) heap_init: At 30100068 len 00001F98 (7 KiB): TCM
+I (2133) esp_psram: Adding pool of 25659K of PSRAM memory to heap allocator
+I (2139) esp_psram: Adding pool of 60K of PSRAM memory gap generated due to end address alignment of irom to the heap allocator
+I (2150) esp_psram: Adding pool of 45K of PSRAM memory gap generated due to end address alignment of drom to the heap allocator
+I (2162) spi_flash: detected chip: generic
+W (2165) spi_flash: Detected flash size > 16 MB, but access beyond 16 MB is not supported for this flash model yet.
+I (2175) spi_flash: flash io: dio
+I (2179) main_task: Started on CPU0
+I (2182) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
+I (2190) main_task: Calling app_main()
+I (2193) gbrv: gbrv-p4: 3 games, gb_t 112336 bytes
+I (2195) sound: I2S0 PDM TX: 32768 Hz from the APLL, L GPIO23 R GPIO22, 6 x 256 samples
+I (2196) gpio: GPIO[24]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 0| Intr:0 
+I (2197) gpio: GPIO[25]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 0| Intr:0 
+I (2198) main_task: Returned from app_main()
+#GBRV {"ev":"game","name":"metroid2","title":"Metroid II - Return of Samus","rom":262144,"crc32":"dee05370","compiled":1}
+
+assert failed: lcd_init lcd.c:100 (bounce[i])
+Backtrace: 0x4ff00ec8:0x4ff36850 0x4ff0bb2a:0x4ff36850 0x4ff1433e:0x4ff36860 0x48010922:0x4ff36980 0x4800d850:0x4ff369f0 0xfffffffe:0x4ff36b30
+Backtrace ended abruptly: cannot find DWARF information for instruction at address 0xfffffffe
+
+
+
+
+ELF file SHA256: ecbfda696
+
+Rebooting...
+ESP-ROM:esp32p4-eco2-20240710
+Build:Jul 10 2024
+rst:0xc (SW_CPU_RESET),boot:0x30f (SPI_FAST_FLASH_BOOT)
+Core0 Saved PC:0x4ff00ea0
+Core1 Saved PC:0x4ff058aa
+SPI mode:DIO, clock div:1
+load:0x4ff33ce0,len:0x15f0
+load:0x4ff2abd0,len:0xd88
+load:0x4ff2cbd0,len:0x3310
+entry 0x4ff2abda
+I (33) boot: ESP-IDF v5.4.2 2nd stage bootloader
+I (33) boot: compile time Nov  1 2026 16:48:47
+I (33) boot: Multicore bootloader
+I (34) boot: chip revision: v1.3
+I (36) boot: efuse block revision: v0.3
+I (40) boot.esp32p4: SPI Speed      : 80MHz
+I (44) boot.esp32p4: SPI Mode       : DIO
+I (47) boot.esp32p4: SPI Flash Size : 32MB
+I (51) boot: Enabling RNG early entropy source...
+I (56) boot: Partition Table:
+I (58) boot: ## Label            Usage          Type ST Offset   Length
+I (65) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (71) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (78) boot:  2 factory          factory app      00 00 00010000 00800000
+I (84) boot:  3 agentstore       WiFi data        01 02 00810000 00020000
+I (91) boot:  4 files            Unknown data     01 81 00830000 007d0000
+I (98) boot: End of partition table
+I (100) esp_image: segment 0: paddr=00010020 vaddr=48530020 size=1949a4h (1657252) map
+I (307) esp_image: segment 1: paddr=001a49cc vaddr=30100000 size=00068h (   104) load
+I (308) esp_image: segment 2: paddr=001a4a3c vaddr=4ff00000 size=0b5dch ( 46556) load
+I (318) esp_image: segment 3: paddr=001b0020 vaddr=48000020 size=520ee0h (5377760) map
+I (962) esp_image: segment 4: paddr=006d0f08 vaddr=4ff0b5dc size=09ea8h ( 40616) load
+I (969) esp_image: segment 5: paddr=006dadb8 vaddr=4ff15500 size=03218h ( 12824) load
+I (976) boot: Loaded app from partition at offset 0x10000
+I (976) boot: Disabling RNG early entropy source...
+I (987) hex_psram: vendor id    : 0x0d (AP)
+I (987) hex_psram: Latency      : 0x01 (Fixed)
+I (988) hex_psram: DriveStr.    : 0x00 (25 Ohm)
+I (988) hex_psram: dev id       : 0x03 (generation 4)
+I (993) hex_psram: density      : 0x07 (256 Mbit)
+I (997) hex_psram: good-die     : 0x06 (Pass)
+I (1001) hex_psram: SRF          : 0x02 (Slow Refresh)
+I (1006) hex_psram: BurstType    : 0x00 ( Wrap)
+I (1011) hex_psram: BurstLen     : 0x03 (2048 Byte)
+I (1015) hex_psram: BitMode      : 0x01 (X16 Mode)
+I (1020) hex_psram: Readlatency  : 0x04 (14 cycles@Fixed)
+I (1025) hex_psram: DriveStrength: 0x00 (1/1)
+I (1029) MSPI DQS: tuning success, best phase id is 0
+I (1202) MSPI DQS: tuning success, best delayline id is 17
+I esp_psram: Found 32MB PSRAM device
+I esp_psram: Speed: 200MHz
+I (1323) mmu_psram: .rodata xip on psram
+I (1706) mmu_psram: .text xip on psram
+I (1706) hex_psram: psram CS IO is dedicated
+I (1707) cpu_start: Multicore app
+I (2068) esp_psram: SPI SRAM memory test OK
+I (2079) cpu_start: Pro cpu start user code
+I (2079) cpu_start: cpu freq: 360000000 Hz
+I (2079) app_init: Application information:
+I (2079) app_init: Project name:     gbrv-p4
+I (2083) app_init: App version:      2ec5a77-dirty
+I (2088) app_init: Compile time:     Dec  4 2026 17:25:38
+I (2093) app_init: ELF file SHA256:  ecbfda696...
+I (2097) app_init: ESP-IDF:          v5.4.2
+I (2101) efuse_init: Min chip rev:     v0.1
+I (2105) efuse_init: Max chip rev:     v1.99 
+I (2109) efuse_init: Chip rev:         v1.3
+I (2113) heap_init: Initializing. RAM available for dynamic allocation:
+I (2120) heap_init: At 4FF20E70 len 0001A150 (104 KiB): RAM
+I (2125) heap_init: At 4FF3AFC0 len 00004BF0 (18 KiB): RAM
+I (2130) heap_init: At 30100068 len 00001F98 (7 KiB): TCM
+I (2135) esp_psram: Adding pool of 25659K of PSRAM memory to heap allocator
+I (2142) esp_psram: Adding pool of 60K of PSRAM memory gap generated due to end address alignment of irom to the heap allocator
+I (2153) esp_psram: Adding pool of 45K of PSRAM memory gap generated due to end address alignment of drom to the heap allocator
+I (2165) spi_flash: detected chip: generic
+W (2168) spi_flash: Detected flash size > 16 MB, but access beyond 16 MB is not supported for this flash model yet.
+I (2178) spi_flash: flash io: dio
+I (2182) main_task: Started on CPU0
+I (2185) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
+I (2193) main_task: Calling app_main()
+I (2196) gbrv: gbrv-p4: 3 games, gb_t 112336 bytes
+I (2198) sound: I2S0 PDM TX: 32768 Hz from the APLL, L GPIO23 R GPIO22, 6 x 256 samples
+I (2199) gpio: GPIO[24]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 0| Intr:0 
+I (2200) gpio: GPIO[25]| InputEn: 0| OutputEn: 1| OpenDrain: 0| Pullup: 0| Pulldown: 0| Intr:0 
+I (2201) main_task: Returned from app_main()
+#GBRV {"ev":"game","name":"metroid2","title":"Metroid II - Return of Samus","rom":262144,"crc32":"dee05370","compiled":1}
+
+assert failed: lcd_init lcd.c:100 (bounce[i])
+Backtrace: 0x4ff00ec8:0x4ff36850 0x4ff0bb2a:0x4ff36850 0x4ff1433e:0x4ff36860 0x48010922:0x4ff36980 0x4800d850:0x4ff369f0 0xfffffffe:0x4ff36b30
+Backtrace ended abruptly: cannot find DWARF information for instruction at address 0xfffffffe
+
+
+
+
+ELF file SHA256: ecbfda696
+
+Rebooting...
+ESP-ROM:esp32p4-eco2-20240710
+Build:Jul 10 2024
+rst:0xc (SW_CPU_RESET),boot:0x30f (SPI_FAST_FLASH_BOOT)
+Core0 Saved PC:0x4ff00ea0
+Core1 Saved PC:0x4ff058aa
+SPI mode:DIO, clock div:1
+load:0x4ff33ce0,len:0x15f0
+load:0x4ff2abd0,len:0xd88
+load:0x4ff2cbd0,len:0x3310
+entry 0x4ff2abda
+I (33) boot: ESP-IDF v5.4.2 2nd stage bootloader
+I (33) boot: compile time Nov  1 2026 16:48:47
+I (33) boot: Multicore bootloader
+I (34) boot: chip revision: v1.3
+I (36) boot: efuse block revision: v0.3
+I (40) boot.esp32p4: SPI Speed      : 80MHz
+I (44) boot.esp32p4: SPI Mode       : DIO
+I (47) boot.esp32p4: SPI Flash Size : 32MB
+I (51) boot: Enabling RNG early entropy source...
+I (56) boot: Partition Table:
+I (58) boot: ## Label            Usage          Type ST Offset   Length
+I (65) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (71) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (78) boot:  2 factory          factory app      00 00 00010000 00800000
+I (84) boot:  3 agentstore       WiFi data        01 02 00810000 00020000
+I (91) boot:  4 files            Unknown data     01 81 00830000 007d0000
+I (98) boot: End of partition table
+I (100) esp_image: segment 0: paddr=00010020 vaddr=48530020 size=1949a4h (1657252) map
+I (307) esp_image: segment 1: paddr=001a49cc vaddr=30100000 size=00068h (   104) load
+I (308) esp_image: segment 2: paddr=001a4a3c vaddr=4ff00000 size=0b5dch ( 46556) load
+I (318) esp_image: segment 3: paddr=001b0020 vaddr=48000020 size=520ee0h (5377760) map

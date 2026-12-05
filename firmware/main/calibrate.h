@@ -21,6 +21,9 @@ typedef struct {
 
 void cal_perf_init(void);                 /* on the core whose counters are read (core 1) */
 void cal_perf_read(cal_perf *p);
+/* GBRV-007: zero the cache access counters (they saturate at 2^32 instead of wrapping; the stall-cycle counters reach
+ * that within minutes of runs); call before the first cal_perf_read of a measured span */
+void cal_perf_clear(void);
 /* prints "#PERF {...}" with the deltas b - a */
 void cal_perf_print(const char *tag, const cal_perf *a, const cal_perf *b);
 /* the console command: cal info | cal list | cal run NAME [ITERS] [SIZE] [ARG] [MEM] | cal sweep NAME MEM | cal all */

@@ -61,3 +61,31 @@ write up a detailed doc for the smaller leftovers."
 
 ### Remaining requirements and next action
 - GBRV-008 phase 1: attribution (host callgrind, cost model, board modes).
+
+## Step 2: Phase 1 merged — the encoder equals GNU as + ld with RVC and relaxation
+
+Short form. The encoder subagent (log/02-diary-encoder.md; design doc §8) rewrote `hir/p4/encode.js` and added
+`hir/p4/rvc.js`. Compressed instructions and relaxation are now the default; `rvc: false` keeps the old encoding, which
+GBRV-004 script 52 now requests. I merged its branch and reran its checks.
+
+### Evidence and commits
+- Subagent commits b3a5388, acf87be; merged without conflicts. After the merge, on main: `make cpu-test` PASS;
+  `scripts/02-encode-sweep.js --fuzz 300 --seed 7`: "rvc+relax: 336 functions, 0 differ" and "fuzz: 300 functions ...
+  calls far/jal/c.jal 495/384/157, 0 differ".
+- `scripts/01-encode-vs-gas.js` per game, run in the subagent's worktree (same code as main; the records and layout are
+  its build outputs): SML 265 regions, 0 differ, 553,016 bytes; Metroid II 521, 0 differ, 831,932 bytes; SML2 942,
+  0 differ, 1,337,424 bytes. In this layout every runtime call is far (base 0x4a000000, runtime at 0x4809xxxx); the
+  `jal`/`c.jal` relaxations are covered by the sweep and by the subagent's near-runtime runs.
+- Size against the old encoding: -28 to -29% (SML 771,340 -> 553,016).
+
+### Noteworthy decisions or failures
+- The default changed: the chip's compiler now emits RVC. The P4 executes it (rv32imafc), but a chip-compiled run on
+  the board with the new encoding has not been done yet.
+- Found by the subagent: SML2 regions 198 and 860 overflow QuickJS's 56 KB JS stack in the book's SSA pass (they
+  compile with 80 KB); unchecked on the chip.
+- Returns printed as `jalr zero, 0(ra)` stay 4 bytes in `as`; printing `ret` in `hir/ours/asm.js` would save
+  530-1,884 bytes per game on both paths.
+
+### Remaining requirements and next action
+- Phase 2: Stage 2's chaining rewrite at the machine level, then the byte check with `--chain --enter`.
+- A board run of chip-compiled code with RVC (expected to remove the 2.8% gap to `ours`).
