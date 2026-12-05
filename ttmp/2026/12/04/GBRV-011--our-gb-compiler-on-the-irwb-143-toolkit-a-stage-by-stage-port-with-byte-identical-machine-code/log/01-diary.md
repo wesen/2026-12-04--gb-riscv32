@@ -1152,3 +1152,32 @@ pushed, and GBRV-011 builds on them. I asked how to cut the PR. The user chose o
 ### Remaining requirements and next action
 - **The user reviews and merges PR #1.**
 - **Phase 6:** the toolkit compiler on the P4 under QuickJS.
+
+## Step 17: Review comments on PR #1 (GBRV-010's SD card code)
+
+The Codex reviewer left two comments on PR #1. Both concern GBRV-010's battery saves, which the PR carries:
+- the save shadow advances before the write is known to succeed;
+- unmounting is not serialized against the save path.
+
+Both are fixed in 6395257. The details are in GBRV-010's diary, Step 7, since the code is that ticket's.
+
+### Evidence and commits
+- **User prompt (verbatim):** "address code review comments https://github.com/wesen/2026-12-04--gb-riscv32/pull/1"
+- **Comments:** `firmware/main/app_main.c:370` and `firmware/main/sdcard.c:126`, on 2237b76.
+- **Fix:** 6395257.
+  - A failed or card-less save stays pending and is retried.
+  - `sd_save_load` reads a pending snapshot.
+  - `card_mx` orders mount and unmount against the writer and the load.
+  - `sd savefail N` injects failures for testing.
+- **Firmware:** builds into a scratch directory with 0 warnings in `firmware/main`.
+- **Board:** not tested; the PicoCalc is not connected.
+
+### Noteworthy decisions or failures
+- **I did not use the shared firmware build.** The worktree's `build/` is the main checkout's, and its `build/fw`
+  CMake cache belongs to main's `firmware/`. Its SML `ours-fw` code is also stale against the current `gb_t`, so the
+  default build fails a `static_assert`. I built into the scratchpad without that engine (GBRV-010 Step 7).
+
+### Remaining requirements and next action
+- **Board test of the save fixes** when the PicoCalc is connected (plan in GBRV-010 Step 7).
+- **Regenerate SML's `ours-fw`.**
+- **The user merges PR #1.**
