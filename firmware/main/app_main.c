@@ -336,7 +336,9 @@ static void apply_mode(int compiled) {
  * loaded from there, and save_check hands it to the card's writer task when it differs from save_shadow (what the card
  * holds). Interactive loads attach (boot, F1-F3, Esc, `game`, `reset`); `run` (tests, lockstep, hash lists) detaches:
  * zeroed RAM as before and nothing written, so a test never sees or overwrites a save. */
-static uint8_t *save_shadow, *save_seen; /* PSRAM: what the card holds; the RAM at the previous check */
+/* save_shadow: what the card holds or the writer will put there (a posted snapshot is the writer's until it is on a
+ * card: sdcard.c keeps it and tries again after a failed write) */
+static uint8_t *save_shadow, *save_seen; /* PSRAM: the card's copy as above; the RAM at the previous check */
 static int save_live;
 static int64_t save_dirty_t; /* when the RAM first differed from the card's copy (0: it does not) */
 static uint32_t save_quiet;  /* checks in a row without a change */

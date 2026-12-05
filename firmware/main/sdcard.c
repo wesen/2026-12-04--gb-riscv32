@@ -15,6 +15,13 @@
  * Who touches the card (GBRV-010 design doc §4): `sd` and `recv` run on the console task (core 0, sd_console_line);
  * battery saves are written by the sdsave task (core 0). The emulator on core 1 only copies its cartridge RAM into a
  * buffer (sd_save_post, never blocking in play) and reads a save once when a game is loaded (sd_save_load).
+ * card_mx orders the card's lifecycle against the save path: mounting and unmounting (console task), the writer's
+ * file work and sd_save_load all hold it, so a card is never unmounted under a save being written or read. (The
+ * console's other card commands run on the task that mounts and unmounts, so they cannot overlap those.)
+ *
+ * A posted save is the writer's until it is on a card: a write that fails (card full, I/O or verify error) or that has
+ * no card to go to keeps its snapshot pending and is tried again 30 s later, at the next post, or when a card is
+ * mounted; sd_save_load of the same game reads the pending snapshot rather than the older file.
  *
  * Layout: <mount>/gbrv/<rom crc32, 8 hex digits>/save.sav (and game.txt: the title, for people browsing the card);
  * uploads go anywhere under <mount>/gbrv/ (recv), e.g. roms/, or <crc>/images/ for code images (GBRV-006 §3.5).
@@ -56,6 +63,9 @@ static sdmmc_card_t *card;          /* the mounted card, or NULL */
 static const char *mounted;         /* "/sd" or "/sdm" */
 static int spi_bus_up;              /* SPI3 initialized (kept: freeing it and reinitializing is not needed) */
 static esp_ldo_channel_handle_t ldo4; /* `sd ldo on` */
+static SemaphoreHandle_t card_mx;   /* held while mounting or unmounting, and by the save path's file work */
+static TaskHandle_t save_h;         /* the save writer (notified by a post, and when a card is mounted) */
+static volatile int save_busy, save_retry; /* a save is pending or being written; the last write failed (kept) */
 static sd_pwr_ctrl_handle_t mod_pwr; /* the module slot's power control */
 
 const char *sd_mount_point(void) { return card ? mounted : NULL; }
@@ -118,12 +128,19 @@ static esp_err_t mount_mod(int khz) {
   return err;
 }
 
+/* the save writer's queue first (at most 3 s, not for a snapshot kept after a failed write: that one stays pending and
+ * goes to the next card mounted), then, with card_mx, the card: no save is being written or read when it goes */
 static void umount(void) {
   if (!card) return;
+  int64_t t0 = esp_timer_get_time();
+  for (int i = 0; i < 300 && save_busy && !save_retry; i++) vTaskDelay(pdMS_TO_TICKS(10));
+  xSemaphoreTake(card_mx, portMAX_DELAY);
   esp_vfs_fat_sdcard_unmount(mounted, card);
   card = NULL;
-  printf("unmounted %s\n", mounted);
+  printf("unmounted %s (%.0f ms waiting for saves%s)\n", mounted, (esp_timer_get_time() - t0) / 1000.0,
+         save_busy ? "; a save is still pending" : "");
   mounted = NULL;
+  xSemaphoreGive(card_mx);
 }
 
 static void ls(const char *path) {
@@ -206,6 +223,7 @@ static void bench(int mb, int raw) {
 
 static int gbrv_path(const char *rel, char *out, size_t n);
 static int file_crc(const char *full, uint32_t *n, uint32_t *crc);
+static volatile int save_fail; /* `sd savefail N`: the next N save writes fail (testing the retry) */
 
 void sd_command(int argc, char **argv) {
   const char *op = argc > 1 ? argv[1] : "info";
@@ -227,10 +245,13 @@ void sd_command(int argc, char **argv) {
     if (card) umount();
     int khz = argc > 3 ? atoi(argv[3]) : 20000;
     int64_t t0 = esp_timer_get_time();
+    xSemaphoreTake(card_mx, portMAX_DELAY);
     esp_err_t err = !strcmp(argv[2], "pc") ? mount_pc(khz) : !strcmp(argv[2], "mod") ? mount_mod(khz) : ESP_ERR_INVALID_ARG;
+    xSemaphoreGive(card_mx);
     printf("mount %s at up to %d kHz: %s (%.0f ms)\n", argv[2], khz, esp_err_to_name(err),
            (esp_timer_get_time() - t0) / 1000.0);
     if (err == ESP_OK) print_card();
+    if (err == ESP_OK && save_h) xTaskNotifyGive(save_h); /* saves kept while there was no card */
   } else if (!strcmp(op, "umount")) {
     umount();
   } else if (!strcmp(op, "ls")) {
@@ -245,6 +266,9 @@ void sd_command(int argc, char **argv) {
     uint32_t n = 0, crc = 0;
     if (file_crc(full, &n, &crc)) printf("#SDCRC {\"path\":\"%s\",\"error\":\"%s\"}\n", argv[2], strerror(errno));
     else printf("#SDCRC {\"path\":\"%s\",\"bytes\":%" PRIu32 ",\"crc\":\"%08" PRIx32 "\"}\n", argv[2], n, crc);
+  } else if (!strcmp(op, "savefail") && argc > 2) {
+    save_fail = atoi(argv[2]);
+    printf("the next %d save writes fail\n", save_fail);
   } else if (!strcmp(op, "bench")) {
     bench(argc > 2 ? atoi(argv[2]) : 4, argc > 3 && !strcmp(argv[3], "raw"));
   } else {
@@ -421,29 +445,34 @@ static void recv_file(int argc, char **argv) {
 }
 
 /* ------------------------------------------------------------------ battery saves */
+/* One slot: the newest snapshot posted and not yet on a card (pend_full), or being written. While a save is busy
+ * (pending, being written, or kept after a failure) the slot belongs to its game, pend_crc: a post of another game
+ * waits, so that one game's unwritten save never replaces another's. */
 static SemaphoreHandle_t save_mx;
-static TaskHandle_t save_h;
 static uint8_t *save_pend; /* PSRAM: the newest contents posted, not yet taken by the writer */
 static uint32_t pend_crc, pend_n;
 static char pend_title[48];
-static volatile int pend_full, save_busy;
+static volatile int pend_full;
 
 static void save_dir(uint32_t crc, char *out, size_t n) { snprintf(out, n, "%s/gbrv/%08" PRIx32, mounted, crc); }
 
 static void save_writer(void *arg) {
   uint8_t *buf = heap_caps_malloc(0x8000, MALLOC_CAP_SPIRAM);
   for (;;) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    /* a post or a mount; after a failed write, also 30 s */
+    ulTaskNotifyTake(pdTRUE, save_retry ? pdMS_TO_TICKS(30000) : portMAX_DELAY);
+    save_retry = 0;
     for (;;) {
+      xSemaphoreTake(card_mx, portMAX_DELAY); /* held to the end of the write: no unmount, no load in between */
+      if (!card) { xSemaphoreGive(card_mx); break; } /* the snapshot stays pending until a card is mounted */
       xSemaphoreTake(save_mx, portMAX_DELAY);
-      if (!pend_full) { save_busy = 0; xSemaphoreGive(save_mx); break; }
+      if (!pend_full) { save_busy = 0; xSemaphoreGive(save_mx); xSemaphoreGive(card_mx); break; }
       uint32_t crc = pend_crc, n = pend_n;
       char title[48], dir[64], full[96];
       memcpy(title, pend_title, sizeof title);
       memcpy(buf, save_pend, n);
       pend_full = 0;
       xSemaphoreGive(save_mx);
-      if (!card) continue;
       save_dir(crc, dir, sizeof dir);
       snprintf(full, sizeof full, "%s/game.txt", dir);
       struct stat st;
@@ -455,9 +484,25 @@ static void save_writer(void *arg) {
       snprintf(full, sizeof full, "%s/save.sav", dir);
       const char *why = NULL;
       double ms[2] = {0, 0};
-      write_file(full, buf, n, &why, ms);
-      printf("#SAVE {\"ev\":\"write\",\"crc32\":\"%08" PRIx32 "\",\"bytes\":%" PRIu32 ",\"ms\":%.0f,\"error\":\"%s\"}\n",
-             crc, n, ms[0] + ms[1], why ? why : "");
+      int rc;
+      if (save_fail > 0) { save_fail--; why = "injected (sd savefail)"; rc = -1; }
+      else rc = write_file(full, buf, n, &why, ms);
+      int kept = 0;
+      if (rc) { /* not on the card: pending again, unless the game has posted newer contents meanwhile */
+        xSemaphoreTake(save_mx, portMAX_DELAY);
+        if (!pend_full) {
+          memcpy(save_pend, buf, n);
+          pend_n = n;
+          snprintf(pend_title, sizeof pend_title, "%s", title);
+          pend_full = 1;
+          save_retry = kept = 1;
+        }
+        xSemaphoreGive(save_mx);
+      }
+      xSemaphoreGive(card_mx);
+      printf("#SAVE {\"ev\":\"write\",\"crc32\":\"%08" PRIx32 "\",\"bytes\":%" PRIu32 ",\"ms\":%.0f,\"error\":\"%s\"%s}\n",
+             crc, n, ms[0] + ms[1], why ? why : "", kept ? ",\"kept\":1" : "");
+      if (kept) break; /* again in 30 s, or at the next post or mount */
     }
   }
 }
@@ -466,8 +511,8 @@ int sd_save_post(uint32_t rom_crc, const char *title, const uint8_t *eram, uint3
   if (!card || !save_mx || !save_pend || n > 0x8000) return 0;
   int64_t until = esp_timer_get_time() + (int64_t)wait_ms * 1000;
   for (;;) {
-    if (xSemaphoreTake(save_mx, 0) == pdTRUE) { /* the writer holds it only to copy the buffer out */
-      if (!pend_full || pend_crc == rom_crc) {  /* never overwrite another game's unwritten save */
+    if (xSemaphoreTake(save_mx, 0) == pdTRUE) { /* the writer holds it only to copy the buffer in or out */
+      if (!save_busy || pend_crc == rom_crc) {  /* never replace another game's unwritten save */
         memcpy(save_pend, eram, n);
         pend_crc = rom_crc;
         pend_n = n;
@@ -484,26 +529,41 @@ int sd_save_post(uint32_t rom_crc, const char *title, const uint8_t *eram, uint3
   }
 }
 
+/* this game's newest save: its snapshot still pending (posted, or kept after a failed write), else the card's file.
+ * card_mx first: a write in flight finishes before, and no unmount happens during, the read */
 int sd_save_load(uint32_t rom_crc, uint8_t *eram, uint32_t n) {
-  if (!card) return -1;
-  for (int i = 0; i < 1000 && save_busy; i++) vTaskDelay(pdMS_TO_TICKS(2)); /* this game's last write first */
-  char dir[64], full[96];
-  save_dir(rom_crc, dir, sizeof dir);
-  snprintf(full, sizeof full, "%s/save.sav", dir);
-  int fd = open(full, O_RDONLY);
-  if (fd < 0) { /* a write that stopped between its unlink and its rename leaves save.sav.new */
-    snprintf(full, sizeof full, "%s/save.sav.new", dir);
-    fd = open(full, O_RDONLY);
+  if (!card_mx || !save_mx) return -1;
+  xSemaphoreTake(card_mx, portMAX_DELAY);
+  int got = -1;
+  const char *from = "card";
+  xSemaphoreTake(save_mx, portMAX_DELAY);
+  if (pend_full && pend_crc == rom_crc) {
+    got = (int)(pend_n < n ? pend_n : n);
+    memcpy(eram, save_pend, (size_t)got);
+    from = "pending";
   }
-  int got = fd < 0 ? -1 : read(fd, eram, n);
-  if (fd >= 0) close(fd);
-  printf("#SAVE {\"ev\":\"load\",\"crc32\":\"%08" PRIx32 "\",\"bytes\":%d}\n", rom_crc, got);
+  xSemaphoreGive(save_mx);
+  if (got < 0 && card) {
+    char dir[64], full[96];
+    save_dir(rom_crc, dir, sizeof dir);
+    snprintf(full, sizeof full, "%s/save.sav", dir);
+    int fd = open(full, O_RDONLY);
+    if (fd < 0) { /* a write that stopped between its unlink and its rename leaves save.sav.new */
+      snprintf(full, sizeof full, "%s/save.sav.new", dir);
+      fd = open(full, O_RDONLY);
+    }
+    got = fd < 0 ? -1 : read(fd, eram, n);
+    if (fd >= 0) close(fd);
+  }
+  xSemaphoreGive(card_mx);
+  printf("#SAVE {\"ev\":\"load\",\"crc32\":\"%08" PRIx32 "\",\"bytes\":%d,\"from\":\"%s\"}\n", rom_crc, got, from);
   return got;
 }
 
 /* ------------------------------------------------------------------ boot, console */
 void sd_init(void) {
   crc_init();
+  card_mx = xSemaphoreCreateMutex();
   esp_ldo_channel_config_t c = {.chan_id = 4, .voltage_mv = 3300}; /* GPIO46-48's I/O supply (diary Step 1) */
   if (!ldo4 && esp_ldo_acquire_channel(&c, &ldo4) != ESP_OK) ldo4 = NULL;
   vTaskDelay(pdMS_TO_TICKS(5));

@@ -348,3 +348,105 @@ tasks and changelog written.
 
 ### Remaining requirements and next action
 - Code images on the card (design doc §8 item 1), `get`, and the short blocks.
+
+## Step 7: Review fixes from PR #1: a failed save is kept and retried; unmounting waits for the save path
+
+gb-riscv32 PR #1 carries this ticket's code, merged locally earlier and never pushed. The Codex reviewer found two
+real problems in the battery saves; both are fixed.
+- **A save could be lost after a failed write.** `save_check` advances `save_shadow` when it posts. A write that then
+  failed, or found no card, dropped its snapshot. Nothing retried it, because the RAM equalled the shadow.
+- **Nothing ordered unmounting against the save path.** `sd umount` could unmount the card under the writer or
+  `sd_save_load`.
+
+The firmware builds. It is not tested on the board yet: the PicoCalc is not connected (no CH343 on USB).
+
+### Prompt Context
+**User prompt (verbatim):** "address code review comments https://github.com/wesen/2026-12-04--gb-riscv32/pull/1"
+**Assistant interpretation:** Fix what the two review comments describe, check it, and answer the reviewer.
+**Inferred user intent:** No lost saves, and a card that can be unmounted safely, before the PR is merged.
+**Commit (code):** the commit that adds this step, on gb-riscv32 branch `gbrv-011/toolkit-port` (PR #1); its hash
+is in GBRV-011 diary Step 17.
+
+### What I did
+- **The writer owns a posted save until it is on a card.**
+  - A failed write puts its snapshot back into the pending slot, unless the game has posted newer contents meanwhile.
+    It then waits 30 s, the next post or a mount before trying again.
+  - With no card mounted, the snapshot stays pending; before, the writer took it and dropped it.
+  - `#SAVE write` says `"kept":1` when it keeps one.
+- **One slot per game while busy.** `sd_save_post` accepts another game's snapshot only when no save is busy (pending,
+  in flight or kept). Before, it checked only "pending", so a snapshot in flight could be followed by another game's.
+- **`sd_save_load` reads this game's pending snapshot if there is one** (`"from":"pending"`), else the card's file.
+  A `reset` after a failed write therefore gets the newest RAM, not the older file.
+- **`card_mx`, a mutex for the card's lifecycle**, is held:
+  - by `sd mount` around the mount;
+  - by `umount()`;
+  - by the writer from taking a snapshot to the end of its write;
+  - by `sd_save_load` for its read.
+
+  The old 2 s poll of `save_busy` in `sd_save_load` is gone: holding `card_mx` makes a write in flight finish first.
+- **`umount()` drains the queue.** It waits up to 3 s for the writer's queue, but not for a snapshot kept after a
+  failure, then takes `card_mx`. A successful `sd mount` notifies the writer.
+- **`sd savefail N`:** the next N save writes fail with "injected (sd savefail)", to show the retry on the board.
+- **app_main.c:** only the comment on `save_shadow` changes. It now means what the card holds, or what the writer will
+  put there.
+
+### Why
+- **The fix lives in the writer** rather than in an acknowledgement from the writer to `save_check`. An
+  acknowledgement would only cover the running game: after a game switch or `reset`, `save_check(1)` posts and
+  `save_live` goes to 0, so nobody would be left to retry the old game's failed write. The writer outlives both.
+- **Lock order:** `card_mx` before `save_mx` everywhere, and `sd_save_post` takes only `save_mx`, so play never waits
+  on the card.
+
+### What worked
+- **The changed files compile alone** with the build's own commands plus `-Wall -Wextra -Wno-unused-parameter
+  -fsyntax-only`: `exit=0 firmware/main/app_main.c warnings=0`, `exit=0 firmware/main/sdcard.c warnings=0`.
+- **The whole firmware builds** with `idf.py -C firmware -B <scratch> -D GBRV_GAMES="metroid2;sml;sml2" -D
+  GBRV_OURS_GAMES=`: `exit=0`, `gbrv-p4.bin` 7,661,456 bytes, 0 warnings from `firmware/main/`.
+
+### What didn't work
+- **The firmware build at first ran into the main checkout's CMake cache.** `tools/fw-build.sh` in the GBRV-011 worktree:
+  `CMake Error: The source ".../.claude/worktrees/gbrv-011-toolkit/firmware/CMakeLists.txt" does not match the source
+  ".../2026-12-04--gb-riscv32/firmware/CMakeLists.txt" used to generate cache.` The worktree's `build/` is a symlink to
+  the main checkout's. I built with `idf.py -B` into a scratch directory instead and left main's cache alone.
+
+- **The first scratch build then stopped in a generated file:** `build/games/sml/ours-fw/layout_check.c:30:1: error:
+  static assertion failed: "gb_t.stats.region_blocks moved: regenerate build/games/sml/ours-fw (hir/ours/build.js)"`.
+  Only that offset moved; `hram`, `wram`, `rom_bank` and the maps still match. The files date from 2026-12-04 08:07.
+  `runtime/gb.h` changed later, among others in f62bd8b at 12:57 (the sound unit). So the default firmware build, which
+  links SML's `ours` engine, fails until GBRV-004's `scripts/28-ours-firmware-prep.sh` regenerates them. I built
+  without that engine (`GBRV_OURS_GAMES=` empty) and left the shared directory alone. The save code does not depend on
+  it.
+
+### What I learned
+- The worktree shares `build/` with the main checkout (a symlink). A firmware build from a worktree needs its own `-B`,
+  and with it its generated game code.
+
+### What was tricky to build
+- **Putting a failed snapshot back without overwriting a newer one.** The writer clears `pend_full` when it takes a
+  snapshot. On failure it restores the snapshot only if `pend_full` is still 0. If it is 1, the game has posted since,
+  and the newer contents are written next.
+
+### What warrants a second pair of eyes
+- **A full card retries every 30 s and on every post,** with one `#SAVE write` error line each time. That is intended
+  (the problem stays visible), but SML2 posts every 30 s.
+- **One slot means a failing card blocks other games' saves.** Their posts return 0 until the kept snapshot is
+  written. Their `save_check` keeps trying, and on a game switch the forced post gives up after 500 ms.
+- **A power-off still loses a kept snapshot.** It lives only in PSRAM.
+
+### What should be done in the future
+- **The board test, once the PicoCalc is connected.** Take the lease and flash this build. Then, with SML2:
+  - `sd savefail 1`: the next 30 s post gives `"error":"injected (sd savefail)","kept":1`. The retry 30 s later, or
+    at the next post, writes it.
+  - `sd savefail 1`, then `reset` right after the failed write: the load says `"from":"pending"` and its `ram_crc`
+    equals the post's.
+  - `sd umount` in play, then `sd mount pc`: the snapshot kept meanwhile is written after the mount.
+  - `sd crc <crc>/save.sav` against the last post's `ram_crc`.
+- **Regenerate `build/games/sml/ours-fw`** for the current `gb_t` (GBRV-004 `scripts/28-ours-firmware-prep.sh`).
+
+### Code review instructions
+- `firmware/main/sdcard.c`: `save_writer`, `sd_save_post`, `sd_save_load`, `umount`, `sd_command` mount and savefail.
+- `firmware/main/sdcard.h`: the save API comment.
+
+### Technical details
+- The review comments: `firmware/main/app_main.c:370` ("Advance the save shadow only after a successful write") and
+  `firmware/main/sdcard.c:126` ("Serialize unmounts with concurrent save operations"), on commit 2237b76.

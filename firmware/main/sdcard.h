@@ -10,14 +10,16 @@ void sd_init(void);
  * "#OK sd"/"#OK recv"; returns 0 for every other line */
 int sd_console_line(const char *line);
 /* console: sd [info] | sd cd | sd ldo on|off | sd mount pc|mod [KHZ] | sd umount | sd ls [PATH] | sd rm REL |
- *          sd crc REL | sd bench [MB] [raw];   recv REL SIZE CRCHEX [BAUD]   (REL: relative to <mount>/gbrv/) */
+ *          sd crc REL | sd bench [MB] [raw] | sd savefail N (the next N save writes fail: a test of the retry);
+ *          recv REL SIZE CRCHEX [BAUD]   (REL: relative to <mount>/gbrv/) */
 void sd_command(int argc, char **argv);
 /* "/sd" or "/sdm" while a card is mounted, else NULL */
 const char *sd_mount_point(void);
 
 /* battery saves at <mount>/gbrv/<rom crc32>/save.sav. post: copy ERAM for the writer task (core 0); waits at most
- * WAIT_MS for the buffer (0 in play), returns 1 when taken. load: read the save into ERAM (waits for a pending
- * write first); returns the bytes read, or -1 */
+ * WAIT_MS for the buffer (0 in play), returns 1 when taken: from then on the writer owns the snapshot until it is on a
+ * card (a failed write keeps it and tries again). load: this game's newest save into ERAM: a snapshot still pending,
+ * else the card's file (after a write in flight); returns the bytes read, or -1 */
 int sd_save_post(uint32_t rom_crc, const char *title, const uint8_t *eram, uint32_t n, int wait_ms);
 int sd_save_load(uint32_t rom_crc, uint8_t *eram, uint32_t n);
 
