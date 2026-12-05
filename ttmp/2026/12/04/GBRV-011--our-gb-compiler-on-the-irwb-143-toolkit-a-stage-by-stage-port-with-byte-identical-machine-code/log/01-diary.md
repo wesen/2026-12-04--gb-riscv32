@@ -225,3 +225,81 @@ so is every final module.
 
 ### Technical details
 - The results are in `build/gbrv011/03-dce-*.txt` and `build/gbrv011/03-gvn-*.txt`.
+
+## Step 4: What the toolkit's checks cost
+
+The user asked what the "checking wrappers" do. My answer:
+
+- Every value, block, function and module is a `Proxy`. Its `get` hook throws, with a "did you mean", on any property
+  that does not exist.
+- Every mutation records history.
+- Cached analyses throw when they are stale.
+
+I had guessed that the proxies made the ported passes slow, and the user asked me to test it. I built three copies of
+the toolkit, with and without proxies and history, and timed the same 30 regions in each, one after another. The
+proxies account for about three quarters of the ported passes' time. Without them gvn runs at about the book's speed,
+and the results stay identical.
+
+### Prompt Context
+**User prompt (verbatim):** "wht do the checking wrappers do?", then "yes, test and measure"
+**Assistant interpretation:** Explain the toolkit's runtime checks, then measure how much of the slowdown they cause.
+**Inferred user intent:** Know whether the toolkit's slowness is inherent, before relying on it on the P4.
+**Commit (code):** see Step 5
+
+### What I did
+- `scripts/04-wrapper-cost.sh [SEL] [OUT] [REPEATS]` makes three trees under `build/gbrv011/wrapper-cost/`, each with
+  its own `hir/` and `imports/irwb-toolkit/`; the rest are links.
+  - A: the toolkit as vendored.
+  - B: `strict()` returns its target. This is a perl patch, and the script checks that it applied.
+  - C: B, with `0 && ` before every `_history.push` and module `log.push`.
+- The script runs `03-pass-check.js sml 0-29` in each tree, A B C A B C, then takes a `node --cpu-prof` profile of C.
+- `scripts/05-cpuprofile-top.js PROFILE [N] [RE]` gives the functions with the most self time, optionally filtered.
+
+### Why
+- The P4 compiles regions itself (GBRV-004), so a toolkit that is several times slower there would be a regression. The
+  cause decides the remedy: a switch if it is the checks, a redesign if it is the data structures.
+
+### What worked
+- The timings, verbatim from `build/gbrv011/04-wrapper-cost.txt`:
+  - `A run 1: ... gvn: 180 runs, 0 differ (book 0.75 s, toolkit 3.31 s, conversions 3.0 s); dce: 180 runs, 0 differ (book 0.15 s, toolkit 1.65 s, conversions 2.9 s)`
+  - `B run 1: ... gvn: ... (book 0.65 s, toolkit 0.89 s, conversions 1.2 s); dce: ... (book 0.13 s, toolkit 0.39 s, conversions 1.1 s)`
+  - `C run 1: ... gvn: ... (book 0.57 s, toolkit 0.72 s, conversions 1.0 s); dce: ... (book 0.11 s, toolkit 0.29 s, conversions 1.0 s)`
+  - `A run 2: ... gvn: ... (book 0.69 s, toolkit 3.00 s, conversions 3.0 s); dce: ... (book 0.13 s, toolkit 1.35 s, conversions 2.9 s)`
+  - `B run 2: ... gvn: ... (book 0.67 s, toolkit 0.83 s, conversions 1.2 s); dce: ... (book 0.13 s, toolkit 0.33 s, conversions 1.1 s)`
+  - `C run 2: ... gvn: ... (book 0.67 s, toolkit 0.83 s, conversions 1.2 s); dce: ... (book 0.12 s, toolkit 0.34 s, conversions 1.1 s)`
+- Every run reported `0 final modules differ` and `0 differ` for both passes.
+- The profile of C, filtered to the toolkit and the ported passes, showed 3.08 s of 13.1 s.
+  - Most of it was the conversions' builder: `_make`, `newValue`, the builder proxy's `get`, `loc`, `id`.
+  - Then the passes' own algorithm: `inOf` 0.20 s, `transfer` 0.11 s, `forwardLoads` 0.11 s, `visit` 0.09 s. The
+    book's `inOf` takes 0.31 s in the same profile.
+
+### What didn't work
+- My first count of running node processes (`ps aux | grep -c ...`) said 2. They were the shell running my own command
+  line; nothing else was running.
+
+### What I learned
+- **The proxies cost a factor of about 4 in passes that read many properties:** gvn went from 3.16 s to 0.86 s, and dce
+  from 1.50 s to 0.36 s. History recording barely shows.
+- **Correction to Step 3's figures** (5.64 s against 1.19 s for gvn): I took them while the full gvn check ran three
+  node processes on this 8-core machine. The ratios were close to the clean ones (A: 4.4 times and 10.7 times), but the
+  absolute times were about 1.7 times too high.
+
+### What was tricky to build
+- **Making the copies load their own toolkit.** Node resolves a symlinked module to its real path, so `hir/` had to be
+  copied, not linked: otherwise `hir/tk/hir.js` would load the worktree's toolkit. `recomp/` and the book can be links,
+  because they are the same in all three.
+
+### What warrants a second pair of eyes
+- **Only the toolkit objects lose their proxies.** The builder's proxy dispatches `b.add(...)` to ops, so it stays in all
+  three variants. It shows in the conversions (`get` at `ir.js:1005`), not in the passes.
+
+### What should be done in the future
+- **A switch in the toolkit** (upstream): `strict()` becomes the identity when checks are off, for compiling as opposed
+  to developing passes. Then measure under QuickJS, which is what the P4 runs.
+
+### Code review instructions
+- `scripts/04-wrapper-cost.sh` (the patches and their checks) and `scripts/05-cpuprofile-top.js`. To rerun:
+  `ttmp/.../scripts/04-wrapper-cost.sh 0-29 build/gbrv011/wrapper-cost 2` from the repository root, about 5 minutes.
+
+### Technical details
+- The profile is in `build/gbrv011/wrapper-cost/prof/*.cpuprofile`, and the output in `build/gbrv011/04-wrapper-cost.txt`.

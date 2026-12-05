@@ -133,16 +133,25 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 
 ## 7. Risks
 
-- **Speed.** On 30 SML regions, with the conversions timed separately:
+- **Speed.** The toolkit's checks, not its design, make the ported passes slow. `scripts/04-wrapper-cost.sh` timed
+  three copies of the toolkit on SML regions 0-29, one after another on an otherwise idle machine. Each figure is the
+  mean of two runs, for 180 runs of each pass:
 
-  | Pass | Book | Toolkit |
-  |---|---|---|
-  | gvn | 1.2 s | 5.6 s |
-  | dce | 0.2 s | 2.6 s |
+  | Toolkit variant | gvn: book / port | dce: book / port | Conversions |
+  |---|---|---|---|
+  | A: as vendored (strict proxies, history) | 0.72 s / 3.16 s (4.4x) | 0.14 s / 1.50 s (10.7x) | 5.9 s |
+  | B: no proxies | 0.66 s / 0.86 s (1.3x) | 0.13 s / 0.36 s (2.8x) | 2.3 s |
+  | C: no proxies, no history | 0.62 s / 0.78 s (1.25x) | 0.12 s / 0.32 s (2.7x) | 2.2 s |
 
-  On the host that is acceptable. On the P4, where the compiler also runs (GBRV-004), it is not. The likely causes are
-  the strict proxies on every value and block, the arrays `values()` copies, and getters such as `pure`. This must be
-  profiled before phase 6. The expected remedy is a "fast" IR, without proxies or history.
+  Without them, gvn runs at about the book's speed. dce is still 2.7 times slower, but it costs 2 ms per run.
+
+  - The proxies are about three quarters of the time spent in the ported passes.
+  - History recording is within the noise.
+  - The results are identical in all three variants: the checks never change what a pass does.
+  - These are node (JIT) numbers. On the P4, QuickJS interprets, and the proxies' share there is still to be measured.
+
+  The remedy is a switch that turns `strict()` into the identity when compiling for real; tests and pass development
+  keep the checks on.
 - **Value numbering bites in phases 4 and 5.** select and regalloc create many values, and the allocator's choices
   depend on numbers and on iteration order.
 - **The P4 bundle is CommonJS, but the toolkit is ESM.** Node 24 can `require()` it; the P4 bundler must inline it.
