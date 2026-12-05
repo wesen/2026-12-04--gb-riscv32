@@ -540,4 +540,5 @@ function regionFunction(mb, fname, group, byKey, L, rom, chain = null, tails = n
   fb.ret(fb.lget('npc'));
 }
 
-module.exports = { regionsModule, blockFunction, hostModule, residualOf, needsResyncCheck, MACHINE_BANK0, REGS };
+// regionFunction, HOST and TAIL: for hir/tk/build.js (GBRV-011), which builds the same functions into a toolkit module
+module.exports = { regionsModule, regionFunction, HOST, TAIL, blockFunction, hostModule, residualOf, needsResyncCheck, MACHINE_BANK0, REGS };

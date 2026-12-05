@@ -179,4 +179,4 @@ function canon(x) {
   );
 }
 
-module.exports = { HIR, fromBook, toBook, canon };
+module.exports = { HIR, fromBook, toBook, canon, importFunc };

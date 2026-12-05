@@ -729,3 +729,113 @@ of the post passes now runs in the toolkit, and on every region the final module
 
 ### Technical details
 - Results: `build/gbrv011/11-pass-<game>.txt`, `11-chain-<game>.txt`.
+
+## Step 10: The frontend builds into the toolkit (phase 4); the toolkit compiler's machine code
+
+The frontend now builds each region straight into a toolkit module. `hir/ours/module.js` and `hir/ours/sem.js` are
+written against the book's builder, so `hir/tk/build.js` gives them a builder with the same interface that builds into
+the toolkit. The frontend code itself does not change. On every region the module it builds is the book build's.
+
+With that, everything from the frontend to the post passes runs in the toolkit without a conversion between stages.
+`hir/tk/compile.js` (`compileRegionTk`) is the toolkit counterpart of `compileRegion`. Its backend is still the existing
+one, run on the converted module. `scripts/08-machine-code-check.js` encodes both compilers' output and compares the
+bytes. It is the check the plan was built around: the GBRV-006 sizes and CRCs, without and with compressed instructions.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 5 and Step 8
+**Assistant interpretation:** Continue with phase 4, and check the machine code as soon as the toolkit can produce it.
+**Inferred user intent:** The same machine code from a compiler built on the toolkit.
+**Commit (code):** see Step 11
+
+### What I did
+- `hir/tk/build.js`:
+  - `FuncBuilder`, the book builder's interface over the toolkit;
+  - `createModule(tm)`;
+  - `regionsModuleTk`: the host stubs (parsed from the same text and converted once), then one function per group, then
+    the tail stand-ins.
+- `hir/ours/module.js` exports `regionFunction`, `HOST` and `TAIL`; nothing else changes. `hir/tk/hir.js` exports
+  `importFunc`.
+- `hir/tk/compile.js`: `compileRegionTk`.
+- `scripts/07-build-check.js`: the build stage, book against toolkit.
+- `scripts/03-pass-check.js --chain`: the whole HIR pipeline, from the frontend to the post passes, in the toolkit. The
+  module is converted once, at the end, for the comparison. The line also times the book's own pipeline over the same
+  stages.
+- `scripts/08-machine-code-check.js`: machine code, reference against toolkit.
+
+### Why
+- **An adapter, not a rewrite of the frontend.** The frontend is about 660 lines of our own SM83 lowering, and nothing
+  in it depends on the IR it builds. It treats values as opaque handles; it uses only `mb.func`, `fb.block` / `at` /
+  `cur`, a block's `params`, one method per op and the terminators. One frontend source for both IRs is better than a
+  fork that would have to be kept in step.
+- **Numbering:**
+  - the function's parameters take ids 0..n-1, then `nextId = n`;
+  - a block's parameters are numbered when the block is made;
+  - a value is numbered when it is emitted.
+
+  That is the book builder's order.
+- **The entry is the first block made,** as in the book. The toolkit makes its entry with the function, so the adapter
+  names it when the frontend asks for its first block.
+
+### What worked
+- `TK_CHECKS=1`, SML 0-29: `sml: 30 regions, 0 differ (build: book 0.08 s, toolkit 0.68 s)`.
+- All games, checks off (`build/gbrv011/12-build.txt`):
+  - `sml: 265 regions, 0 differ (build: book 0.22 s, toolkit 0.61 s)`;
+  - `metroid2: 521 regions, 0 differ (build: book 0.28 s, toolkit 0.78 s)`;
+  - `sml2: 942 regions, 0 differ (build: book 0.36 s, toolkit 1.08 s)`.
+- `--chain`, the whole HIR pipeline in the toolkit, SML 0-29:
+  `30 regions, 0 final modules differ (10.2 s); HIR pipeline (build to post): book 2.63 s, toolkit 3.58 s`.
+- Machine code, SML 0-29:
+  `30 regions, 0 differ in machine code; bytes norvc 250,000, rvc 177,368; compile: reference 5.90 s, toolkit 6.31 s`.
+- `--chain` on all games, one after another on an otherwise idle machine (`build/gbrv011/13-chain-*.txt`):
+
+  | Game | Regions | Final modules differ | HIR pipeline: book | toolkit |
+  |---|---|---|---|---|
+  | SML | 265 | 0 | 7.92 s | 10.79 s (1.36x) |
+  | Metroid II | 521 | 0 | 13.28 s | 18.65 s (1.40x) |
+  | SML2 | 942 | 0 | 16.75 s | 22.94 s (1.37x) |
+
+- **Machine code on all games** (`build/gbrv011/14-machine-code.txt`, `exit=0`). The machine code (sizes and CRCs,
+  norvc and rvc) is identical on every region:
+
+  | Game | Regions | Differ | norvc bytes | rvc bytes | Compile: reference | toolkit |
+  |---|---|---|---|---|---|---|
+  | SML | 265 | 0 | 771,340 | 553,016 | 12.93 s | 14.66 s |
+  | Metroid II | 521 | 0 | 1,158,652 | 831,932 | 17.42 s | 20.66 s |
+  | SML2 | 942 | 0 | 1,887,392 | 1,337,424 | 24.00 s | 27.89 s |
+
+  SML's totals are GBRV-006's (771,340 and 553,016 bytes). With the base address advanced as GBRV-006 did, the SML run
+  gives the same totals and 0 differences (`14-machine-code-sml-gbrv006-base.txt`).
+
+### What didn't work
+- **The base address.** My first version of 08 advanced it by the encoded size; GBRV-006's script advances it by
+  `layoutSize`, rounded up to 64. The comparison was valid either way, since both compilers use the same base, but the
+  script now follows GBRV-006, so that its totals are that script's. The totals did not change.
+
+### What I learned
+- **The plan's goal, "the same machine code", now holds** for the compiler with its whole Host IR half on the toolkit:
+  1,728 regions of three games, two encodings, byte for byte.
+- **Speed.** The toolkit's HIR pipeline takes 1.4 times the book's time; the whole compile, backend included, 1.13 to
+  1.19 times. The backend is the larger part of a compile.
+
+### What was tricky to build
+- Nothing beyond the entry's name. A builder whose interface matches the book's, and a frontend that treats values as
+  handles, made the frontend's port an adapter.
+
+### What warrants a second pair of eyes
+- **The adapter renames the toolkit's entry block** (`blk.name = label`) when the frontend asks for its first block.
+  `Block.name` is a plain field, but nothing in the toolkit's API promises that renaming is safe.
+
+### What should be done in the future
+- Phase 5, the backend: whether and how to port it is a decision for the user (selection, the allocator and the
+  machine-code clean-ups are register-based, unlike the HIR).
+- Phase 6: the toolkit compiler under QuickJS on the P4 (bundle, compile time, heap).
+
+### Code review instructions
+- `hir/tk/build.js`, `hir/tk/compile.js`. Run:
+  - `node ttmp/.../scripts/07-build-check.js sml 0-29`;
+  - `node ttmp/.../scripts/03-pass-check.js sml 0-29 --chain`;
+  - `node ttmp/.../scripts/08-machine-code-check.js sml 0-29`.
+
+### Technical details
+- `compileRegionTk(rom, rec, k, { L, tag })` returns `{ tm, m, mfs, group, ms }`, where ms has build, o2, post, convert
+  and alloc. `m` and `mfs` go to `hir/p4/encode.js` `encodeModule` as compileRegion's do.

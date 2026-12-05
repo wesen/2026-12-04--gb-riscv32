@@ -27,6 +27,10 @@
 - [x] Phase 3: cleanup (hir/ours/bits.js) as `hir/tk/cleanup.js`; checked as the pass 'cleanup' in 03-pass-check
       (toolkit gains `moveTo(block, { before })`, compiler-workbench 48a102a): 1,728 runs (1,605 changed something),
       0 differences; chained O2 + cleanup + post on all regions, 0 final modules differ
-- [ ] Phase 4: the frontend on the builder
+- [x] Phase 4: the frontend on the builder (`hir/tk/build.js`, the book builder's interface over the toolkit):
+      1,728 regions, 0 differences (`07-build-check.js`); the whole HIR pipeline in the toolkit (`--chain`), 0 final
+      modules differ, 1.4x the book's time
+- [x] Machine code: `hir/tk/compile.js` compileRegionTk (toolkit HIR half, existing backend); `08-machine-code-check.js`:
+      1,728 regions, norvc and rvc, byte-identical (SML 771,340 / 553,016 bytes, GBRV-006's totals)
 - [ ] Phase 5: backend (select, regalloc, reuse, thread, layout, encode); machine-code CRCs for all games
 - [ ] Phase 6: the P4 bundle under QuickJS; on-device CRCs and timings

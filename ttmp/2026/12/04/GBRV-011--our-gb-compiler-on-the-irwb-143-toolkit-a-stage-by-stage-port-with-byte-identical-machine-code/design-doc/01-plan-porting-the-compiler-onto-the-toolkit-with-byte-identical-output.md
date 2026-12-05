@@ -90,9 +90,10 @@ Three scripts in this ticket's `scripts/` check the port. They run from the repo
 2. **`03-pass-check.js` checks that each ported pass decides as the book's does.** Wherever the pipeline runs a ported
    pass, the pass also runs on the toolkit copy, and the two results are compared. With `--chain`, the ported passes
    replace the book's through the whole pipeline instead, and only the final module is compared.
-3. **The machine-code check (to come)** runs GBRV-006's `03-encode-measure.js`, which gives the size and CRC of each
-   region with and without RVC. It runs the pipeline with every ported stage, and the output must match the reference
-   run.
+3. **`08-machine-code-check.js` checks the machine code.** It compiles each region with `hir/p4/compile.js`
+   (the reference) and with `hir/tk/compile.js` (the toolkit, every ported stage), encodes both with and without RVC as
+   GBRV-006's `03-encode-measure.js` does, and compares sizes and CRCs. Result: all 1,728 regions identical; SML's
+   totals are GBRV-006's, 771,340 and 553,016 bytes.
 
 `canon` is JSON with sorted keys. That is safe, because nothing in the book or in `hir/` depends on the order of an
 object's keys. I checked: nothing hashes JSON, and the only `Object.entries` loops are over fixed tables.
@@ -123,7 +124,7 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 | 1 | HIR as a toolkit IR; fromBook / toBook | 02-roundtrip, 51,840 stage checks | done, 0 differences |
 | 2 | the O2 passes, one by one | 03-pass-check per pass, then --chain; 06-book-corpus | done: 12 of 12, 0 differences (§6) |
 | 3 | cleanup (`hir/ours/bits.js`) | as phase 2 | done: `hir/tk/cleanup.js`, 1,728 runs, 0 differences; chained O2 + cleanup + post, 0 |
-| 4 | the frontend on the builder (`b.loc` = guest PC) | build stage equal | |
+| 4 | the frontend on the builder (`hir/tk/build.js`) | build stage equal (07-build-check) | done: 1,728 regions, 0 differences; the whole HIR pipeline in the toolkit, 0 |
 | 5 | backend: select as a lowering, regalloc, reuse, thread, layout, encode | machine-code CRCs | |
 | 6 | the P4: the bundle under QuickJS, compile time and heap on the board | on-device CRCs, timings | |
 
