@@ -3,7 +3,7 @@
 // mutations (create, replace, erase, move, set an argument), and each one records who did it: that record is the
 // provenance. Analyses are cached per function revision and refuse to be read once the function has changed.
 
-import { TkError, strict, didYouMean, describe, memberNames, PROBES } from './diag.js';
+import { TkError, strict, checks, didYouMean, describe, memberNames, PROBES } from './diag.js';
 import { currentBy, withBy } from './context.js';
 
 /** Attribute types: a name and a predicate. */
@@ -131,7 +131,10 @@ export class IR {
     this.ops = new Map();
     this.fragments = [];
     this.valueProto = Object.create(Value.prototype);
-    this.builderProto = Object.create(Builder.prototype);
+    // a builder's methods: Builder's, then one per op (opsProto), then the fragments' (builderProto), each layer
+    // hiding the one below, so a fragment's jump(edge) wins over the op jump, and an op cannot hide at(), id(), …
+    this.opsProto = Object.create(Builder.prototype);
+    this.builderProto = Object.create(this.opsProto);
     this.hasBlocks = false;
     this.machine = null;
     this.constOp = null;
@@ -168,6 +171,10 @@ export class IR {
       );
     const op = new Op(this, name, spec);
     this.ops.set(name, op);
+    if (name !== 'param' && !(name in Builder.prototype))
+      this.opsProto[name] = function (...a) {
+        return this._make(op, a);
+      };
     if (!this.constOp && (spec.constant || name === 'const') && args === 0 && op.attrNames.length === 1)
       this.constOp = op;
   }
@@ -987,7 +994,8 @@ export class Builder {
   }
 }
 
-/** A builder is a proxy: its methods are the IR's op names, and anything else is an error that lists them. */
+/** A builder: its methods are the IR's op names (opsProto); with checks on, it is a proxy that turns any other name into
+ * an error listing the ops. */
 export function makeBuilder(ir, fn, block, o) {
   const raw = Object.create(ir.builderProto);
   Object.assign(raw, {
@@ -1001,11 +1009,13 @@ export function makeBuilder(ir, fn, block, o) {
     _loc: o.loc ?? null,
     _id: undefined,
   });
+  if (!checks()) {
+    raw.self = raw;
+    return raw;
+  }
   const p = new Proxy(raw, {
     get(t, k, r) {
       if (typeof k === 'symbol' || k in t) return Reflect.get(t, k, r);
-      const op = ir.ops.get(k);
-      if (op && k !== 'param') return (...a) => t._make(op, a);
       if (PROBES.has(k)) return undefined;
       throw new TypeError(
         `${ir.name} has no op '${k}'${didYouMean(k, [...ir.opNames, ...memberNames(t)])} (ops: ${ir.opNames.join(', ')})`,
@@ -1024,9 +1034,9 @@ export function applyPass(pass, target) {
   return pass.applyTo(target);
 }
 
-/** an analysis result that throws once its function has changed (Map, Set and arrays keep working) */
+/** with checks on, an analysis result that throws once its function has changed (Map, Set and arrays keep working) */
 function guard(res, check) {
-  if (res === null || (typeof res !== 'object' && typeof res !== 'function')) return res;
+  if (!checks() || res === null || (typeof res !== 'object' && typeof res !== 'function')) return res;
   return new Proxy(res, {
     get(t, k) {
       check();

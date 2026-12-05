@@ -110,6 +110,7 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 - Whole-module passes: `fn.eraseAll(values)` (erases a dead set at once), `.module(f)` passes and `module.remove(name)`.
 - `value.replaceUses(x)`: redirects every use and keeps the value for `dce`.
 - `b.loc(null)`. The book's `o` (origin) is kept as the toolkit's source location.
+- Checks (strict proxies, stale-analysis guards) are a mode, off by default: `TK_CHECKS=1` or `tk.checks(true)`.
 
 ## 5. Phases
 
@@ -150,8 +151,17 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
   - The results are identical in all three variants: the checks never change what a pass does.
   - These are node (JIT) numbers. On the P4, QuickJS interprets, and the proxies' share there is still to be measured.
 
-  The remedy is a switch that turns `strict()` into the identity when compiling for real; tests and pass development
-  keep the checks on.
+  **Done:** checks are now a mode of the toolkit, off by default (IRWB-143, compiler-workbench 8eefd0a): `TK_CHECKS=1`
+  or `tk.checks(true)` turns them on. A builder no longer needs a proxy either. With the default, on the same 30
+  regions:
+
+  | Pass | Book | Port |
+  |---|---|---|
+  | gvn | 0.83 s | 1.11 s |
+  | dce | 0.15 s | 0.43 s |
+
+  The conversions take 0.9 s. With `TK_CHECKS=1`: gvn 3.74 s, dce 1.65 s, conversions 3.7 s. Under QuickJS the checks
+  cost 2 to 4 times (IRWB-143 `scripts/02-checks-cost.bench.mjs`).
 - **Value numbering bites in phases 4 and 5.** select and regalloc create many values, and the allocator's choices
   depend on numbers and on iteration order.
 - **The P4 bundle is CommonJS, but the toolkit is ESM.** Node 24 can `require()` it; the P4 bundler must inline it.

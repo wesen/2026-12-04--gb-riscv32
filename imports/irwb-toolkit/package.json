@@ -8,7 +8,7 @@
     ".": "./src/index.js"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs && TK_CHECKS=1 node --test test/*.test.mjs"
   },
   "private": true
 }

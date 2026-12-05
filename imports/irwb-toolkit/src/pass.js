@@ -2,7 +2,7 @@
 // (run), or a set of rewrite rules (rules). Anything with applyTo(target) composes: seq, fixpoint, when, choose, and
 // lowerings. A target is a module, a function or an expression graph.
 
-import { TkError, strict, didYouMean, describe } from './diag.js';
+import { TkError, strict, checks, didYouMean, describe } from './diag.js';
 import { Module, Fn } from './ir.js';
 import { withBy } from './context.js';
 import { RuleSet, rewriteGreedy } from './rules.js';
@@ -24,9 +24,15 @@ export class Analysis {
   }
 }
 
-/** the analyses a pass asked for, computed on first read; reading one it did not ask for is an error */
+/** the analyses a pass asked for, computed on first read; with checks on, reading one it did not ask for is an error */
 function analysesFor(pass, fn) {
   const needs = pass._needs;
+  if (!checks()) {
+    const o = {};
+    for (const k of Object.keys(needs))
+      Object.defineProperty(o, k, { get: () => fn.get(needs[k]), enumerable: true });
+    return o;
+  }
   return new Proxy(
     {},
     {

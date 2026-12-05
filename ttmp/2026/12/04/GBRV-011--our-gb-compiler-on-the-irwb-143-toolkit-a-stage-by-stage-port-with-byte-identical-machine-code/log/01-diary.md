@@ -303,3 +303,51 @@ and the results stay identical.
 
 ### Technical details
 - The profile is in `build/gbrv011/wrapper-cost/prof/*.cpuprofile`, and the output in `build/gbrv011/04-wrapper-cost.txt`.
+
+## Step 5: The checks become a mode; the ported passes at nearly the book's speed
+
+The user asked for a mode that turns the toolkit's checks and proxies on, off by default for speed, and then to go on
+porting. The toolkit side is IRWB-143's diary, Step 6, and compiler-workbench 8eefd0a. Here I synced it and timed the
+same 30 regions in both modes. The results are identical in both. With the default, gvn takes 1.3 times the book's time
+and dce 2.9 times. Before, they took 4.4 and 10.7 times.
+
+### Prompt Context
+**User prompt (verbatim):** "ok, make a mode to enable checks / proxies (off by dfault for speed)", then "then continue. Don't forget to keep a diary"
+**Assistant interpretation:** Make the switch upstream, bring it here, measure; then continue the port (phase 2).
+**Inferred user intent:** A fast toolkit by default, with the diagnostics on request; steady progress, documented.
+**Commit (code):** 8be8031 (Steps 1-3), e177e2c (Step 4); this step's commit: see Step 6
+
+### What I did
+- `scripts/01-sync-toolkit.sh`: `synced imports/irwb-toolkit from 8eefd0abd2609605d31aff2c6314724627ce6064 (0 uncommitted)`.
+- `node .../03-pass-check.js sml 0-29`, then the same with `TK_CHECKS=1`.
+- The plan doc (§4, §7) updated.
+
+### Why
+- To confirm on the real passes what the toolkit's benchmark showed.
+
+### What worked
+- Checks off (default): `sml: 30 regions, 0 final modules differ (13.5 s); gvn: 180 runs, 0 differ (book 0.83 s, toolkit 1.11 s, conversions 0.9 s); dce: 180 runs, 0 differ (book 0.15 s, toolkit 0.43 s, conversions 0.9 s)`
+- `TK_CHECKS=1`: `sml: 30 regions, 0 final modules differ (22.4 s); gvn: 180 runs, 0 differ (book 0.79 s, toolkit 3.74 s, conversions 3.7 s); dce: 180 runs, 0 differ (book 0.16 s, toolkit 1.65 s, conversions 3.6 s)`
+
+### What didn't work
+- N/A
+
+### What I learned
+- The conversions also got faster: 0.9 s, against 1.2 s with variant B of Step 4. B kept the builder's proxy; now op
+  methods are real methods.
+
+### What was tricky to build
+- N/A (the toolkit side is in IRWB-143's diary)
+
+### What warrants a second pair of eyes
+- N/A
+
+### What should be done in the future
+- Run the pass checks with `TK_CHECKS=1` while porting: a misspelled member then throws at once, instead of quietly
+  reading `undefined`.
+
+### Code review instructions
+- `imports/irwb-toolkit/SOURCE`, then rerun the two commands above.
+
+### Technical details
+- N/A

@@ -27,7 +27,11 @@ The design, as fourteen examples from simple to complex:
 `ttmp/2026/12/04/IRWB-143--*/design-doc/01-the-toolkit-api-in-examples.md`. Thirteen of the examples run as tests in
 `test/examples.test.mjs`.
 
-- **Tests:** `npm test`, from this directory, with node 22 or later.
+- **Tests:** `npm test`, from this directory, with node 22 or later. It runs the tests twice, with the checks off and on.
+- **Checks:** off by default, for speed. With `TK_CHECKS=1` (or `tk.checks(true)` before building), objects are proxies
+  that turn a misspelled member into an error with a "did you mean", and stale analyses throw. Under node the checks cost
+  3 to 9 times in passes that read many properties, and 2 to 4 times under QuickJS (`scripts/02-checks-cost.bench.mjs`
+  in the IRWB-143 ticket).
 - **Under QuickJS:** `QJS=<host qjs-run> node ttmp/2026/12/04/IRWB-143--*/scripts/01-quickjs-check.mjs`, from the
   repo root.
 - **Dependencies:** none. The toolkit is plain ES modules and imports nothing from the workbench's `src/`.
@@ -42,7 +46,7 @@ The design, as fourteen examples from simple to complex:
 | `src/lower.js` | lowering between IRs |
 | `src/stages.js` | `tk.graph` |
 | `src/data.js` | `tk.attr` |
-| `src/diag.js` | errors, "did you mean", the strict proxy |
+| `src/diag.js` | errors, "did you mean", the checks switch (`tk.checks`, `TK_CHECKS`) and the strict proxy |
 | `src/std/graph.js` | `depthFirst`, `dominators`, `loops`, `scc` |
 | `src/std/dataflow.js` | the worklist solver |
 | `src/std/lattice.js` | `sets`, `constants` |

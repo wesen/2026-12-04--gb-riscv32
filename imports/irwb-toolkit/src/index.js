@@ -1,7 +1,7 @@
 // index.js — the toolkit: tk.ir, tk.fragment and tk.frag, tk.rules, tk.pass, tk.analysis, tk.seq / fixpoint / when /
 // choose, tk.lower, tk.attr, tk.graph and tk.view, tk.std (algorithms and passes), tk.lattice.
 
-import { strict, TkError } from './diag.js';
+import { strict, checks, TkError } from './diag.js';
 import { IR, Fragment } from './ir.js';
 import { cfg, ssa, edges, machine, REGS } from './frag.js';
 import { RuleSet } from './rules.js';
@@ -35,6 +35,7 @@ export const tk = named('tk', {
   std: named('tk.std', { fold, dce, verifySSA, dataflow, dominators, loops, scc, depthFirst, asm }),
   lattice: named('tk.lattice', { sets, constants, TOP }),
   regs: REGS,
+  checks,
   TkError,
 });
 export { TkError };
