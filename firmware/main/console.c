@@ -29,7 +29,10 @@ static void task(void *arg) {
 
 void console_start(console_handler h) {
   handler = h;
-  ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 2048, 16384, 0, NULL, 0));
+  /* RX 8 KB: a whole recv block (4 KB and its CRC) fits even while the console task waits (GBRV-010); the FIFO
+   * interrupt at 64 of 128 bytes leaves 0.2 ms to answer it at 3 Mbaud (the driver's default, 120, leaves 27 us) */
+  ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 8192, 16384, 0, NULL, 0));
+  uart_set_rx_full_threshold(UART_NUM_0, 64);
   uart_vfs_dev_use_driver(UART_NUM_0);
   setvbuf(stdout, NULL, _IOLBF, 0);
   xTaskCreatePinnedToCore(task, "console", 8192, NULL, 3, NULL, 0); /* 8 KB: FAT and the SD drivers (GBRV-010) */

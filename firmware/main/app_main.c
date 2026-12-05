@@ -332,8 +332,49 @@ static void apply_mode(int compiled) {
   status_dirty = 1;
 }
 
-static int load_game(int i) {
+/* GBRV-010: battery saves. While save_live, the running game's cartridge RAM belongs to its file on the SD card: it was
+ * loaded from there, and save_check hands it to the card's writer task when it differs from save_shadow (what the card
+ * holds). Interactive loads attach (boot, F1-F3, Esc, `game`, `reset`); `run` (tests, lockstep, hash lists) detaches:
+ * zeroed RAM as before and nothing written, so a test never sees or overwrites a save. */
+static uint8_t *save_shadow, *save_seen; /* PSRAM: what the card holds; the RAM at the previous check */
+static int save_live;
+static int64_t save_dirty_t; /* when the RAM first differed from the card's copy (0: it does not) */
+static uint32_t save_quiet;  /* checks in a row without a change */
+static int cart_battery(const uint8_t *rom) {
+  switch (rom[0x147]) {
+  case 0x03: case 0x06: case 0x09: case 0x0d: case 0x0f: case 0x10: case 0x13: case 0x1b: case 0x1e: case 0xff:
+    return 1;
+  default: return 0;
+  }
+}
+/* about once a second (every 64 frames) in play, and with FORCE on a game switch or reset. A changed RAM goes to the
+ * card once it has been quiet for 2 checks (a save is a burst of writes), or 30 s after it first changed for games
+ * that write their battery RAM all the time (SML2 does, also on its title screen); FORCE writes at once. */
+static void save_check(int force) {
+  if (!save_live || !G.eram_size) return;
+  uint32_t n = G.eram_size;
+  if (!memcmp(G.eram, save_shadow, n)) { save_dirty_t = 0; return; }
+  int64_t now = esp_timer_get_time();
+  if (memcmp(G.eram, save_seen, n)) { memcpy(save_seen, G.eram, n); save_quiet = 0; }
+  else save_quiet++;
+  if (!save_dirty_t) save_dirty_t = now;
+  if (!force && save_quiet < 2 && now - save_dirty_t < 30000000) return;
+  uint32_t first = n, last = 0, diff = 0;
+  for (uint32_t i = 0; i < n; i++)
+    if (G.eram[i] != save_shadow[i]) { if (first == n) first = i; last = i; diff++; }
+  if (sd_save_post(cur_crc, gbrv_games[cur_game].title, G.eram, n, force ? 500 : 0)) {
+    printf("#SAVE {\"ev\":\"post\",\"why\":\"%s\",\"changed\":%" PRIu32 ",\"first\":%" PRIu32 ",\"last\":%" PRIu32
+           ",\"ram_crc\":\"%08" PRIx32 "\"}\n", force ? "force" : save_quiet >= 2 ? "quiet" : "30s", diff, first, last,
+           gb_crc32(G.eram, n));
+    memcpy(save_shadow, G.eram, n);
+    save_dirty_t = 0;
+  }
+}
+
+static int load_game(int i, int play) {
   if (i < 0 || i >= gbrv_ngames) return -1;
+  save_check(1); /* the game that is ending: its last changes to the card */
+  save_live = 0;
   const gbrv_game *gm = &gbrv_games[i];
   uint32_t n = (uint32_t)(gm->rom_end - gm->rom_start);
   if (i != cur_game) {
@@ -360,11 +401,25 @@ static int load_game(int i) {
   attach_unit(); /* gb_init cleared G.snd */
   set_renderer(renderer_name);
   cur_game = i;
+  if (play && sd_mount_point() && G.eram_size && cart_battery(rom_copy)) {
+    if (!save_shadow) save_shadow = heap_caps_malloc(sizeof G.eram, MALLOC_CAP_SPIRAM);
+    if (!save_seen) save_seen = heap_caps_malloc(sizeof G.eram, MALLOC_CAP_SPIRAM);
+    if (save_shadow && save_seen) {
+      int got = sd_save_load(cur_crc, G.eram, G.eram_size);
+      if (got > 0) printf("#SAVE {\"ev\":\"loaded\",\"ram_crc\":\"%08" PRIx32 "\"}\n", gb_crc32(G.eram, G.eram_size));
+      memcpy(save_shadow, G.eram, G.eram_size);
+      memcpy(save_seen, G.eram, G.eram_size);
+      save_dirty_t = 0;
+      save_quiet = 0;
+      save_live = 1;
+    }
+  }
   apply_mode(use_blocks);
   memset(&win, 0, sizeof win);
   win.t0 = esp_timer_get_time();
   printf("#GBRV {\"ev\":\"game\",\"name\":\"%s\",\"title\":\"%s\",\"rom\":%" PRIu32 ",\"crc32\":\"%08" PRIx32
-         "\",\"compiled\":%d}\n", gm->name, gm->title, n, gb_crc32(rom_copy, n), G.use_blocks || G.slice != NULL);
+         "\",\"compiled\":%d,\"save\":%d}\n", gm->name, gm->title, n, gb_crc32(rom_copy, n), G.use_blocks || G.slice != NULL,
+         save_live);
   return 0;
 }
 
@@ -490,7 +545,7 @@ static int game_index(const char *s) {
 
 static void run_script(uint32_t frames, const char *keys, uint32_t seed, uint32_t start, uint32_t every) {
   static gb_script sc;
-  load_game(cur_game);
+  load_game(cur_game, 0); /* detached from the save (GBRV-010) */
   gb_script_init(&sc, keys, seed, start);
   if (core0()) snd0_drain(); /* the frames still in flight from before, and the reset: core 0 starts the run idle */
   snd0_clear_stats();
@@ -555,7 +610,8 @@ static void command(char *line) {
     puts("stats | hash | shot | renderer none|ref|span|packed|words|pie | palette green|gray | misses [clear] | pie test [N] [SEED] | pie bench [FRAMES]");
     puts("run FRAMES [KEYSCRIPT|-] [SEED:START] [EVERY] | turbo on|off | lcd on|off | lcd mhz N | lcd full on|off | lcd sync latest|skip | status on|off | hold | reboot");
     puts("sound [on|off|synth|none] | sound path 0|1 | sound tone [HZ] [MS] | sound hash on|off | sound clear | volume 0-16");
-    puts("sd [info] | sd cd | sd ldo on|off | sd mount pc|mod [KHZ] | sd umount | sd ls [PATH] | sd bench [MB] [raw]   (GBRV-010)");
+    puts("sd [info] | sd cd | sd ldo on|off | sd mount pc|mod [KHZ] | sd umount | sd ls [PATH] | sd rm REL | sd crc REL");
+    puts("sd bench [MB] [raw] | recv REL SIZE CRCHEX [BAUD]   (GBRV-010; REL is under /sd/gbrv/, saves in /sd/gbrv/<crc>/)");
     puts("keys: arrows=D-pad X/K/L=A Z/J=B Enter=START Space=SELECT; F1-F3 game, F4 status bars, F5 mode,");
     puts("      F6 renderer, F7 SPI clock, F8 palette, F9 help+pause, F10 sound, Esc reset");
   } else if (!strcmp(c, "games")) {
@@ -564,9 +620,9 @@ static void command(char *line) {
              (unsigned)(gbrv_games[i].rom_end - gbrv_games[i].rom_start), gbrv_games[i].prog ? "yes" : "no",
              gbrv_games[i].ours ? "yes" : "no", gbrv_games[i].oursc ? "yes" : "no", i == cur_game ? " (running)" : "");
   } else if (!strcmp(c, "game") && argc > 1) {
-    load_game(game_index(argv[1]));
+    load_game(game_index(argv[1]), 1);
   } else if (!strcmp(c, "reset")) {
-    load_game(cur_game);
+    load_game(cur_game, 1);
   } else if (!strcmp(c, "mode") && argc > 1) {
     apply_mode(!strcmp(argv[1], "compiled") || !strcmp(argv[1], "book"));
     printf("mode %s\n", mode_name());
@@ -633,7 +689,7 @@ static void command(char *line) {
       snd_synth = 0;
       apply_sound(0);
       snd_none = 1;
-      load_game(cur_game);
+      load_game(cur_game, save_live);
     }
     else if (argc > 2 && !strcmp(argv[1], "path")) set_path(atoi(argv[2]) ? 1 : 0);
     else if (argc > 1 && !strcmp(argv[1], "tone")) {
@@ -649,7 +705,7 @@ static void command(char *line) {
       snd0_unit()->dropped = 0;
       snd_clear_t = esp_timer_get_time();
     }
-    if (was_none && !snd_none) load_game(cur_game);
+    if (was_none && !snd_none) load_game(cur_game, save_live);
     sound_stats_t st;
     sound_get_stats(&st);
     const gb_apu *u = core0() ? snd0_unit() : &G.snd; /* the unit that makes the samples */
@@ -710,6 +766,7 @@ static void command(char *line) {
 }
 
 static void on_line(const char *line) {
+  if (sd_console_line(line)) return; /* sd and recv run here, on the console task (core 0; GBRV-010) */
   char buf[256];
   snprintf(buf, sizeof buf, "%s", line);
   xQueueSend(cmdq, buf, pdMS_TO_TICKS(100));
@@ -718,7 +775,7 @@ static void on_line(const char *line) {
 /* ------------------------------------------------------------------ the emulation task */
 static void emu_task(void *arg) {
   cal_perf_init(); /* core 1's counters (GBRV-003) */
-  load_game(0);
+  load_game(0, 1);
   double deadline = (double)esp_timer_get_time();
   uint64_t last_report = esp_timer_get_time();
   char line[256];
@@ -728,9 +785,9 @@ static void emu_task(void *arg) {
       deadline = (double)esp_timer_get_time();
     }
     switch (kbd_take_command()) {
-    case KBD_CMD_GAME1: load_game(0); break;
-    case KBD_CMD_GAME2: load_game(1); break;
-    case KBD_CMD_GAME3: load_game(2); break;
+    case KBD_CMD_GAME1: load_game(0, 1); break;
+    case KBD_CMD_GAME2: load_game(1, 1); break;
+    case KBD_CMD_GAME3: load_game(2, 1); break;
     case KBD_CMD_MODE: apply_mode(!(G.use_blocks || G.slice)); print_stats("mode"); break;
     case KBD_CMD_RENDERER: {
 #ifdef GBRV_PIE
@@ -758,7 +815,7 @@ static void emu_task(void *arg) {
     }
     case KBD_CMD_HELP: help_on = !help_on; xTaskNotifyGive(lcd_h); break;
     case KBD_CMD_SOUND: apply_sound(!sound_enabled()); printf("sound %s\n", sound_enabled() ? "on" : "off"); break;
-    case KBD_CMD_RESET: load_game(cur_game); break;
+    case KBD_CMD_RESET: load_game(cur_game, 1); break;
     default: break;
     }
     if (help_on) { /* paused: keep pacing and taking commands */
@@ -797,6 +854,7 @@ static void emu_task(void *arg) {
       }
     }
     offer_frame();
+    if ((win.frames & 63) == 0) save_check(0); /* about once a second: a changed battery RAM to the card (GBRV-010) */
     if (core0()) { /* GBRV-008: the frame's log to core 0. Paced: wait until core 0 is at most one frame behind; core 0
                       waits on the DMA's 47 ms, so the audio clock paces the game and the esp_timer pacing is skipped */
       snd0_frame_end(paced);
@@ -831,6 +889,7 @@ static void emu_task(void *arg) {
 void app_main(void) {
   cmdq = xQueueCreate(8, 256);
   console_start(on_line);
+  sd_init(); /* GBRV-010: mount the card before the first game loads its save */
   ESP_LOGI(TAG, "gbrv-p4: %d games, gb_t %u bytes", gbrv_ngames, (unsigned)sizeof(gb_t));
   tb = heap_caps_calloc(3, PPU_W * PPU_H, MALLOC_CAP_SPIRAM);
   assert(tb);
