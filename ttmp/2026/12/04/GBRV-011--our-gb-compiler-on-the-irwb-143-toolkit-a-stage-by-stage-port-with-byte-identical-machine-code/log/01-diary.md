@@ -1132,3 +1132,23 @@ changed: `git diff c50c9e9 origin/main -- toolkit/` in compiler-workbench is emp
 
 ### Remaining requirements and next action
 - The gb-riscv32 PR: see Step 16.
+
+## Step 16: gb-riscv32 PR #1
+
+GitHub's main was at a350de2 (GBRV-005). The local main also held GBRV-006 to GBRV-010, merged locally and never
+pushed, and GBRV-011 builds on them. I asked how to cut the PR. The user chose one PR with all 31 commits.
+`gbrv-011/toolkit-port` is pushed and open as https://github.com/wesen/2026-12-04--gb-riscv32/pull/1 against main.
+
+### Evidence and commits
+- **User prompt (verbatim):** see Step 15. The answer to my question: "One PR, all 31 (Recommended)".
+- `git log --oneline origin/main..HEAD | wc -l`: 31 commits. The diff is
+  `139 files changed, 17936 insertions(+), 238 deletions(-)`.
+- I scanned the diff's file names for ROMs, saves, archives, build outputs, keys and credentials: no match.
+
+### Noteworthy decisions or failures
+- The PR description keeps GBRV-011 apart from the five earlier tickets, so that a reviewer can find the port's files
+  (`hir/tk/`, `imports/irwb-toolkit/`, the GBRV-011 ticket).
+
+### Remaining requirements and next action
+- **The user reviews and merges PR #1.**
+- **Phase 6:** the toolkit compiler on the P4 under QuickJS.
