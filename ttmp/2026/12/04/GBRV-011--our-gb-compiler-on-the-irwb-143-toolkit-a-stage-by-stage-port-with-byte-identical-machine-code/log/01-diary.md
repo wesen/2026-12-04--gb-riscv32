@@ -1115,3 +1115,20 @@ and I took the "yes" for both. compiler-workbench PR #6 is open, and gb-riscv32 
 - **After PR #6 is merged:** run `01-sync-toolkit.sh` again from compiler-workbench main, so that `SOURCE` names main.
   The bytes are the same, so it is a one-line commit.
 - **Phase 6:** the bundle on the P4 under QuickJS, on-device CRCs and timings.
+
+## Step 15: PR #6 merged; the toolkit synced from compiler-workbench main
+
+The user merged compiler-workbench PR #6. The vendored toolkit now names main as its source. No byte of the toolkit
+changed: `git diff c50c9e9 origin/main -- toolkit/` in compiler-workbench is empty.
+
+### Evidence and commits
+- **User prompt (verbatim):** "ok, merged. can we PR the gb stuff now?"
+- `01-sync-toolkit.sh`: `synced imports/irwb-toolkit from 49c5da5331d94c6b2797aba8a0f18c0e776b6a74 (0 uncommitted)`.
+  Only `SOURCE` changed: `compiler-workbench 49c5da5… (branch origin/main)`.
+- `08-machine-code-check.js sml 0-9` after the sync: `0 differ in machine code`.
+
+### Noteworthy decisions or failures
+- The compiler-workbench worktree `irwb-143-blocks` is detached at origin/main again, as it was after PR #5.
+
+### Remaining requirements and next action
+- The gb-riscv32 PR: see Step 16.
