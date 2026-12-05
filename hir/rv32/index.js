@@ -58,4 +58,5 @@ function writes(mf, clobbers) {
   return out;
 }
 
-module.exports = { allocateModule };
+// calleesFirst and writes: also for GBRV-011 (the backend's stages one at a time, for the toolkit port's checks)
+module.exports = { allocateModule, calleesFirst, writes };

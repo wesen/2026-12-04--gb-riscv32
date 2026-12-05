@@ -839,3 +839,81 @@ bytes. It is the check the plan was built around: the GBRV-006 sizes and CRCs, w
 ### Technical details
 - `compileRegionTk(rom, rec, k, { L, tag })` returns `{ tm, m, mfs, group, ms }`, where ms has build, o2, post, convert
   and alloc. `m` and `mfs` go to `hir/p4/encode.js` `encodeModule` as compileRegion's do.
+
+## Step 11: The user's choice: port the backend too; main merged; the machine IR as a toolkit IR, losslessly
+
+I asked the user where to go after phase 4. They chose to port the backend too, and to merge the work into main now.
+Main is fast-forwarded to a4986ad (local; not pushed).
+
+The backend's first step mirrors phase 1: its machine IR as a toolkit IR, `hir/tk/mir.js`, with conversions both ways.
+A round trip through it changes nothing after any backend stage, on any region.
+
+### Prompt Context
+**User prompt (verbatim):** answers to my two questions: next phase "Port the backend too"; merge "Merge into main now
+(Recommended)"
+**Assistant interpretation:** Fast-forward gb-riscv32 main to the port branch, then start phase 5 with the same method
+as the HIR: a lossless IR, then the stages one by one, then the machine code.
+**Inferred user intent:** One framework from the guest's blocks to the machine code, proven equal at every step.
+**Commit (code):** Step 10's commit is a4986ad; this step's is named in Step 12.
+
+### What I did
+- `git -C <main checkout> merge --ff-only gbrv-011/toolkit-port`. Main is at a4986ad. The main checkout had nothing
+  uncommitted except its untracked `.claude/`.
+- `hir/rv32/index.js` exports `calleesFirst` and `writes`, so that the checks can run allocateModule's steps one at a
+  time.
+- `scripts/09-mir-survey.js`: the fields of machine functions, blocks and each op's instructions, with their types,
+  after every backend stage. They are the same on all three games (`build/gbrv011/15-mir-survey-*.txt`).
+- `hir/tk/mir.js`:
+  - `MIR`; `fromMachine`, `addMachine`, `toMachine`, `canonMf`.
+  - Ops: the ISA's loads, stores, R-type, I-type and shifts, the six branches, and selection's and the allocator's
+    pseudo-instructions.
+  - An instruction defines no value. Its fields are attributes, all optional, and an unknown field is an error.
+  - Function fields go to `fn.meta.mf`, block fields (`src`, `edgeTo`) to `fn.meta.blocks[label]`.
+- `scripts/10-mir-roundtrip.js`: the round trip after each stage (select, dead, allocate, reuse, thread, order,
+  thread again). It also checks that the stages, run one at a time, end in compileRegion's machine functions.
+
+### Why
+- **Registers stay attributes.** After selection a virtual register may be written more than once: the copies at a
+  block's end, the allocator's spills. After allocation every register is physical. Making them SSA values would
+  change the IR, not port it.
+- **Branches are ordinary instructions,** not toolkit terminators. A block may end in `bcc L1; j L2`, and after layout it
+  may fall through. The toolkit requires a terminator only to interpret a function and in `verifySSA`; this IR uses
+  neither.
+
+### What worked
+- `TK_CHECKS=1`, SML 0-9: `210 stage round-trips, 0 differ; 0 regions' stages differ from compileRegion`.
+- All games (`build/gbrv011/16-mir-roundtrip.txt`):
+  - `sml: 265 regions, 5565 stage round-trips, 0 differ`;
+  - `metroid2: 521 regions, 10941 stage round-trips, 0 differ`;
+  - `sml2: 942 regions, 19782 stage round-trips, 0 differ`.
+
+  For every game, `0 regions' stages differ from compileRegion`. That makes 36,288 stage round trips.
+
+### What didn't work
+- `TypeError: op lb: attr 'targets' would hide the value member 'targets'`. The toolkit refuses an attribute named like
+  a member of its values. `targets` (jr's jump-table labels) and `args` (pcopy's flag) are now the attributes
+  `jumpTargets` and `argsCopy`, and are named back by `toMachine`.
+
+### What I learned
+- **`where` is a Map** (the allocator's places), although the survey reported "object". `canonMf` writes Maps and Sets
+  as their entries in insertion order. A plain JSON comparison would have reduced every `where` to `{}`, and so checked
+  nothing.
+
+### What was tricky to build
+- N/A
+
+### What warrants a second pair of eyes
+- **All attributes are `'any?'`.** The schema catches unknown fields, but not wrong types.
+
+### What should be done in the future
+- Port the stages in order of size: dead, reuse, thread and order (`cleanup.js`, 290 lines), then select (585 lines,
+  a lowering from the toolkit HIR), then the allocator (`regalloc.js`, 733 lines), then the encoder.
+- A per-stage check like 03's, and a chained mode ending in 08's machine-code check.
+
+### Code review instructions
+- `hir/tk/mir.js`. Run `node ttmp/.../scripts/10-mir-roundtrip.js sml 0-9`.
+
+### Technical details
+- The survey's fields (instruction): rd, rs1, rs2, imm, cc, hint, target, targets, sym, symlo, nargs, moves, args.
+  Block: label, src, edgeTo. Function: name, params, ret, tables, calls, nv, frame, shrink, spills, remat, coalesced,
+  saved, where.
