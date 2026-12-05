@@ -1094,3 +1094,24 @@ reference's machine code", on `gbrv-011/toolkit-port` after phase 5a (8b0d735). 
   - fast-forward main to 47b04c6;
   - a PR for `irwb-143/mir`.
 - **Then phase 6:** the P4 bundle under QuickJS, on-device CRCs and timings.
+
+## Step 14: PR #6 for the toolkit additions; main fast-forwarded to phase 5
+
+I had asked the user whether to fast-forward main to phase 5 and open a PR for `irwb-143/mir`. They answered "yes PR",
+and I took the "yes" for both. compiler-workbench PR #6 is open, and gb-riscv32 main is at 16e3981 (local, not pushed).
+
+### Evidence and commits
+- **User prompt (verbatim):** "yes PR"
+- PR: https://github.com/wesen/2026-11-24--compiler-workbench/pull/6 (`irwb-143/mir` against main). The branch holds
+  c50c9e9, the toolkit change this repository's `imports/irwb-toolkit` is synced from, plus IRWB-143 diary Steps 8 and 9.
+- `git merge --ff-only gbrv-011/toolkit-port` in the main checkout: main is at 16e3981. Before the merge, `git status`
+  there showed only the untracked `.claude/`.
+
+### Noteworthy decisions or failures
+- "yes PR" answered a two-part question. I read the "yes" as approving the local fast-forward as well, since it is
+  local and reversible.
+
+### Remaining requirements and next action
+- **After PR #6 is merged:** run `01-sync-toolkit.sh` again from compiler-workbench main, so that `SOURCE` names main.
+  The bytes are the same, so it is a one-line commit.
+- **Phase 6:** the bundle on the P4 under QuickJS, on-device CRCs and timings.
