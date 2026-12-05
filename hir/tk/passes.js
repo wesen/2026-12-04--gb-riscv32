@@ -66,7 +66,7 @@ const dceFunctions = tk
 
 // the functions nothing calls any more, and the handler tables nothing reads (only in a module with an entry `run`;
 // the region modules have none, so on our games this changes nothing)
-const unused = tk.pass('unused').module((m) => {
+function unusedModule(m) {
   if (!m.fns.some((f) => f.name === 'run')) return;
   const used = new Set(['run']);
   const read = new Set();
@@ -78,7 +78,8 @@ const unused = tk.pass('unused').module((m) => {
   for (const g of m.meta.globals) if (read.has(g.name)) for (const [, x] of g.refs || []) used.add(x);
   m.meta.globals = m.meta.globals.filter((g) => read.has(g.name) || !(g.refs && g.refs.length));
   for (const f of m.fns) if (!used.has(f.name)) m.remove(f.name);
-});
+}
+const unused = tk.pass('unused').module(unusedModule);
 
 const dce = tk.seq(dceFunctions, unused);
 
@@ -1211,6 +1212,364 @@ const splitbr = tk
   .about('a branch on an or (or an and of booleans) becomes two branches; what only the second needs moves to it')
   .run((f) => splitbrFunction(f));
 
-const PORTED = { dce, gvn, fold, cfg, ssa, promote, licm, dse, splitbr };
+// ------------------------------------------------------------------ cases
+// Work a switch's block does only for its cases goes down into the cases, and in a case that one key alone reaches, the
+// switch's value is that key. A case is a successor whose only predecessor is the switch's block, reached with no
+// arguments and not as the default. A pure value (or a load from rom) of that block moves into every case under which
+// it is used, when it is used nowhere else: each such case gets a copy at its top, and the uses under the case read the
+// copy. Under a case of one key the switch's value becomes a constant there. Then a branch on `eq x, K` whose other way
+// goes straight to a switch on x, through a block with nothing else in it, becomes that switch with K as one more case.
+const copyOf = (b, v, map) => b.loc(whereOf(v))[v.kind](...v.args.map((a) => map.get(a) ?? a), { ...v.attrs });
+function sinkCases(f) {
+  const preds = new Map(f.blocks.map((b) => [b, []])); // one entry per edge
+  for (const b of f.blocks) for (const e of b.terminator.edges) preds.get(e.block)?.push(b);
+  const { idom } = tk.std.dominators(graphOf(f));
+  for (const B of f.blocks) {
+    const t = B.terminator;
+    if (t.kind !== 'switch' || t.attrs.cases.length < 2) continue;
+    const es = t.edges;
+    const caseEdges = t.attrs.cases.map((k, i) => [k, es[i]]);
+    const dflt = es[es.length - 1];
+    const keys = new Map();
+    for (const [k, e] of caseEdges) {
+      if (!keys.has(e.block)) keys.set(e.block, []);
+      keys.get(e.block).push(k);
+    }
+    const isCase = new Set(
+      [...keys]
+        .filter(
+          ([l, ks]) =>
+            l !== dflt.block &&
+            l !== B &&
+            preds.get(l).length === ks.length &&
+            preds.get(l).every((p) => p === B) &&
+            caseEdges.every(([, e]) => e.block !== l || !e.args.length),
+        )
+        .map(([l]) => l),
+    );
+    if (!isCase.size) continue;
+    // the case a block lies under: the child of B on its dominator chain, if that child is a case
+    const under = new Map();
+    const caseOf = (l) => {
+      if (under.has(l)) return under.get(l);
+      const seen = [];
+      let x = l;
+      let c = null;
+      while (x != null && x !== B) {
+        seen.push(x);
+        const p = idom.get(x);
+        if (p === B) {
+          if (isCase.has(x)) c = x;
+          break;
+        }
+        if (p === x) break;
+        x = p;
+      }
+      for (const y of seen) under.set(y, c);
+      return c;
+    };
+    // B's values from the last: one moves if each of its uses is under a case, or in a value that moves; it goes to
+    // the cases its uses are under
+    const moved = new Map(); // value -> Set of cases
+    const vs = B.values().filter(isInst);
+    for (let k = vs.length - 1; k >= 0; k--) {
+      const v = vs[k];
+      const pure = v.hasResult && (v.pure || (v.kind === 'load' && v.attrs.r === 'rom'));
+      let to = pure ? new Set() : null;
+      for (const u of (to && v.uses) || []) {
+        const cs = u.block === B ? (!u.op.terminator && moved.has(u) ? [...moved.get(u)] : null) : [caseOf(u.block)];
+        if (!cs || cs.some((c) => !c)) {
+          to = null;
+          break;
+        }
+        for (const c of cs) to.add(c);
+      }
+      if (to && to.size) moved.set(v, to);
+    }
+    // in a case of one key, the switch's value is that key
+    const x = t.own[0];
+    const one = [...isCase].filter((c) => keys.get(c).length === 1);
+    if (!moved.size && !one.length) continue;
+    const order = [...moved.keys()].reverse();
+    const rename = new Map(); // case -> Map(old value -> new)
+    for (const c of isCase) {
+      const map = new Map();
+      const b = f.builder(c.values().find((v) => v.kind !== 'arg'));
+      let made = 0;
+      if (keys.get(c).length === 1) {
+        map.set(x, b.loc(null).const(keys.get(c)[0] >>> 0));
+        made++;
+      }
+      for (const v of order) {
+        if (!moved.get(v).has(c)) continue;
+        map.set(v, copyOf(b, v, map));
+        made++;
+      }
+      if (made) rename.set(c, map);
+    }
+    for (const b of f.blocks) {
+      const c = b === B ? null : caseOf(b);
+      const map = c && rename.get(c);
+      if (!map) continue;
+      for (const v of b.values())
+        v.args.forEach((a, j) => {
+          if (map.has(a)) v.setArg(j, map.get(a));
+        });
+    }
+    if (moved.size) f.eraseAll(moved.keys());
+  }
+}
+function mergeCompare(f) {
+  for (;;) {
+    const preds = new Map(f.blocks.map((b) => [b, 0])); // edges into each block
+    for (const b of f.blocks) for (const e of b.terminator.edges) preds.set(e.block, preds.get(e.block) + 1);
+    let changed = false;
+    for (const P of f.blocks) {
+      const t = P.terminator;
+      if (t.kind !== 'br') continue;
+      const c = t.own[0];
+      if (c.kind !== 'eq' && c.kind !== 'ne') continue;
+      let [x, y] = c.args;
+      if (y.kind !== 'const') [x, y] = [y, x];
+      if (y.kind !== 'const') continue;
+      const [hit, miss] = c.kind === 'eq' ? t.edges : [...t.edges].reverse();
+      const E = miss.block;
+      const st = E.terminator;
+      if (E === P || E.values().length !== 1 || miss.args.length || st.kind !== 'switch' || st.own[0] !== x || preds.get(E) !== 1) continue;
+      const k = y.attrs.k >>> 0;
+      const se = st.edges;
+      const cases = st.attrs.cases
+        .map((q, i) => [q, se[i]])
+        .filter(([q]) => q >>> 0 !== k)
+        .map(([q, e]) => [q, e.block.to(...e.args)]);
+      cases.push([k, hit.block.to(...hit.args)]);
+      const dflt = se[se.length - 1];
+      t.erase();
+      f.builder(P).loc(null).switch(x, cases, dflt.block.to(...dflt.args));
+      E.remove();
+      changed = true;
+      break;
+    }
+    if (!changed) break;
+  }
+}
+
+const cases = tk
+  .pass('cases')
+  .about("a switch block's work for its cases moves into them; a compare before a switch on the same value joins it")
+  .run((f) => {
+    if (!f.blocks.some((b) => b.terminator.kind === 'switch')) return;
+    sinkCases(f);
+    mergeCompare(f);
+  });
+
+// ------------------------------------------------------------------ devirt
+// A call through an address loaded from a handler table that nothing writes becomes direct: at a constant element, a
+// jump to a block that calls that element's function; at an index (base + index << 2), a switch on the index over one
+// block per function, and a trap for the rest. Each such block calls its function and jumps to the block that holds
+// what followed the call, whose parameter is the call's value. `n` counts across the module, as in the book: once one
+// call is devirtualized, every later function has its unreachable blocks removed.
+function devirtModule(m) {
+  const gl = new Map(m.meta.globals.map((g) => [g.name, g]));
+  const written = new Set();
+  for (const f of m.fns)
+    for (const v of f.values('store')) {
+      const base = baseOf(v.args[0]);
+      if (base) written.add(base.g);
+      else if (v.attrs.r === 'table') for (const g of m.meta.globals) written.add(g.name);
+    }
+  let n = 0;
+  const table = (d) => {
+    const g = d.kind === 'gaddr' && gl.get(d.attrs.g);
+    return g && g.refs && g.refs.length && !written.has(g.name) && !g.keep ? g : null;
+  };
+  // the table and the index a call's target comes from, or null
+  const target = (ld) => {
+    if (ld.kind !== 'load' || ld.attrs.w !== 32 || ld.attrs.r !== 'table') return null;
+    const a = ld.args[0];
+    const off = ld.attrs.off || 0;
+    if (off % 4) return null;
+    if (table(a)) return { g: table(a), index: null, k: off / 4 };
+    if (a.kind !== 'add') return null;
+    for (const [x, sh] of [a.args, [a.args[1], a.args[0]]]) {
+      const g = table(x);
+      const four = sh.kind === 'shl' && sh.args[1];
+      if (g && four && four.kind === 'const' && four.attrs.k === 2) return { g, index: sh.args[0], k: off / 4 };
+    }
+    return null;
+  };
+  for (const f of m.fns) {
+    for (let bi = 0; bi < f.blocks.length; bi++) {
+      const b = f.blocks[bi];
+      const call = b.values().find((v) => v.kind === 'calli' && target(v.args[0]));
+      if (!call) continue;
+      const t = target(call.args[0]);
+      const args = call.args.slice(1);
+      const tag = `${b.name}.dv${n}`;
+      const where = whereOf(call);
+      const fns = new Map(t.g.refs.map(([k, fn]) => [k - t.k, fn]));
+      // the new blocks, after b: one per function, the trap, then the rest of b
+      let prev = b;
+      const place = (name) => (prev = f.addBlock(name, { after: prev }));
+      const cases = [];
+      const made = new Map();
+      for (const [k, fn] of [...fns].sort((x, y) => x[0] - y[0])) {
+        if (k < 0) continue;
+        if (!made.has(fn)) made.set(fn, place(`${tag}.${fn}`));
+        cases.push([k >>> 0, made.get(fn)]);
+      }
+      const trap = place(`${tag}.none`);
+      const post = place(`${tag}.after`);
+      const r = call.hasResult ? f.builder(post).params(post, 1, { ids: [call.id] })[0] : null;
+      const vs = b.values();
+      for (const v of vs.slice(vs.indexOf(call) + 1)) v.moveTo(post);
+      if (r) call.replaceUses(r);
+      for (const [fn, c] of made) {
+        const cb = f.builder(c).loc(where);
+        const ci = cb.call(...args, r ? { f: fn } : { f: fn, void: true });
+        cb.jump(post.to(...(r ? [ci] : [])));
+      }
+      f.builder(trap).loc(where).trap();
+      call.erase();
+      const bb = f.builder(b).loc(where);
+      if (t.index === null) {
+        const c = cases.find(([k]) => k === 0);
+        bb.jump(c ? c[1].to() : trap.to());
+      } else
+        bb.switch(
+          t.index,
+          cases.map(([k, c]) => [k, c.to()]),
+          trap.to(),
+        );
+      n++;
+      bi--; // the rest of the block, now `post`, may hold another such call
+    }
+    if (n) removeUnreachable(f);
+  }
+}
+
+const devirt = tk
+  .pass('devirt')
+  .about('a call through a handler table nothing writes becomes a switch over direct calls')
+  .module(devirtModule);
+
+// ------------------------------------------------------------------ inline
+// A call is inlined if its callee is not marked noinline, does not call itself, and is small (at most `limit`
+// instructions) or called from one place. Leaves go first: a callee is copied only once its own calls are settled.
+// The copy's values are numbered as the book numbers them: a value of the callee takes the caller's next number when
+// first met, block by block (its parameters, each instruction's operands then its result, the terminator's operands and
+// edge arguments). The numbers are reserved first, and the values made with them, in an order where operands exist.
+let inlineN = 0; // the book's counter of inlined calls: process-wide, never reset, part of each copy's block names
+const callsIn = (f) => f.blocks.flatMap((b) => b.values('call').map((v) => v.attrs.f));
+const sizeOf = (f) => f.blocks.reduce((a, b) => a + b.values().filter(isInst).length + 1, 0);
+function inlineAt(f, b, call, g) {
+  const tag = `${g.name}.${inlineN++}`;
+  const postName = `${b.name}.r${inlineN}`;
+  const map = new Map(g.params.map((p, i) => [p, call.args[i]])); // a value of g -> its value in f
+  const num = new Map();
+  const v = (x) => {
+    if (!map.has(x) && !num.has(x)) num.set(x, f.nextId++);
+  };
+  for (const gb of g.blocks)
+    for (const x of gb.values()) {
+      if (x.kind === 'arg') v(x);
+      else if (x.op.terminator) termUses(x).forEach(v);
+      else {
+        x.args.forEach(v);
+        if (x.hasResult) v(x);
+      }
+    }
+  let prev = b;
+  const copy = new Map(g.blocks.map((gb) => [gb, (prev = f.addBlock(`${tag}.${gb.name}`, { after: prev }))]));
+  const post = f.addBlock(postName, { after: prev });
+  for (const gb of g.blocks) {
+    const ps = gb.params;
+    f.builder(copy.get(gb))
+      .params(copy.get(gb), ps.length, { ids: ps.map((p) => num.get(p)) })
+      .forEach((p, j) => map.set(ps[j], p));
+  }
+  // the instructions, block by block, in an order where each operand already exists
+  const pending = new Set(g.blocks);
+  while (pending.size) {
+    let progress = false;
+    for (const gb of pending) {
+      const xs = gb.values().filter(isInst);
+      if (!xs.every((x, j) => x.args.every((a) => map.has(a) || xs.slice(0, j).includes(a)))) continue;
+      const cb = f.builder(copy.get(gb));
+      for (const x of xs) {
+        cb.loc(whereOf(x));
+        if (x.hasResult) cb.id(num.get(x));
+        map.set(x, cb[x.kind](...x.args.map((a) => map.get(a)), { ...x.attrs }));
+      }
+      pending.delete(gb);
+      progress = true;
+    }
+    if (!progress) throw new Error(`inline: ${g.name} into ${f.name}: blocks use values nothing defines`);
+  }
+  const edge = (e) => copy.get(e.block).to(...e.args.map((a) => map.get(a)));
+  for (const gb of g.blocks) {
+    const t = gb.terminator;
+    const cb = f.builder(copy.get(gb)).loc(whereOf(t));
+    const own = t.own.map((a) => map.get(a));
+    const es = t.edges;
+    if (t.kind === 'jump') cb.jump(edge(es[0]));
+    else if (t.kind === 'br') cb.br(own[0], edge(es[0]), edge(es[1]), t.attrs.hint ? t.attrs.hint : undefined);
+    else if (t.kind === 'switch')
+      cb.switch(
+        own[0],
+        t.attrs.cases.map((k, i) => [k, edge(es[i])]),
+        edge(es[es.length - 1]),
+      );
+    else if (t.kind === 'ret') cb.jump(post.to(...own));
+    else cb.trap();
+  }
+  // the rest of b goes to post, whose parameter is the call's value
+  const r = call.hasResult ? f.builder(post).params(post, 1, { ids: [call.id] })[0] : null;
+  const vs = b.values();
+  for (const x of vs.slice(vs.indexOf(call) + 1)) x.moveTo(post);
+  if (r) call.replaceUses(r);
+  call.erase();
+  f.builder(b).loc(null).jump(copy.get(g.blocks[0]).to());
+}
+function inlineModule(m, { limit = 80 } = {}) {
+  let fn = new Map(m.fns.map((f) => [f.name, f]));
+  const sites = new Map();
+  for (const f of m.fns) for (const c of callsIn(f)) sites.set(c, (sites.get(c) || 0) + 1);
+  const ok = (c) => {
+    const g = fn.get(c);
+    return (
+      g &&
+      !g.meta.noinline &&
+      !g.meta.host &&
+      !callsIn(g).includes(c) &&
+      (sizeOf(g) <= limit || sites.get(c) === 1) &&
+      !g.meta.locals.length
+    );
+  };
+  for (let round = 0; round < 8; round++) {
+    // the callees with no inlinable call left in them
+    const ready = new Set(m.fns.filter((g) => ok(g.name) && !callsIn(g).some((c) => ok(c) && c !== g.name)).map((g) => g.name));
+    let n = 0;
+    for (const f of m.fns)
+      for (let k = 0; k < f.blocks.length; k++) {
+        const b = f.blocks[k];
+        const call = b.values().find((x) => x.kind === 'call' && ready.has(x.attrs.f) && x.attrs.f !== f.name);
+        if (!call) continue;
+        inlineAt(f, b, call, fn.get(call.attrs.f));
+        n++;
+        k--; // the rest of the block is a new block after the copied body: look at this index again
+      }
+    if (!n) break;
+    unusedModule(m);
+    fn = new Map(m.fns.map((f) => [f.name, f]));
+  }
+}
+
+const inline = tk
+  .pass('inline')
+  .about('small or single-site callees are copied into their callers, leaves first')
+  .module((m) => inlineModule(m));
+
+const PORTED = { dce, gvn, fold, cfg, ssa, promote, licm, dse, splitbr, cases, devirt, inline };
 
 module.exports = { PORTED, edgesInto, removable, graphOf, substitute, baseOf, takenOf, modref, bounds, returnBounds, removeUnreachable };

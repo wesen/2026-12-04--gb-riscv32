@@ -541,3 +541,191 @@ the book.
 - Run the corpus check as `node 06-book-corpus.js [ENGINES] [PROGRAMS]`, for example `templates,static crc,sieve`. It
   builds the modules from the book's sources (`tools/hir/measure.js`); no ROM file is read.
 - static/cold is the largest module: 83,003 instructions before O2, 35 s.
+
+## Step 8: All twelve O2 passes ported; phase 2 done
+
+The last three passes, cases, devirt and inline, are ported. All twelve O2 passes now run as toolkit passes and decide
+exactly as the book's do, on every input we have:
+- **Pass by pass:** 51,840 runs over all 1,728 regions of the three games, plus the 15 modules of the book corpus, where
+  every pass fires.
+- **Chained:** the ported passes replace the book's through the whole pipeline. On every region the final module
+  equals `compileRegion`'s.
+
+Meanwhile the user merged compiler-workbench #2 and #3, then #4 (my block API) and #5 (the subagent's user guide).
+gb-riscv32 now vendors main.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 5 ("then continue. Don't forget to keep a diary"); then "merged compiler-workbench #2
+and #3 btw" and "merged #4 and #5 too"
+**Assistant interpretation:** Finish phase 2. Move the toolkit work onto the merged main: a new PR for what the port
+needs, and a sync from main.
+**Inferred user intent:** The port proceeds on the reviewed, merged toolkit.
+**Commit (code):** Step 7's commit is a6252b2. This step's commit is named in Step 9.
+
+### What I did
+- `hir/tk/passes.js`:
+  - **cases:** `sinkCases`, `mergeCompare`;
+  - **devirt:** `devirtModule`;
+  - **inline:** `inlineModule`, `inlineAt`.
+  - `unused` is now `unusedModule`, a function that inline calls between its rounds.
+- **compiler-workbench:**
+  - **PR #3 merged mid-work.** I told the review subagent to stop pushing to `irwb-143/toolkit` and to put the
+    guide on a new branch. It became PR #5.
+  - **PR #4.** I rebased `irwb-143/blocks` onto main 496f57d. Its commits are now 48d05cf, d940e4b and 601ff5f, followed
+    by the diary commit 9e7df59. I opened PR #4 for it, then added 48a102a,
+    `value.moveTo(block, { before })`, for phase 3's sink.
+  - **Both merged.** Main is 70a57af.
+- **The sync.** `imports/irwb-toolkit` is synced from main (detached checkout at 70a57af). `01-sync-toolkit.sh` now
+  records the remote branch that points at a detached checkout; `SOURCE` says `(branch origin/main)`.
+
+### Why
+- **Numbering in inline.** The book numbers the copy's values lazily, at first sight, block by block: parameters, each
+  instruction's operands, then its result, then the terminator's operands and edge arguments. A value can be numbered
+  at a use, before its definition. The toolkit numbers a value when it is created, and a value can be created only
+  after its operands. So the port first reserves the numbers in the book's order (`f.nextId++`). It then creates the
+  values with those ids, block by block, in an order where operands exist (as `fromBook` does). Terminators come last.
+  This relies on `b.id(n)` not advancing the counter, which the subagent's guide now documents.
+- **devirt's counter is module-wide**, as in the book. Once one call in the module is devirtualized, every later
+  function gets its unreachable blocks removed.
+
+### What worked
+- On templates/crc, the first try:
+  - `devirt: 1 runs (1 changed something), 0 differ`;
+  - `inline: 1 runs (1 changed something), 0 differ`.
+- With cases, checks on, SML 0-29: `cases: 30 runs (19 changed something), 0 differ`.
+- The full check, all twelve ported, checks off (`build/gbrv011/10-*.txt`):
+  - **Book corpus:** 15 modules, `exit=0`. Every pass changed something in some module, and every pass
+    `0 differ`; devirt, inline, promote, cases, splitbr and licm `15 runs (15 changed something)`, dse 4 of 15.
+  - **Pass by pass**, per game: `0 final modules differ`, and every pass `0 differ`:
+    - SML: 265 regions, 144.5 s;
+    - Metroid II: 521 regions, 213.4 s;
+    - SML2: 942 regions, 270.9 s.
+
+    That is 30 runs per region, 51,840 in all.
+  - **Chained:**
+    - `sml --chain: 265 regions, 0 final modules differ (85.6 s)`;
+    - `metroid2 --chain: 521 regions, 0 final modules differ (123.9 s)`;
+    - `sml2 --chain: 942 regions, 0 final modules differ (153.1 s)`.
+- On the rebased block branch and on main: `npm test` passes, 25 and then 26 tests, in both modes. QuickJS: `exit=0`.
+- After each re-sync (blocks branch, then main), SML 0-29: every pass `0 differ`.
+
+### What didn't work
+- Nothing failed in this step.
+
+### What I learned
+- **Speed with checks off**, port against book on the games, from the per-pass check (three processes at once):
+  - gvn 1.2 times and fold 1.6;
+  - dce 2.5–2.8;
+  - cfg 1.4;
+  - cases about 0.5. I have not profiled why; one difference is that the book rebuilds its use lists for each switch,
+    while the toolkit keeps them.
+  - devirt, inline, dse and splitbr do nothing on the games, so only their scans count.
+
+### What was tricky to build
+- **sinkCases renames under a case.** Uses in the blocks a case dominates read that case's copies, and under a case of
+  one key the switch's value is that key. Terminator arguments sit in the same flat argument list as the own operands,
+  so `setArg` renames edge arguments too. After the renaming, the moved originals have no uses and are erased together.
+- **A copy of any value** is `b[v.kind](...args, { ...v.attrs })`: the builder takes one trailing object as the
+  attributes.
+
+### What warrants a second pair of eyes
+- **The `inlineN` counter.** The book's is process-wide and never reset; it goes into the copies' block names. The port
+  keeps its own, equally process-wide. The two stay in step only if they start equal and inline the same calls. That
+  holds in the checks, where both run on every input, but in a process that mixes book and ported inlining they would
+  drift. On the games, inline never fires.
+- **A void `calli`.** The book's devirt makes the direct call as `{ op: 'call', a, f }`, without a `void` field even when
+  the `calli` had no value. The port sets `void: true`, because the toolkit decides from it whether the call has a
+  result. devirt never rewrote a void `calli` in the corpus (the two would differ there), and it never fires on the
+  games, so this case is unchecked.
+
+### What should be done in the future
+- Phase 3, the cleanup stage (Step 9).
+- Phase 2 leaves the conversions in place around each ported pass. A pipeline that stays in the toolkit from build to
+  encode needs phases 4 and 5.
+
+### Code review instructions
+- `hir/tk/passes.js` from `// --- cases` on.
+- Run `node ttmp/.../scripts/06-book-corpus.js templates crc`, then `node ttmp/.../scripts/03-pass-check.js sml 0-29 --chain`.
+
+### Technical details
+- Results: `build/gbrv011/10-corpus-all12.txt`, `10-pass-<game>.txt`, `10-chain-<game>.txt`.
+
+## Step 9: The cleanup stage ported (phase 3)
+
+`hir/ours/bits.js`, our four clean-ups after O2 (thread, fold add chains, known bits, sink), is now a toolkit pass,
+`hir/tk/cleanup.js`. It decides exactly as bits.js on all 1,728 regions. Chained, every stage from O2's start to the end
+of the post passes now runs in the toolkit, and on every region the final module is identical to `compileRegion`'s.
+`sink` needed one more toolkit method, `value.moveTo(block, { before })`. It is in PR #4, which the user merged.
+
+### Prompt Context
+**User prompt (verbatim):** see Step 5 and Step 8
+**Assistant interpretation:** Continue with phase 3.
+**Inferred user intent:** Steady, verified progress on the port.
+**Commit (code):** the commit that adds Steps 8 and 9 (hash in Step 10)
+
+### What I did
+- `hir/tk/cleanup.js`:
+  - `cleanup`, `cleanupWith(opts)`, `cleanupFunctions`;
+  - inside: `threadEdges`, `foldAdds`, `knownBits`, `sinkValues`.
+- `scripts/03-pass-check.js` checks the cleanup stage as one more pass, `cleanup`. In `--chain` mode the port replaces
+  it too.
+- compiler-workbench 48a102a (in PR #4, merged): `value.moveTo(block, { before: value })`, also within a block. 26 tests
+  pass in both modes; QuickJS `exit=0`.
+
+### Why
+- **sink puts a value at the top of the successor, ahead of what is there,** one value at a time, from the end of the
+  source block. The book does this with `unshift`. `moveTo` could only append before the terminator.
+
+### What worked
+- First try, `TK_CHECKS=1`, SML 0-29: `cleanup: 30 runs (29 changed something), 0 differ`.
+- The full check, checks off (`build/gbrv011/11-*.txt`):
+  - SML: `cleanup: 265 runs (250 changed something), 0 differ`;
+  - Metroid II: `cleanup: 521 runs (487 changed something), 0 differ`;
+  - SML2: `cleanup: 942 runs (868 changed something), 0 differ`.
+
+  Every other pass: `0 differ`; every game `0 final modules differ`.
+- Chained, with O2, cleanup and post all in the toolkit:
+  - `sml --chain: 265 regions, 0 final modules differ (61.5 s)`;
+  - `metroid2 --chain: 521 regions, 0 final modules differ (89.5 s)`;
+  - `sml2 --chain: 942 regions, 0 final modules differ (112.4 s)`.
+
+### What didn't work
+- **The first version was slow:** `cleanup: 30 runs ... (book 0.72 s, toolkit 2.37 s ...)`, 3.3 times the book's time.
+  The profile (`node --cpu-prof`, then `scripts/05-cpuprofile-top.js`) put the toolkit's `get edges` (frag.js:159, and
+  the slicing at :162) at about 1 s. knownBits read `t.edges[e].args[k]` for every parameter, every incoming edge and
+  every round, and the getter rebuilds all of a terminator's edge lists on each call. Nothing changes the function
+  during the fixpoint, so the port now reads each block's parameters, values and incoming edge arguments once. After
+  that: `book 0.64 s, toolkit 0.84 s`, twice in a row.
+  On all games: SML 2.31 / 3.03 s, Metroid II 3.49 / 4.71 s, SML2 4.18 / 5.39 s, about 1.3 times.
+
+### What I learned
+- **`t.edges` is a computed view, not a field.** That keeps it always right after `setEdge`, but code that reads it in a
+  loop should hoist it. The same pattern is in the ported dse and forwardLoads (`t.edges[e].args` in `inOf`). They are
+  within 1.2 to 2.8 times the book's time; hoisting there is a later optimization.
+
+### What was tricky to build
+- **thread's "constant outside J"** is judged by the values that were constants when the round began, as the book's
+  `defs` snapshot is. A constant that thread adds during the round does not count until the next one.
+- **thread numbers before it knows.** The book takes a number (`f.next++`) for each constant an edge would need before it
+  knows whether the edge can be threaded, and keeps the number when it cannot. The port reserves numbers the same way
+  (`f.nextId++`). It creates the constants, with those ids, only for an edge it threads.
+- **foldAdds mutates in place.** The book rewrites the instruction itself (`i.op = 'add'`, `i.a = [x, k]`), so later
+  look-ups see the new add. The port replaces the value with an add of the same number, after the new constant.
+  `replaceWith` redirects every use, so later chains see the add. A loop over a block's values works on a copy taken
+  before the changes, as the book's loop over `b.insts` does.
+
+### What warrants a second pair of eyes
+- **threadEdges removes unreachable blocks** with `removeUnreachable` (`f.removeBlocks`), which refuses a block whose
+  value a reachable block still uses. The book only filters its block list and leaves the check to `IR.verify`. A
+  module the book would reject would therefore throw in the port, not pass silently.
+
+### What should be done in the future
+- Phase 4: the frontend, `hir/ours/module.js`, building directly with the toolkit's builder.
+- Phase 5: the backend.
+
+### Code review instructions
+- `hir/tk/cleanup.js`. Run `TK_CHECKS=1 node ttmp/.../scripts/03-pass-check.js sml 0-29`, then
+  `node ttmp/.../scripts/03-pass-check.js sml 0-29 --chain`.
+
+### Technical details
+- Results: `build/gbrv011/11-pass-<game>.txt`, `11-chain-<game>.txt`.

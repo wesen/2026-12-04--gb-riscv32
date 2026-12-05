@@ -99,7 +99,7 @@ object's keys. I checked: nothing hashes JSON, and the only `Object.entries` loo
 
 ## 4. The toolkit changes the port needed (upstream, IRWB-143)
 
-All the changes are in compiler-workbench, branch `irwb-143/toolkit`. `scripts/01-sync-toolkit.sh` copies the toolkit
+All the changes are in compiler-workbench main (PRs #3 and #4, merged). `scripts/01-sync-toolkit.sh` copies the toolkit
 into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 
 - `tk.frag.edges`: block parameters (`arg`), and the terminators jump, br, switch, ret and trap, with arguments per edge.
@@ -108,6 +108,9 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
   - `b.id(n)` and `nextId` keep a foreign numbering.
 - Optional attributes (`'int?'`), `fn.meta` and `module.meta`.
 - Whole-module passes: `fn.eraseAll(values)` (erases a dead set at once), `.module(f)` passes and `module.remove(name)`.
+- Rewriting control flow (PR #4): `fn.builder(at)` builds into an existing function; `fn.removeBlocks(blocks)` and
+  `block.remove()`; `fn.addBlock(name, { before | after })` (a block put before the entry becomes the entry);
+  `value.moveTo(block, { before })`; `block.params` reads only the leading values.
 - `value.replaceUses(x)`: redirects every use and keeps the value for `dce`.
 - `b.loc(null)`. The book's `o` (origin) is kept as the toolkit's source location.
 - Checks (strict proxies, stale-analysis guards) are a mode, off by default: `TK_CHECKS=1` or `tk.checks(true)`.
@@ -118,8 +121,8 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 |---|---|---|---|
 | 0 | harness: records, layout, reference sizes and CRCs | GBRV-006 numbers reproduce | done (SML: 771,340 / 553,016 bytes) |
 | 1 | HIR as a toolkit IR; fromBook / toBook | 02-roundtrip, 51,840 stage checks | done, 0 differences |
-| 2 | the O2 passes, one by one | 03-pass-check per pass, then --chain; 06-book-corpus | 9 of 12 done (§6); devirt, inline, cases to go |
-| 3 | cleanup (`hir/ours/bits.js`) | as phase 2 | |
+| 2 | the O2 passes, one by one | 03-pass-check per pass, then --chain; 06-book-corpus | done: 12 of 12, 0 differences (§6) |
+| 3 | cleanup (`hir/ours/bits.js`) | as phase 2 | done: `hir/tk/cleanup.js`, 1,728 runs, 0 differences; chained O2 + cleanup + post, 0 |
 | 4 | the frontend on the builder (`b.loc` = guest PC) | build stage equal | |
 | 5 | backend: select as a lowering, regalloc, reuse, thread, layout, encode | machine-code CRCs | |
 | 6 | the P4: the bundle under QuickJS, compile time and heap on the board | on-device CRCs, timings | |
@@ -137,8 +140,10 @@ into `imports/irwb-toolkit/`, where `SOURCE` names the commit it came from.
 | licm | 65 | yes | book corpus (changes all 15); games: changes 1 run | 0 |
 | dse | 168 | yes | book corpus (changes 4) | 0 |
 | splitbr | 93 | yes | book corpus (changes all 15) | 0 |
-| devirt, inline (+ inlineAt) | 116 + 54 + 62 | no | (they never change a game region) | |
-| cases (+ sinkCases, mergeCompare) | 9 + 125 + 50 | no | (changes 715 game runs) | |
+| devirt | 116 | yes | 1,728 (all games; it changes none) and the book corpus (changes all 15) | 0 |
+| inline (+ inlineAt) | 54 + 62 | yes | 1,728 (all games; it changes none) and the book corpus (changes all 15) | 0 |
+| cases (+ sinkCases, mergeCompare) | 9 + 125 + 50 | yes | 1,728 (all games; 715 changed) and the book corpus | 0 |
+| all twelve, chained | | | all 1,728 regions with every O2 and post pass ported: final modules | 0 |
 
 "Changes" counts the runs in which the book's pass changed the module; a run that changes nothing agrees trivially, so
 a pass that never fires on the games is checked on the **book corpus** instead: `scripts/06-book-corpus.js` builds the

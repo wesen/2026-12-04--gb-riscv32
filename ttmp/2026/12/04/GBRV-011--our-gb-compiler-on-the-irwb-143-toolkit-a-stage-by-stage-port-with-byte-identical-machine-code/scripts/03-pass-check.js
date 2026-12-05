@@ -8,6 +8,7 @@
 // every run of a ported pass), and only the final module is compared with compileRegion's.
 //
 //   node 03-pass-check.js [GAMES] [SEL] [--chain]     GAMES: sml,metroid2,sml2 (default all); SEL: all | a-b | k,k,…
+// The cleanup stage (hir/ours/bits.js against hir/tk/cleanup.js) is checked the same way, as a pass named 'cleanup'.
 // Run from the repository root. Prints one line per game and per pass; the first differences; exit 1 if any.
 const fs = require('fs');
 const path = require('path');
@@ -18,7 +19,11 @@ const { regionsModule } = require(path.join(root, 'hir/ours/module.js'));
 const { cleanup } = require(path.join(root, 'hir/ours/bits.js'));
 const P = require(path.join(root, 'imports/one-machine-many-targets/book/lib/hir/passes.js'));
 const { fromBook, toBook, canon } = require(path.join(root, 'hir/tk/hir.js'));
-const { PORTED } = require(path.join(root, 'hir/tk/passes.js'));
+const { PORTED: O2_PORTED } = require(path.join(root, 'hir/tk/passes.js'));
+const { cleanup: tkCleanup } = require(path.join(root, 'hir/tk/cleanup.js'));
+// the cleanup stage (hir/ours/bits.js) is checked as one more pass, 'cleanup'
+const PORTED = { ...O2_PORTED, cleanup: tkCleanup };
+const BOOK = { ...P.PASSES, cleanup: (m) => cleanup(m, { fold: true, bits: true, sink: true, thread: true }) };
 
 const ROMS = {
   sml: 'roms/Super Mario Land (World) (Rev 1).gb',
@@ -67,7 +72,7 @@ for (const game of games) {
     if (!PORTED[name]) {
       const u = (unported[name] ??= { runs: 0, changed: 0 });
       const before = canon(m);
-      P.PASSES[name](m);
+      BOOK[name](m);
       u.runs++;
       if (canon(m) !== before) u.changed++;
       return m;
@@ -78,7 +83,7 @@ for (const game of games) {
     if (chain) return mine;
     const before = canon(m);
     const t = performance.now();
-    P.PASSES[name](m);
+    BOOK[name](m);
     s.book += performance.now() - t;
     const a = canon(m), b = canon(mine);
     if (a !== before) s.changed++;
@@ -90,7 +95,7 @@ for (const game of games) {
     const byKey = new Map(group.map((b) => [R.blockKey(b), b]));
     let m = structuredClone(regionsModule(rom, [group], k, byKey, { ...L, split12: true }, tag));
     P.O2.forEach((name, i) => { m = run(name, m, k, `o2:${i}`); });
-    m = cleanup(m, { fold: true, bits: true, sink: true, thread: true }).m;
+    m = run('cleanup', m, k, 'cleanup');
     for (const name of ['cfg', 'gvn', 'dce']) m = run(name, m, k, `post`);
     const ref = compileRegion(rom, rec.regions[k], k, { L, tag, verify: false }).m;
     if (canon(ref) !== canon(m)) { finals++; if (bad++ < 5) console.log(`FINAL ${game} r${k} ${firstDiff(canon(ref), canon(m))}`); }

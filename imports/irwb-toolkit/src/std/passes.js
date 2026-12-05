@@ -23,12 +23,12 @@ export const fold = new Pass('fold')
     v.replaceWith(b => b[c.name](r));
   });
 
-/** erase pure values and phis that nothing uses, until none is left */
+/** erase pure values and phis that nothing uses, until none is left; an expression graph's root is live */
 export const dce = new Pass('dce').about('erase pure values and phis that nothing uses').run(fn => {
   for (let changed = true; changed; ) {
     changed = false;
     for (const v of fn.values().reverse())
-      if (!v.erased && (v.pure || v.kind === 'phi') && !v.uses.length) {
+      if (!v.erased && v !== fn.root && (v.pure || v.kind === 'phi') && !v.uses.length) {
         v.erase();
         changed = true;
       }

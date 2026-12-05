@@ -17,13 +17,16 @@
       others none
 - [x] Census: which passes change anything on the games (03-pass-check counts it): cases does; devirt, inline, dse,
       splitbr never; licm once
-- [ ] devirt, inline (book corpus only: they never change a game region)
-- [ ] cases (sinkCases, mergeCompare): changes 715 game runs
-- [ ] All 12 ported: full three-game check, --chain on all regions, and the book corpus
+- [x] devirt, inline: book corpus (they never change a game region), 0 differences
+- [x] cases (sinkCases, mergeCompare): 1,728 runs (715 changed something), 0 differences
+- [x] All 12 ported: 51,840 runs on the games and the 15-module book corpus, 0 differences; --chain on all 1,728 regions,
+      0 final modules differ
 
 ## Later phases
 - [x] Profile the toolkit passes (proxies, values() copies); a fast mode if needed (checks are a mode, off by default)
-- [ ] Phase 3: cleanup (hir/ours/bits.js)
+- [x] Phase 3: cleanup (hir/ours/bits.js) as `hir/tk/cleanup.js`; checked as the pass 'cleanup' in 03-pass-check
+      (toolkit gains `moveTo(block, { before })`, compiler-workbench 48a102a): 1,728 runs (1,605 changed something),
+      0 differences; chained O2 + cleanup + post on all regions, 0 final modules differ
 - [ ] Phase 4: the frontend on the builder
 - [ ] Phase 5: backend (select, regalloc, reuse, thread, layout, encode); machine-code CRCs for all games
 - [ ] Phase 6: the P4 bundle under QuickJS; on-device CRCs and timings

@@ -12,5 +12,10 @@ mkdir -p "$dst"
 cp -r "$src/src" "$dst/src"
 cp "$src/package.json" "$src/README.md" "$dst/"
 branch=$(git -C "$src" rev-parse --abbrev-ref HEAD)
+# a detached checkout (of main, say): the remote branch that points at the commit, if one does
+if [ "$branch" = HEAD ]; then
+  branch=$(git -C "$src" branch -r --points-at HEAD --format='%(refname:short)' | head -1)
+  [ -n "$branch" ] || branch="detached"
+fi
 printf 'compiler-workbench %s (branch %s)%s\n' "$rev" "$branch" "$([ "$dirty" -gt 0 ] && echo ", with $dirty uncommitted changes")" > "$dst/SOURCE"
 echo "synced $dst from $rev ($dirty uncommitted)"

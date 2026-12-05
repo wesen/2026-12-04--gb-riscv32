@@ -363,15 +363,22 @@ export class Value {
     this._detach(by, 'erased');
     fn._log(by, 'erase', this);
   }
-  /** move to another block, before its terminator */
-  moveTo(block) {
+  /**
+   * move to a block: before its terminator (or last, while it has none), or at { before: value } of that block. With
+   * { before }, the block may be the value's own (a move within the block).
+   */
+  moveTo(block, at = {}) {
     const fn = this.fn;
     fn._writable();
     if (block.fn !== fn)
       throw new TkError(`moveTo: block ${block.name} is in ${block.fn.name}, not ${fn.name}`);
-    if (this.block === block) return this;
+    const before = at.before;
+    if (before !== undefined && (!(before instanceof Value) || before.block !== block))
+      throw new TkError(`moveTo: ${describe(before)} is not a value of block ${block.name}`);
+    if (before === this) return this;
+    if (this.block === block && before === undefined) return this;
     this.block._values.splice(this.block._values.indexOf(this), 1);
-    const t = block.terminator;
+    const t = before ?? block.terminator;
     if (t) block._values.splice(block._values.indexOf(t), 0, this);
     else block._values.push(this);
     this.block = block;
@@ -571,8 +578,7 @@ export class Fn {
     return new Fn(null, '(expression)', ir, true);
   }
   _writable() {
-    if (this.module?.readOnly)
-      throw new TkError(`snapshot ${this.module.label} is read-only: .clone() gives an editable copy`);
+    this.module?._writable();
   }
   _log(by, what, value) {
     this.revision++;
@@ -829,10 +835,13 @@ export class Module {
   get fns() {
     return [...this._fns.values()];
   }
-  /** remove a function from the module */
-  remove(name) {
+  _writable() {
     if (this.readOnly)
       throw new TkError(`snapshot ${this.label} is read-only: .clone() gives an editable copy`);
+  }
+  /** remove a function from the module */
+  remove(name) {
+    this._writable();
     this.fn(name);
     this._fns.delete(name);
     this.revision++;
@@ -947,6 +956,7 @@ export class Module {
   }
   /** take another module's functions (tk.choose keeps the winner this way) */
   adopt(other) {
+    this._writable();
     this._fns = new Map(other._fns);
     for (const f of this.fns) f.module = this;
     this.revision++;
@@ -1091,14 +1101,26 @@ export function applyPass(pass, target) {
   return pass.applyTo(target);
 }
 
-/** with checks on, an analysis result that throws once its function has changed (Map, Set and arrays keep working) */
+/**
+ * with checks on, an analysis result that throws once its function has changed (Map, Set and arrays keep working); its
+ * methods check again when called, so one taken out before a change (const { dominates } = …) throws after it too
+ */
 function guard(res, check) {
   if (!checks() || res === null || (typeof res !== 'object' && typeof res !== 'function')) return res;
   return new Proxy(res, {
     get(t, k) {
       check();
       const v = Reflect.get(t, k, t);
-      return typeof v === 'function' ? v.bind(t) : v;
+      return typeof v === 'function'
+        ? (...a) => {
+            check();
+            return Reflect.apply(v, t, a);
+          }
+        : v;
+    },
+    apply(t, self, a) {
+      check();
+      return Reflect.apply(t, self, a);
     },
   });
 }
