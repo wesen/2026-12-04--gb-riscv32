@@ -1072,3 +1072,25 @@ pushed), vendored by `01-sync-toolkit.sh`.
   - now: 1.26, 1.32, 1.33.
 
   So the toolkit backend costs about a tenth of the reference's compile time more than the book's backend did.
+
+## Step 13: Phase 5 committed
+
+Step 12's work is commit 47b04c6, "GBRV-011 phase 5: the backend in the toolkit; the whole compiler gives the
+reference's machine code", on `gbrv-011/toolkit-port` after phase 5a (8b0d735). gb-riscv32 main is still at a4986ad
+(Step 11's merge), so phase 5 is not on main.
+
+### Evidence and commits
+- gb-riscv32: 8b0d735 (phase 5a), 47b04c6 (phase 5b to 5e).
+- compiler-workbench: c50c9e9 (`setAttr`, `orderBlocks`) and 26ae565 (IRWB-143 diary Step 8), on branch
+  `irwb-143/mir`, not pushed.
+- Results: `build/gbrv011/16-*` (round trip), `17-*` and `19-*` (backend stages, chain, full), `18-*` (selection),
+  `20-machine-code-tk-backend.txt` (bytes).
+
+### Noteworthy decisions or failures
+- The vendored toolkit now comes from a branch that is not on compiler-workbench main (`SOURCE` names it).
+
+### Remaining requirements and next action
+- **Ask the user:**
+  - fast-forward main to 47b04c6;
+  - a PR for `irwb-143/mir`.
+- **Then phase 6:** the P4 bundle under QuickJS, on-device CRCs and timings.
